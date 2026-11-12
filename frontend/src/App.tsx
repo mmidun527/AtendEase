@@ -1,0 +1,664 @@
+import { useEffect, useRef, useState } from 'react'
+import type { ReactNode, FormEvent } from 'react'
+import {
+  Activity, Users, Clock3, CalendarDays, FileSpreadsheet, Settings,
+  ScanFace, ShieldCheck, Wifi, WifiOff, Building2, Plus, Search,
+  Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle
+} from 'lucide-react'
+import { api, faceApi, attendanceApi, type Department, type Employee, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings } from './api'
+
+type Health = { status: string; database: string; app_version: string }
+type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing'
+
+const nav = [
+  { label: 'Overview' as Page, icon: Activity },
+  { label: 'Employees' as Page, icon: Users },
+  { label: 'Attendance' as Page, icon: Clock3 },
+  { label: 'Face terminal' as Page, icon: ScanFace },
+  { label: 'Monthly reports' as Page, icon: FileSpreadsheet },
+  { label: 'Departments' as Page, icon: Building2 },
+  { label: 'Settings' as Page, icon: Settings },
+  { label: 'Testing' as Page, icon: Activity },
+]
+
+
+
+
+function MonthlyReportsPage() {
+  const now=new Date()
+  const [month,setMonth]=useState(`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`)
+  const [report,setReport]=useState<MonthlyReport|null>(null)
+  const [loading,setLoading]=useState(false)
+  const [exporting,setExporting]=useState(false)
+  const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
+  const [year,monthNumber]=month.split('-').map(Number)
+  async function load() {
+    if(!year||!monthNumber)return
+    setLoading(true);setError('');setNotice('')
+    try{setReport(await reportsApi.monthly(year,monthNumber))}
+    catch(e){setError(e instanceof Error?e.message:'Could not load monthly report')}
+    finally{setLoading(false)}
+  }
+  useEffect(()=>{load()},[month])
+  async function download() {
+    setExporting(true);setError('');setNotice('')
+    try{
+      const blob=await reportsApi.exportMonthly(year,monthNumber)
+      const url=URL.createObjectURL(blob)
+      const anchor=document.createElement('a')
+      anchor.href=url;anchor.download=`attendance_${year}_${String(monthNumber).padStart(2,'0')}.xlsx`
+      document.body.appendChild(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(url)
+      setNotice('Excel report downloaded.')
+    }catch(e){setError(e instanceof Error?e.message:'Could not export report')}
+    finally{setExporting(false)}
+  }
+  const worked=(minutes:number)=>`${Math.floor(minutes/60)}h ${String(minutes%60).padStart(2,'0')}m`
+  const totals=report?.summary.reduce((a,x)=>({
+    days:a.days+x.days_present, scheduled:a.scheduled+x.scheduled_workdays,
+    absent:a.absent+x.absent_days, off:a.off+x.calendar_off_days,
+    workedOff:a.workedOff+x.worked_on_off_days, otDays:a.otDays+x.days_with_extra_time,
+    incomplete:a.incomplete+x.incomplete_days, worked:a.worked+x.total_worked_minutes,
+    ot:a.ot+x.total_ot_hours
+  }),{days:0,scheduled:0,absent:0,off:0,workedOff:0,otDays:0,incomplete:0,worked:0,ot:0})
+  return <section>
+    <div className="page-heading"><div><div className="eyebrow">REPORTING & EXPORTS</div><h1>Monthly reports</h1><p>Employee-wise working hours and overtime with configurable attendance and overtime rules.</p></div><div className="report-controls"><input className="date-input" type="month" value={month} onChange={e=>setMonth(e.target.value)}/><button className="primary-btn" onClick={download} disabled={!report||exporting}>{exporting?'Preparing...':<><FileSpreadsheet size={15}/> Export Excel</>}</button></div></div>
+    {(error||notice)&&<div className={error?'inline-error':'report-notice'}>{error||notice}</div>}
+    <div className="attendance-stats report-stats">
+      <div className="attendance-stat"><span>Employees</span><strong>{report?.employee_count??'—'}</strong></div>
+      <div className="attendance-stat"><span>Present days</span><strong>{totals?.days??'—'}</strong></div>
+      <div className="attendance-stat"><span>Scheduled days</span><strong>{totals?.scheduled??'—'}</strong></div>
+      <div className="attendance-stat"><span>Absence days</span><strong>{totals?.absent??'—'}</strong></div>
+      <div className="attendance-stat"><span>Calendar off days</span><strong>{totals?.off??'—'}</strong></div>
+      <div className="attendance-stat"><span>Extra-time days</span><strong>{totals?.otDays??'—'}</strong></div>
+      <div className="attendance-stat"><span>Worked hours</span><strong>{totals?worked(totals.worked):'—'}</strong></div>
+      <div className="attendance-stat"><span>Total OT</span><strong>{totals?totals.ot.toFixed(1):'—'}h</strong></div>
+    </div>
+    <div className="panel attendance-panel">
+      <div className="panel-heading"><div><h2>Employee monthly summary</h2><p>{report?`${report.month_name} ${report.year}`:'Loading report...'}</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
+      <div className="table-wrap"><table className="attendance-table monthly-table"><thead><tr><th>Employee</th><th>Department</th><th>Scheduled</th><th>Present</th><th>Present (Excl. Short)</th><th>Absent</th><th>Calendar Off</th><th>Worked Off</th><th>Extra-time</th><th>Incomplete</th><th>Worked</th><th>OT Hours</th></tr></thead><tbody>
+        {report?.summary.map(row=><tr key={row.employee_id}><td><strong>{row.full_name}</strong><small>{row.employee_code}{!row.is_active?' · Inactive':''}</small></td><td>{row.department||'—'}</td><td>{row.scheduled_workdays}</td><td>{row.days_present}</td><td>{row.days_present_excluding_short}</td><td>{row.absent_days}</td><td>{row.calendar_off_days}</td><td>{row.worked_on_off_days}</td><td>{row.days_with_extra_time}</td><td>{row.incomplete_days}</td><td>{worked(row.total_worked_minutes)}</td><td><strong>{row.total_ot_hours.toFixed(1)}</strong></td></tr>)}
+        {report&&report.summary.length===0&&<tr><td colSpan={12} className="empty-cell">No employees found.</td></tr>}
+        {!report&&<tr><td colSpan={12} className="empty-cell">{loading?'Loading report...':'No report data'}</td></tr>}
+      </tbody></table></div>
+    </div>
+    <div className="report-policy-note"><ShieldCheck size={16}/><div><strong>Overtime calculation policy</strong><p>OT is calculated per day: below one full extra hour = 0; otherwise count whole hours and add 0.5 when the remaining minutes are 30 or more. Monthly OT is the sum of daily OT values. Days without punches count as absent only when the date is a scheduled workday. Dates explicitly entered as holidays, weekly offs or company-closed days are excluded from scheduled-day absence counts. A punch on a closed date is shown separately; special holiday overtime or pay multipliers are not inferred.</p></div></div>
+    <p className="attendance-disclaimer">The export contains Monthly Summary, Daily Details (including no-punch dates) and Punch Log worksheets. Attendance dates follow the configured day-start time in Settings. Unmarked dates are treated as scheduled workdays; add company weekly offs and holidays in Settings → Calendar & audit trail. The green serial-number highlights in the reference workbook remain manual validation markings, not automatic attendance rules.</p>
+  </section>
+}
+
+function AttendancePage() {
+  const today = new Date()
+  const localDate = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`
+  const [selectedDate,setSelectedDate]=useState(localDate)
+  const [data,setData]=useState<AttendanceDay|null>(null)
+  const [events,setEvents]=useState<PunchEvent[]>([])
+  const [loading,setLoading]=useState(false)
+  const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
+  async function load() {
+    setLoading(true);setError('')
+    try {
+      const [dayRows,eventRows]=await Promise.all([attendanceApi.day(selectedDate),attendanceApi.events(selectedDate)])
+      setData(dayRows);setEvents(eventRows)
+    } catch(e) {setError(e instanceof Error?e.message:'Could not load attendance')}
+    finally {setLoading(false)}
+  }
+  useEffect(()=>{load()},[selectedDate])
+  const mins=(n:number)=>`${Math.floor(n/60)}h ${String(n%60).padStart(2,'0')}m`
+  return <section>
+    <div className="page-heading"><div><div className="eyebrow">TIME & ATTENDANCE</div><h1>Daily attendance</h1><p>Employee punches, completed hours and preliminary overtime calculation.</p></div><input className="date-input" type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)}/></div>
+    {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
+    <div className="attendance-stats">
+      <div className="attendance-stat"><span>Employees</span><strong>{data?.totals.employee_count??'—'}</strong></div>
+      <div className="attendance-stat"><span>Present</span><strong>{data?.totals.present??'—'}</strong></div>
+      <div className="attendance-stat"><span>Absent</span><strong>{data?.totals.absent??'—'}</strong></div>
+      <div className="attendance-stat"><span>In progress</span><strong>{data?.totals.in_progress??'—'}</strong></div>
+      <div className="attendance-stat"><span>Total OT</span><strong>{data?.totals.total_ot_hours??'—'}h</strong></div>
+    </div>
+    <div className="panel attendance-panel">
+      <div className="panel-heading"><div><h2>Employee summary</h2><p>Shift target: configurable in Settings; night shift qualification uses the configured time window</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
+      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Employee</th><th>First IN</th><th>Last OUT</th><th>Worked</th><th>Required</th><th>Extra minutes</th><th>OT</th><th>Status</th></tr></thead>
+        <tbody>{data?.employees.map(row=><tr key={row.employee_id} className={row.status==='short_hours'?'short-hours-row':''}><td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td><td>{row.first_in?.slice(11,16)??'—'}</td><td>{row.last_out?.slice(11,16)??(row.open_session?'Working':'—')}</td><td>{mins(row.total_minutes)}</td><td>{row.required_hours}h</td><td className={row.status==='short_hours'?'short-hours-value':''}>{row.extra_minutes>0?`+${row.extra_minutes}`:row.extra_minutes}</td><td>{row.ot_hours.toFixed(2)}h</td><td><span className={`attendance-status ${row.status}`}>{row.status.replace('_',' ')}</span></td></tr>)}
+        {data && data.employees.length===0&&<tr><td colSpan={8} className="empty-cell">No active employees registered.</td></tr>}
+        {!data&&<tr><td colSpan={8} className="empty-cell">{loading?'Loading attendance...':'No data'}</td></tr>}</tbody></table></div>
+    </div>
+    <div className="panel attendance-panel events-panel">
+      <div className="panel-heading"><div><h2>Punch log</h2><p>Server-recorded events for {selectedDate}</p></div><span className="event-count">{events.length} events</span></div>
+      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Time</th><th>Employee</th><th>Event</th><th>Match score</th><th>Source</th><th>Admin</th></tr></thead><tbody>
+        {events.map(event=><tr key={event.id}><td>{event.occurred_at.slice(11,19)}</td><td><strong>{event.full_name}</strong><small>{event.employee_code}</small></td><td><span className={`punch-pill ${event.event_type.toLowerCase()}`}>{event.event_type}</span></td><td>{event.confidence===null?'—':`${(event.confidence*100).toFixed(1)}%`}</td><td>{event.source}</td><td><button className="text-action" onClick={async()=>{
+          const local=event.occurred_at.replace(' ','T').slice(0,16)
+          const nextType=window.prompt('Correct event type (IN or OUT):',event.event_type)
+          if(nextType!=='IN'&&nextType!=='OUT')return
+          const nextTime=window.prompt('Correct local date/time (YYYY-MM-DDTHH:mm):',local)
+          if(!nextTime)return
+          const reason=window.prompt('Required reason for correction:')
+          if(!reason||reason.trim().length<5){window.alert('Please provide a meaningful reason (at least 5 characters).');return}
+          try{await adminApi.correctEvent(event.id,{event_type:nextType,occurred_at:nextTime+':00',reason});setNotice('Punch corrected.');await load()}
+          catch(e){setError(e instanceof Error?e.message:'Correction failed')}
+        }}>Correct</button></td></tr>)}
+        {events.length===0&&<tr><td colSpan={6} className="empty-cell">No punches recorded for this date.</td></tr>}
+      </tbody></table></div>
+    </div>
+    <p className="attendance-disclaimer">Calculation note: overtime currently means completed paired IN/OUT minutes above the required shift hours. The exact configured overtime formula and exception rules must be validated before payroll use.</p>
+  </section>
+}
+
+function FaceTerminal() {
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const streamRef = useRef<MediaStream|null>(null)
+  const [cameraError,setCameraError] = useState('')
+  const [busy,setBusy] = useState(false)
+  const [result,setResult] = useState<RecognitionResult|null>(null)
+  const [punchStatus,setPunchStatus] = useState<PunchStatus|null>(null)
+  const [punchBusy,setPunchBusy] = useState(false)
+  const [punchMessage,setPunchMessage] = useState('')
+  useEffect(() => {
+    let active=true
+    navigator.mediaDevices?.getUserMedia({video:{facingMode:'user'},audio:false})
+      .then(stream=>{if(!active){stream.getTracks().forEach(t=>t.stop());return} streamRef.current=stream; if(videoRef.current)videoRef.current.srcObject=stream})
+      .catch(()=>setCameraError('Camera access failed. Android requires HTTPS and camera permission.'))
+    return ()=>{active=false;streamRef.current?.getTracks().forEach(t=>t.stop())}
+  },[])
+  async function scan() {
+    const video=videoRef.current
+    if(!video || !video.videoWidth){setCameraError('Camera is not ready.');return}
+    setBusy(true);setResult(null);setCameraError('')
+    const canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight
+    const ctx=canvas.getContext('2d');if(!ctx){setBusy(false);return}ctx.drawImage(video,0,0)
+    canvas.toBlob(async blob=>{
+      if(!blob){setBusy(false);setCameraError('Could not capture image.');return}
+      try{
+        const recognized=await faceApi.recognize(blob)
+        setResult(recognized)
+        if(recognized.matched && recognized.employee_id!==null) {
+          setPunchStatus(await attendanceApi.status(recognized.employee_id))
+        } else setPunchStatus(null)
+      }
+      catch(e){setCameraError(e instanceof Error?e.message:'Recognition failed');setPunchStatus(null)}
+      finally{setBusy(false)}
+    },'image/jpeg',0.9)
+  }
+  async function recordPunch() {
+    if(!result?.matched || result.employee_id===null || !punchStatus) return
+    setPunchBusy(true);setPunchMessage('')
+    try {
+      const response=await attendanceApi.punch({
+        employee_id:result.employee_id,
+        event_type:punchStatus.next_punch,
+        confidence:result.similarity,
+        punch_token:result.punch_token ?? '',
+        source:'mobile_camera',
+      })
+      setPunchMessage(`${response.message} at ${response.occurred_at}`)
+      setPunchStatus(await attendanceApi.status(result.employee_id))
+    } catch(e) {
+      setPunchMessage(e instanceof Error?e.message:'Could not record punch')
+    } finally {setPunchBusy(false)}
+  }
+  return <section>
+    <div className="page-heading"><div><div className="eyebrow">BIOMETRIC TERMINAL</div><h1>Face recognition</h1><p>Identify an enrolled employee and explicitly record the next IN/OUT punch.</p></div><span className="phase-pill">Phase 13</span></div>
+    <div className="terminal-layout">
+      <div className="panel terminal-camera">
+        <div className="camera-frame terminal-video"><video ref={videoRef} autoPlay playsInline muted/><div className="camera-overlay"><ScanFace size={58}/><span>Look towards the camera</span></div></div>
+        {cameraError && <div className="inline-error">{cameraError}</div>}
+        <button className="primary-btn scan-button" disabled={busy} onClick={scan}>{busy?'Recognizing...':<><ScanFace size={17}/> Scan employee</>}</button>
+      </div>
+      <div className="panel result-panel"><div className="panel-heading"><div><h2>Recognition result</h2><p>YuNet detection · SFace matching</p></div></div>
+        {result?.matched ? <div className="recognition-success"><div className="recognition-avatar"><UserRound size={28}/></div><span className="match-label">MATCH FOUND</span><h2>{result.full_name}</h2><p>{result.employee_code}</p><div className="score-line"><span>Similarity</span><strong>{(result.similarity*100).toFixed(1)}%</strong></div><div className="score-track"><i style={{width:`${Math.min(100,Math.max(0,result.similarity*100))}%`}}/></div>
+          {punchStatus && <div className="punch-action"><div className="punch-status">Next action: <strong>{punchStatus.next_punch}</strong>{punchStatus.last_event_at && <small>Last punch: {punchStatus.last_event} · {punchStatus.last_event_at}</small>}</div><button className="primary-btn punch-button" disabled={punchBusy} onClick={recordPunch}>{punchBusy?'Recording...':`Mark ${punchStatus.next_punch}`}</button>{punchMessage&&<p className="punch-message">{punchMessage}</p>}</div>}
+        </div>
+        : <div className="recognition-empty"><div className="empty-scan"><ScanFace size={34}/></div><strong>{result?'Unknown employee':'Waiting for scan'}</strong><p>{result?'No enrolled employee exceeded the matching threshold.':'Press Scan employee when someone is in front of the camera.'}</p>{result&&<small>Best score {(result.similarity*100).toFixed(1)}% · Threshold {(result.threshold*100).toFixed(0)}%</small>}</div>}
+        <div className="system-foot"><ShieldCheck size={16}/> Recognition only. Attendance IN/OUT is part of Phase 13.</div>
+      </div>
+    </div>
+  </section>
+}
+
+function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
+  const [username,setUsername]=useState('')
+  const [password,setPassword]=useState('')
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [registering,setRegistering]=useState(false)
+  const [developerMode,setDeveloperMode]=useState(false)
+  const [company,setCompany]=useState('')
+  const [role,setRole]=useState<'admin'|'terminal'>('admin')
+  const [registrationOpen,setRegistrationOpen]=useState(false)
+  useEffect(()=>{authApi.bootstrap().then(x=>setRegistrationOpen(x.registration_open)).catch(()=>{})},[])
+  async function submit(e:FormEvent) {
+    e.preventDefault();setBusy(true);setError('')
+    try {
+      if(developerMode){const response=await fetch('/api/developer/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});const data=await response.json();if(!response.ok)throw new Error(data.detail||'Developer login failed');sessionStorage.setItem('attendease_admin_token',data.access_token);sessionStorage.setItem('attendease_admin_username',data.username);sessionStorage.setItem('attendease_admin_role','developer');onLogin(data.access_token);return}
+      if(registering){await authApi.register({company_name:company,username,role,password});setRegistering(false);setRegistrationOpen(false);setError('Account created. Please sign in.');return}
+      const result=await adminApi.login(username,password)
+      sessionStorage.setItem('attendease_admin_token',result.access_token)
+      sessionStorage.setItem('attendease_admin_username',result.username)
+      sessionStorage.setItem('attendease_admin_role',result.role)
+      sessionStorage.setItem('attendease_company_name',result.company_name || '')
+      onLogin(result.access_token)
+    } catch(err) {setError(err instanceof Error?err.message:'Login failed')}
+    finally {setBusy(false)}
+  }
+  return <div className="auth-screen"><form className="auth-card" onSubmit={submit}>
+    <div className="brand-mark auth-mark"><ScanFace size={25}/></div>
+    <div className="eyebrow">ATTENDEASE · PHASE 13</div><h1>{registering?'Register company account':developerMode?'Developer sign in':'Sign in'}</h1>
+    <p>{registering?'Create an account for your company. The first account must be Admin.':developerMode?'Authorized developer access.':'Sign in with your company account.'}</p>
+    {registering&&<><label>Company name<input value={company} onChange={e=>setCompany(e.target.value)} required/></label><label>Role<select value={role} onChange={e=>setRole(e.target.value as 'admin'|'terminal')}><option value="admin">Admin</option><option value="terminal" disabled>Terminal (create from company Settings)</option></select></label></>}
+    <label>Username<input autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} required/></label>
+    <label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label>
+    {error&&<div className="inline-error">{error}</div>}
+    <button className="primary-btn auth-submit" disabled={busy}>{busy?(registering?'Registering…':'Signing in…'):(registering?'Create account':'Sign in securely')}</button>
+    {!registering&&!developerMode&&<button type="button" className="secondary-btn" onClick={()=>{setError('');setRole('admin');setRegistering(true)}}>Register a new company</button>}
+    {!registering&&<button type="button" className="text-action" onClick={()=>{setDeveloperMode(!developerMode);setError('')}}>{developerMode?'Company sign in':'Developer sign in'}</button>}
+    {registering&&<button type="button" className="text-action" onClick={()=>setRegistering(false)}>Back to sign in</button>}
+  </form></div>
+}
+
+function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
+  const [data,setData]=useState<any>(null); const [error,setError]=useState('')
+  useEffect(()=>{fetch('/api/developer/overview',{headers:{Authorization:`Bearer ${sessionStorage.getItem('attendease_admin_token')||''}`}}).then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.detail||'Could not load developer overview');setData(d)}).catch(e=>setError(e.message))},[])
+  return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Developer operations</div><button className="logout-btn" onClick={onLogout}>Sign out</button></header><section><div className="page-heading"><div><div className="eyebrow">PLATFORM OPERATIONS</div><h1>Developer overview</h1><p>Cross-company account and usage metrics.</p></div><span className="phase-pill">Phase 13</span></div>{error&&<div className="inline-error">{error}</div>}<div className="stats-grid">{[['Companies',data?.company_count],['Accounts',data?.account_count],['Employees',data?.employee_count],['Punch events',data?.punch_event_count]].map(([label,value])=><div className="stat-card" key={String(label)}><span>{label}</span><strong>{value??'—'}</strong></div>)}</div><div className="panel"><div className="panel-heading"><div><h2>Company workspaces</h2><p>Read-only operational overview</p></div></div><div className="table-wrap"><table><thead><tr><th>Company</th><th>Created</th><th>Accounts</th><th>Employees</th><th>Active</th><th>Punch events</th></tr></thead><tbody>{(data?.companies||[]).map((c:any)=><tr key={c.company_id}><td><strong>{c.company_name}</strong></td><td>{c.created_at?new Date(c.created_at).toLocaleDateString():'—'}</td><td>{c.accounts}</td><td>{c.employees}</td><td>{c.active_employees}</td><td>{c.punch_events}</td></tr>)}</tbody></table></div></div></section><footer>AttendEase · Developer operations · Phase 13</footer></main></div>
+}
+
+function AdminSettingsPage() {
+  const today=new Date()
+  const [month,setMonth]=useState(`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}`)
+  const [days,setDays]=useState<CalendarEntry[]>([])
+  const [audit,setAudit]=useState<AuditEntry[]>([])
+  const [day,setDay]=useState('')
+  const [title,setTitle]=useState('')
+  const [kind,setKind]=useState('holiday')
+  const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
+  const [loading,setLoading]=useState(false)
+  const [rules,setRules]=useState<AttendanceSettings|null>(null)
+  const [ruleNotice,setRuleNotice]=useState('')
+  const [newCompany,setNewCompany]=useState('Current company')
+  const [newUsername,setNewUsername]=useState('')
+  const [newPassword,setNewPassword]=useState('')
+  const [newRole,setNewRole]=useState<'admin'|'terminal'>('terminal')
+  const [accountNotice,setAccountNotice]=useState('')
+  const [year,monthNum]=month.split('-').map(Number)
+  async function load() {
+    setLoading(true);setError('')
+    try {const [c,a,r]=await Promise.all([adminApi.calendar(year,monthNum),adminApi.audit(),settingsApi.get()]);setDays(c);setAudit(a);setRules(r)}
+    catch(e){setError(e instanceof Error?e.message:'Could not load admin data')}
+    finally{setLoading(false)}
+  }
+  useEffect(()=>{load()},[month])
+  async function addDay(e:FormEvent) {
+    e.preventDefault();setError('');setNotice('')
+    try {await adminApi.addCalendar({calendar_date:day,title,day_type:kind});setTitle('');setNotice('Calendar date saved.');await load()}
+    catch(e){setError(e instanceof Error?e.message:'Could not save date')}
+  }
+  async function removeDay(id:number) {
+    if(!window.confirm('Remove this calendar entry?'))return
+    try{await adminApi.deleteCalendar(id);await load()}
+    catch(e){setError(e instanceof Error?e.message:'Could not remove date')}
+  }
+  async function saveRules(e:FormEvent){e.preventDefault();if(!rules)return;setError('');setRuleNotice('');try{const saved=await settingsApi.save(rules);setRules(saved);setRuleNotice('Attendance and overtime settings saved.')}catch(e){setError(e instanceof Error?e.message:'Could not save rules')}}
+  async function createAccount(e:FormEvent){e.preventDefault();setAccountNotice('');try{await authApi.register({company_name:newCompany,username:newUsername,role:newRole,password:newPassword});setAccountNotice('Account created successfully.');setNewUsername('');setNewPassword('')}catch(e){setError(e instanceof Error?e.message:'Could not create account')}}
+  return <section>
+    <div className="page-heading"><div><div className="eyebrow">ADMINISTRATION</div><h1>Calendar & audit trail</h1><p>Maintain company closed days and review administrator actions.</p></div><input className="date-input" type="month" value={month} onChange={e=>setMonth(e.target.value)}/></div>
+    {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
+    <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Attendance & overtime rules</h2><p>Changes apply to future calculations and report refreshes.</p></div></div>
+      {rules&&<form className="calendar-form" onSubmit={saveRules}>
+        <label>Standard shift hours<input type="number" min="1" max="24" value={rules.standard_required_hours} onChange={e=>setRules({...rules,standard_required_hours:Number(e.target.value)})}/></label>
+        <label>Night shift hours<input type="number" min="1" max="24" value={rules.night_required_hours} onChange={e=>setRules({...rules,night_required_hours:Number(e.target.value)})}/></label>
+        <label>Night window starts<input type="time" value={rules.night_window_start} onChange={e=>setRules({...rules,night_window_start:e.target.value})}/></label>
+        <label>Night window ends<input type="time" value={rules.night_window_end} onChange={e=>setRules({...rules,night_window_end:e.target.value})}/></label>
+        <label>Minimum extra minutes for OT<input type="number" min="0" max="600" value={rules.ot_minimum_minutes} onChange={e=>setRules({...rules,ot_minimum_minutes:Number(e.target.value)})}/></label>
+        <label>Half-hour OT threshold (minutes)<input type="number" min="0" max="59" value={rules.ot_half_hour_threshold} onChange={e=>setRules({...rules,ot_half_hour_threshold:Number(e.target.value)})}/></label>
+        <label>Attendance day starts at<input type="time" value={rules.attendance_day_start} onChange={e=>setRules({...rules,attendance_day_start:e.target.value})}/><small>Punches before this time belong to the previous attendance date.</small></label>
+        <label className="check-label"><input type="checkbox" checked={rules.night_window_enabled} onChange={e=>setRules({...rules,night_window_enabled:e.target.checked})}/> Enable night-window qualification</label>
+        <button className="primary-btn">Save rules</button>
+      </form>}{ruleNotice&&<div className="report-notice">{ruleNotice}</div>}
+      <p className="attendance-disclaimer">OT calculation: extra time below the minimum is zero; complete hours are counted and the configured remaining-minute threshold adds 0.5 hour.</p>
+    </div>
+    <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Register account</h2><p>Create another company Admin or a restricted Terminal login.</p></div></div>
+      <form className="calendar-form" onSubmit={createAccount}><label>Username<input value={newUsername} onChange={e=>setNewUsername(e.target.value)} minLength={3} required/></label><label>Role<select value={newRole} onChange={e=>setNewRole(e.target.value as 'admin'|'terminal')}><option value="admin">Admin</option><option value="terminal">Terminal</option></select></label><label>Password<input type="password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} minLength={12} required/></label><button className="primary-btn">Create account</button></form>{accountNotice&&<div className="report-notice">{accountNotice}</div>}
+    </div>
+    <div className="panel attendance-panel">
+      <div className="panel-heading"><div><h2>Company calendar</h2><p>Calendar entries affect scheduled-day, absence and payroll-ready attendance totals. Attendance dates follow the configured day-start time in Settings. Unmarked dates are treated as scheduled workdays; weekly offs are not guessed from weekdays.</p></div></div>
+      <form className="calendar-form" onSubmit={addDay}>
+        <label>Date<input type="date" value={day} onChange={e=>setDay(e.target.value)} required/></label>
+        <label>Title<input value={title} onChange={e=>setTitle(e.target.value)} placeholder="e.g. Annual maintenance" required/></label>
+        <label>Type<select value={kind} onChange={e=>setKind(e.target.value)}><option value="holiday">Holiday</option><option value="weekly_off">Weekly off</option><option value="company_closed">Company closed</option></select></label>
+        <button className="primary-btn" disabled={!day||!title.trim()}>Add date</button>
+      </form>
+      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date</th><th>Title</th><th>Type</th><th>Created by</th><th></th></tr></thead><tbody>
+        {days.map(x=><tr key={x.id}><td>{x.calendar_date}</td><td>{x.title}</td><td>{x.day_type.replace('_',' ')}</td><td>{x.created_by}</td><td><button className="text-action danger" onClick={()=>removeDay(x.id)}>Remove</button></td></tr>)}
+        {!days.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading…':'No calendar entries for this month.'}</td></tr>}
+      </tbody></table></div>
+    </div>
+    <div className="panel attendance-panel">
+      <div className="panel-heading"><div><h2>Recent audit entries</h2><p>Changes are recorded with actor and reason.</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
+      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>When</th><th>Admin</th><th>Action</th><th>Record</th><th>Reason</th></tr></thead><tbody>
+        {audit.map(x=><tr key={x.id}><td>{x.created_at}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td>{x.reason||'—'}</td></tr>)}
+        {!audit.length&&<tr><td colSpan={5} className="empty-cell">No audit entries yet.</td></tr>}
+      </tbody></table></div>
+    </div>
+  </section>
+}
+
+function TestingPage({employees}:{employees:Employee[]}) {
+  const now = new Date()
+  const localDate = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`
+  const localTime = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`
+  const [employeeId,setEmployeeId] = useState(employees[0]?.id ? String(employees[0].id) : '')
+  const [eventType,setEventType] = useState<'IN'|'OUT'>('IN')
+  const [punchDate,setPunchDate] = useState(localDate)
+  const [punchTime,setPunchTime] = useState(localTime)
+  const [month,setMonth] = useState(`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`)
+  const [rows,setRows] = useState<import('./api').TestingPunch[]>([])
+  const [error,setError] = useState('')
+  const [notice,setNotice] = useState('')
+  const [busy,setBusy] = useState(false)
+  const [vector,setVector] = useState('2026-11-02 17:00,IN\n2026-11-02 21:00,OUT\n2026-11-02 21:30,IN\n2026-11-03 09:00,OUT\n2026-11-04 00:30,IN\n2026-11-04 08:00,OUT\n2026-11-05 01:30,IN\n2026-11-05 08:30,OUT\n2026-11-05 23:00,IN\n2026-11-06 09:00,OUT\n2026-11-07 00:30,IN\n2026-11-07 09:30,OUT\n2026-11-09 08:30,IN\n2026-11-09 13:30,OUT\n2026-11-09 14:00,IN\n2026-11-09 18:00,OUT\n2026-11-10 09:00,IN\n2026-11-10 15:00,OUT')
+  const [year,monthNum] = month.split('-').map(Number)
+  async function load(){try{setRows(await adminApi.testingPunches(year,monthNum));setError('')}catch(e){setError(e instanceof Error?e.message:'Could not load test punches')}}
+  useEffect(()=>{load()},[month])
+  async function create(e:FormEvent){e.preventDefault();setBusy(true);setError('');setNotice('');try{await adminApi.createTestingPunch({employee_id:Number(employeeId),event_type:eventType,occurred_at:`${punchDate}T${punchTime}:00`});setNotice('Testing punch created.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not create punch')}finally{setBusy(false)}}
+  async function importVector(){setBusy(true);setError('');setNotice('');try{const rows=vector.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map((line,i)=>{const [stamp,type]=line.split(',').map(v=>v.trim());if(!stamp||!['IN','OUT'].includes((type||'').toUpperCase()))throw new Error(`Line ${i+1}: use YYYY-MM-DD HH:MM,IN or OUT`);return {occurred_at:stamp.replace(' ','T')+(stamp.length===16?':00':''),event_type:type.toUpperCase() as 'IN'|'OUT'}});const result=await adminApi.bulkTestingPunches({employee_id:Number(employeeId),rows});setNotice(result.message);await load()}catch(e){setError(e instanceof Error?e.message:'Could not import vector')}finally{setBusy(false)}}
+  async function remove(id:number){if(!window.confirm('Delete this testing punch?'))return;try{await adminApi.deleteTestingPunch(id);setNotice('Testing punch deleted.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not delete test punch')}}
+  return <section>
+    <div className="page-heading"><div><div className="eyebrow">TEMPORARY ADMIN TOOL</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div><span className="phase-pill">Phase 13</span></div>
+    {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
+    <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Create test punch</h2><p>Select any employee, date, time and event type. This does not require face recognition.</p></div></div>
+      <form className="calendar-form" onSubmit={create}>
+        <label>Employee<select required value={employeeId} onChange={e=>setEmployeeId(e.target.value)}><option value="">Select employee</option>{employees.map(x=><option key={x.id} value={x.id}>{x.employee_code} · {x.full_name}</option>)}</select></label>
+        <label>Event<select value={eventType} onChange={e=>setEventType(e.target.value as 'IN'|'OUT')}><option value="IN">IN</option><option value="OUT">OUT</option></select></label>
+        <label>Date<input type="date" required value={punchDate} onChange={e=>setPunchDate(e.target.value)}/></label>
+        <label>Time<input type="time" required value={punchTime} onChange={e=>setPunchTime(e.target.value)}/></label>
+        <button className="primary-btn" disabled={busy||!employeeId}>{busy?'Saving…':'Create punch'}</button>
+      </form>
+    </div>
+    <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Bulk test vector</h2><p>Paste one punch per line in chronological or reverse order. Format: YYYY-MM-DD HH:MM,IN or OUT.</p></div></div><label>Test vector<textarea rows={7} value={vector} onChange={e=>setVector(e.target.value)} placeholder="2026-11-05 23:00,IN&#10;2026-11-06 09:00,OUT" /></label><button className="primary-btn" disabled={busy||!employeeId||!vector.trim()} onClick={importVector}>{busy?'Importing…':'Validate & import vector'}</button><p className="attendance-disclaimer">All rows are assigned to the selected employee. Review the text carefully before importing; imported events affect attendance calculations and reports.</p></div>
+    <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Test punches</h2><p>Only events created from this page are listed here. You can remove them without touching real camera punches.</p></div><input className="date-input" type="month" value={month} onChange={e=>setMonth(e.target.value)}/></div>
+      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date & time</th><th>Employee</th><th>Event</th><th></th></tr></thead><tbody>
+        {rows.map(x=><tr key={x.id}><td>{x.occurred_at}</td><td><strong>{x.full_name}</strong><small>{x.employee_code}</small></td><td><span className={`punch-pill ${x.event_type.toLowerCase()}`}>{x.event_type}</span></td><td><button className="text-action danger" onClick={()=>remove(x.id)}>Delete</button></td></tr>)}
+        {!rows.length&&<tr><td colSpan={4} className="empty-cell">No testing punches for this month.</td></tr>}
+      </tbody></table></div>
+    </div>
+    <p className="attendance-disclaimer">Testing punches affect attendance summaries and exports just like other punch events. They are marked with source “testing” and can be deleted here. Do not use this page for live employee attendance.</p>
+  </section>
+}
+
+function App() {
+  const [sessionToken,setSessionToken] = useState(sessionStorage.getItem('attendease_admin_token') || '')
+  const [page, setPage] = useState<Page>('Overview')
+  const role = sessionStorage.getItem('attendease_admin_role') || 'admin'
+  const visibleNav = role === 'terminal' ? nav.filter(x=>x.label==='Face terminal') : nav
+  const [health, setHealth] = useState<Health | null>(null)
+  const [employees, setEmployees] = useState<Employee[]>([])
+  const [departments, setDepartments] = useState<Department[]>([])
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [search, setSearch] = useState('')
+  const [showInactive, setShowInactive] = useState(false)
+  const [employeeModal, setEmployeeModal] = useState(false)
+  const [departmentModal, setDepartmentModal] = useState(false)
+  const [cameraEmployee, setCameraEmployee] = useState<Employee | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  async function refresh() {
+    try {
+      const [e, d] = await Promise.all([
+        api.employees(showInactive),
+        api.departments(),
+      ])
+      setEmployees(e)
+      setDepartments(d)
+      setError('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load data')
+    }
+  }
+
+  useEffect(() => {
+    fetch('/api/health').then(r => r.json()).then(setHealth).catch(() => setHealth(null))
+  }, [])
+
+  useEffect(() => { if(sessionToken && role === 'admin') refresh() }, [showInactive, sessionToken, role])
+
+  const filtered = employees.filter(e =>
+    `${e.employee_code} ${e.full_name}`.toLowerCase().includes(search.toLowerCase())
+  )
+  const activeCount = employees.filter(e => e.is_active).length
+  const enrolledCount = employees.filter(e => e.enrollment_image_count > 0).length
+
+  if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
+  if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
+  if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management · Phase 13</footer></main></div>
+
+  async function saveEmployee(payload: { employee_code: string; full_name: string; department_id: number | null }) {
+    setLoading(true)
+    try {
+      await api.createEmployee(payload)
+      setEmployeeModal(false)
+      setNotice('Employee created successfully.')
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create employee')
+    } finally { setLoading(false) }
+  }
+
+  async function saveDepartment(name: string) {
+    setLoading(true)
+    try {
+      await api.createDepartment(name)
+      setDepartmentModal(false)
+      setNotice('Department created successfully.')
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create department')
+    } finally { setLoading(false) }
+  }
+
+  async function toggleActive(employee: Employee) {
+    const action = employee.is_active ? 'deactivate' : 'reactivate'
+    if (!window.confirm(`${action[0].toUpperCase()}${action.slice(1)} ${employee.full_name}?`)) return
+    try {
+      await api.updateEmployee(employee.id, { is_active: !employee.is_active })
+      setNotice(`Employee ${action}d.`)
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Update failed')
+    }
+  }
+
+  return <div className="app-shell">
+    <aside className="sidebar">
+      <div className="brand"><div className="brand-mark"><ScanFace size={23}/></div><div><strong>AttendEase</strong><span>Workforce management</span></div></div>
+      <div className="nav-caption">WORKSPACE</div>
+      <nav>{visibleNav.map(item => {
+        const Icon = item.icon
+        return <button key={item.label} onClick={() => setPage(item.label)} className={`nav-item ${page === item.label ? 'selected' : ''}`}>
+          <Icon size={18}/><span>{item.label}</span>{page === item.label && <i/>}
+        </button>
+      })}</nav>
+      <div className="sidebar-bottom"><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken("")}}>Sign out</button><ShieldCheck size={17}/><div><strong>Private company workspace</strong><span>Restrict access to authorized staff</span></div></div>
+    </aside>
+
+    <main className="main-content">
+      <header className="topbar">
+        <div className="breadcrumb">{sessionStorage.getItem('attendease_company_name') || 'Company workspace'} <span>/</span> {page}</div>
+        <div className={`connection ${health?.status === 'ok' ? 'online' : 'offline'}`}>
+          {health?.status === 'ok' ? <Wifi size={15}/> : <WifiOff size={15}/>}
+          {health?.status === 'ok' ? 'API connected' : 'API disconnected'}
+        </div>
+      </header>
+
+      {(error || notice) && <div className={error ? 'notice error-notice' : 'notice success-notice'}>
+        {error ? <AlertCircle size={17}/> : <CheckCircle2 size={17}/>}
+        <span>{error || notice}</span>
+        <button onClick={() => { setError(''); setNotice('') }}><X size={15}/></button>
+      </div>}
+
+      {page === 'Overview' && <section>
+        <div className="welcome"><div><div className="eyebrow">ATTENDANCE MANAGEMENT</div><h1>Workspace overview</h1><p>Manage employees and prepare the attendance system.</p></div><div className="date-chip"><CalendarDays size={17}/> Phase 13 · Attendance punching</div></div>
+        <div className="stats-grid">
+          <Stat icon={<Users size={20}/>} label="Active employees" value={String(activeCount)} note="Registered employees" tone="blue"/>
+          <Stat icon={<Building2 size={20}/>} label="Departments" value={String(departments.length)} note="Active departments" tone="green"/>
+          <Stat icon={<ScanFace size={20}/>} label="Face captures" value={String(enrolledCount)} note="Employees with enrollment images" tone="amber"/>
+          <Stat icon={<ShieldCheck size={20}/>} label="API version" value={health?.app_version ?? '—'} note="Backend service" tone="violet"/>
+        </div>
+        <div className="content-grid">
+          <div className="panel"><div className="panel-heading"><div><h2>Getting started</h2><p>Employee setup</p></div><Users size={19}/></div>
+            <div className="step-line"><b>1</b><div><strong>Create departments</strong><span>Set up the company's departments first.</span></div><button onClick={() => setPage('Departments')}>Open</button></div>
+            <div className="step-line"><b>2</b><div><strong>Register employees</strong><span>Add employee ID, name and department.</span></div><button onClick={() => setPage('Employees')}>Open</button></div>
+            <div className="step-line"><b>3</b><div><strong>Capture face enrollment images</strong><span>Use the Android phone camera for enrollment.</span></div><span className="muted-pill">Available</span></div>
+          </div>
+          <div className="panel"><div className="panel-heading"><div><h2>System status</h2><p>Backend and database</p></div><Activity size={19}/></div>
+            <SystemLine label="Frontend" value="Running" ok/>
+            <SystemLine label="Backend API" value={health?.status === 'ok' ? 'Healthy' : 'Disconnected'} ok={health?.status === 'ok'}/>
+            <SystemLine label="Database" value={health?.database ?? 'Waiting'} ok={health?.database === 'connected'}/>
+            <SystemLine label="Face recognition" value="YuNet + SFace" />
+            <SystemLine label="Attendance punching" value="Phase 13" />
+            <div className="system-foot"><ShieldCheck size={16}/> Enrollment images are stored privately and are not yet used for recognition.</div>
+          </div>
+        </div>
+      </section>}
+
+      {page === 'Employees' && <section>
+        <div className="page-heading"><div><div className="eyebrow">PEOPLE</div><h1>Employees</h1><p>Create employee records and register face enrollment images.</p></div><button className="primary-btn" onClick={() => setEmployeeModal(true)}><Plus size={17}/> Add employee</button></div>
+        <div className="toolbar"><div className="search-box"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search employee ID or name"/></div><label className="check-label"><input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)}/> Show inactive</label><button className="icon-btn" onClick={refresh} title="Refresh"><RefreshCw size={17}/></button></div>
+        <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>DEPARTMENT</th><th>FACE ENROLLMENT</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>
+          {filtered.map(employee => <tr key={employee.id}>
+            <td><div className="person-cell"><div className="avatar">{employee.full_name.slice(0,1).toUpperCase()}</div><div><strong>{employee.full_name}</strong><span>{employee.employee_code}</span></div></div></td>
+            <td>{departments.find(d => d.id === employee.department_id)?.name ?? '—'}</td>
+            <td><span className={employee.enrollment_image_count ? 'tag-green' : 'tag-amber'}>{employee.enrollment_image_count} / 10 images</span></td>
+            <td><span className={employee.is_active ? 'status-badge active' : 'status-badge inactive'}>{employee.is_active ? 'Active' : 'Inactive'}</span></td>
+            <td><div className="actions"><button className="small-btn" onClick={async()=>{const name=window.prompt('Employee name:',employee.full_name);if(name===null)return;const currentDepartment=departments.find(d=>d.id===employee.department_id);const departmentName=window.prompt('Department name (leave blank for none):',currentDepartment?.name||'');if(departmentName===null)return;const department=departments.find(d=>d.name.toLowerCase()===departmentName.trim().toLowerCase());if(departmentName.trim()&&!department){setError('Department not found. Create it first in Departments.');return}try{await api.updateEmployee(employee.id,{full_name:name,department_id:department?.id??null});setNotice('Employee details updated.');await refresh()}catch(err){setError(err instanceof Error?err.message:'Could not update employee')}}}>Edit details</button><button className="small-btn" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)}><Camera size={14}/> Capture face</button><button className="text-btn" onClick={() => toggleActive(employee)}>{employee.is_active ? 'Deactivate' : 'Reactivate'}</button></div></td>
+          </tr>)}
+          {filtered.length === 0 && <tr><td colSpan={5} className="empty-cell">No employees found. Add the first employee to get started.</td></tr>}
+        </tbody></table></div>
+      </section>}
+
+      {page === 'Departments' && <section>
+        <div className="page-heading"><div><div className="eyebrow">ORGANIZATION</div><h1>Departments</h1><p>Organize employees by department.</p></div><button className="primary-btn" onClick={() => setDepartmentModal(true)}><Plus size={17}/> Add department</button></div>
+        <div className="department-grid">{departments.map(d => <div className="department-card" key={d.id}><div className="department-icon"><Building2 size={20}/></div><div><strong>{d.name}</strong><span>{employees.filter(e => e.department_id === d.id && e.is_active).length} active employees</span></div><span className="status-badge active">Active</span></div>)}
+          {departments.length === 0 && <div className="panel empty-state">No departments yet. Create departments before registering employees.</div>}
+        </div>
+      </section>}
+
+      {page === 'Face terminal' && <FaceTerminal />}
+
+      {page === 'Attendance' && <AttendancePage />}
+      {page === 'Monthly reports' && <MonthlyReportsPage />}
+      {page === 'Settings' && <AdminSettingsPage />}
+      {page === 'Testing' && <TestingPage employees={employees.filter(e=>e.is_active)} />}
+
+      <footer>AttendEase · Employee Attendance Management · Phase 13</footer>
+    </main>
+
+    {employeeModal && <EmployeeModal departments={departments} loading={loading} onClose={() => setEmployeeModal(false)} onSave={saveEmployee}/>}
+    {departmentModal && <DepartmentModal loading={loading} onClose={() => setDepartmentModal(false)} onSave={saveDepartment}/>}
+    {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => setCameraEmployee(null)} onComplete={async () => { setCameraEmployee(null); setNotice('Face template created successfully. Employee is ready for recognition.'); await refresh() }}/>}
+  </div>
+}
+
+function Stat({icon,label,value,note,tone}:{icon:ReactNode;label:string;value:string;note:string;tone:string}) {
+  return <article className="stat-card"><div className={`stat-icon ${tone}`}>{icon}</div><span>{label}</span><strong>{value}</strong><small>{note}</small></article>
+}
+function SystemLine({label,value,ok}:{label:string;value:string;ok?:boolean}) {
+  return <div className="system-line"><span>{label}</span><span className={ok ? 'status-ok' : 'status-wait'}>{value}</span></div>
+}
+
+function EmployeeModal({departments,loading,onClose,onSave}:{departments:Department[];loading:boolean;onClose:()=>void;onSave:(p:{employee_code:string;full_name:string;department_id:number|null})=>void}) {
+  const [code,setCode] = useState('')
+  const [name,setName] = useState('')
+  const [department,setDepartment] = useState('')
+  return <Modal title="Add employee" subtitle="Create an employee record before face enrollment." onClose={onClose}>
+    <form onSubmit={e => {e.preventDefault(); onSave({employee_code:code.trim(),full_name:name.trim(),department_id:department ? Number(department) : null})}}>
+      <label>Employee ID<input required value={code} onChange={e=>setCode(e.target.value)} placeholder="e.g. EMP001" pattern="[A-Za-z0-9_-]+" /></label>
+      <label>Employee full name<input required value={name} onChange={e=>setName(e.target.value)} placeholder="Enter employee name"/></label>
+      <label>Department<select value={department} onChange={e=>setDepartment(e.target.value)}><option value="">Unassigned</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
+      <div className="form-actions"><button type="button" className="secondary-btn" onClick={onClose}>Cancel</button><button className="primary-btn" disabled={loading}>{loading?'Saving...':'Create employee'}</button></div>
+    </form>
+  </Modal>
+}
+function DepartmentModal({loading,onClose,onSave}:{loading:boolean;onClose:()=>void;onSave:(n:string)=>void}) {
+  const [name,setName] = useState('')
+  return <Modal title="Add department" subtitle="Create a department for employee assignment." onClose={onClose}>
+    <form onSubmit={e=>{e.preventDefault();onSave(name.trim())}}>
+      <label>Department name<input required value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. Production"/></label>
+      <div className="form-actions"><button type="button" className="secondary-btn" onClick={onClose}>Cancel</button><button className="primary-btn" disabled={loading}>{loading?'Saving...':'Create department'}</button></div>
+    </form>
+  </Modal>
+}
+function Modal({title,subtitle,children,onClose}:{title:string;subtitle:string;children:ReactNode;onClose:()=>void}) {
+  return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}><div className="modal"><div className="modal-heading"><div><h2>{title}</h2><p>{subtitle}</p></div><button className="icon-btn" onClick={onClose}><X size={18}/></button></div>{children}</div></div>
+}
+
+function FaceCaptureModal({employee,onClose,onComplete}:{employee:Employee;onClose:()=>void;onComplete:()=>void}) {
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const streamRef = useRef<MediaStream|null>(null)
+  const [captures,setCaptures] = useState<Blob[]>([])
+  const [cameraError,setCameraError] = useState('')
+  const [saving,setSaving] = useState(false)
+
+  useEffect(() => {
+    let mounted = true
+    navigator.mediaDevices?.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720}},audio:false})
+      .then(stream => {
+        if (!mounted) { stream.getTracks().forEach(t=>t.stop()); return }
+        streamRef.current = stream
+        if (videoRef.current) videoRef.current.srcObject = stream
+      })
+      .catch(() => setCameraError('Camera access failed. Allow camera permission and use HTTPS (localhost is allowed for development).'))
+    return () => { mounted=false; streamRef.current?.getTracks().forEach(t=>t.stop()) }
+  }, [])
+
+  function capture() {
+    const video=videoRef.current
+    if (!video || video.videoWidth===0) {setCameraError('Camera is not ready yet.');return}
+    const canvas=document.createElement('canvas')
+    canvas.width=video.videoWidth;canvas.height=video.videoHeight
+    const context=canvas.getContext('2d')
+    if (!context) return
+    context.drawImage(video,0,0,canvas.width,canvas.height)
+    canvas.toBlob(blob=>{if(blob)setCaptures(prev=>[...prev,blob])},'image/jpeg',0.88)
+  }
+
+  async function submit() {
+    if (captures.length < 5) return
+    setSaving(true);setCameraError('')
+    try {
+      try {
+        await faceApi.createTemplate(employee.id)
+        onComplete()
+        return
+      } catch (templateError) {
+        // A 422 means there are not enough saved captures yet. Other errors
+        // (e.g. missing ONNX models) should be shown without uploading again.
+        const message = templateError instanceof Error ? templateError.message : ''
+        if (!message.toLowerCase().includes('at least 5')) throw templateError
+      }
+      const result=await api.uploadEnrollment(employee.id,captures)
+      if (result.saved_count===captures.length) {
+        await faceApi.createTemplate(employee.id)
+        onComplete()
+      }
+    } catch(err) {
+      setCameraError(err instanceof Error?err.message:'Upload failed')
+    } finally {setSaving(false)}
+  }
+
+  return <Modal title="Face enrollment" subtitle={`${employee.full_name} · ${employee.employee_code}`} onClose={onClose}>
+    <div className="camera-help">Capture five clear images. Ask the employee to face the camera and make small natural head movements between captures.</div>
+    <div className="camera-frame"><video ref={videoRef} autoPlay playsInline muted/><div className="camera-overlay"><ScanFace size={62}/><span>Position face inside the frame</span></div></div>
+    {cameraError && <div className="inline-error"><AlertCircle size={15}/>{cameraError}</div>}
+    <div className="capture-progress"><span>Captured images</span><strong>{captures.length} / 5</strong></div>
+    <div className="capture-dots">{Array.from({length:5},(_,i)=><i key={i} className={i<captures.length?'done':''}/>)}</div>
+    <div className="form-actions">
+      <button className="secondary-btn" onClick={()=>setCaptures([])} disabled={!captures.length}><Trash2 size={15}/> Retake all</button>
+      <button className="secondary-btn" onClick={capture} disabled={captures.length>=5}><Camera size={15}/> Capture image</button>
+      <button className="primary-btn" onClick={submit} disabled={captures.length<5||saving}>{saving?'Uploading...':'Save 5 images'}</button>
+    </div>
+    <p className="privacy-note"><ShieldCheck size={14}/> Images are sent to the private backend enrollment folder. They are not yet converted into recognition templates. Obtain employee notice/authorization and restrict access.</p>
+  </Modal>
+}
+
+export default App

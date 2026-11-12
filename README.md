@@ -1,0 +1,307 @@
+# AttendEase — Phase 13: Multi-Company Workspaces & Configurable Attendance Day
+
+Phase 5 builds on Phase 4. It applies the overtime rounding rule found in the company's `JUNE-2026 PUNCH (Completed)` workbook and adds a monthly report screen plus Excel export.
+
+## Main workflow
+
+1. Register employees and enroll faces.
+2. Employees are recognized at the office Android phone.
+3. Employees explicitly press the next allowed IN or OUT action.
+4. The backend records India-local server timestamps and validates the alternating punch sequence.
+5. Daily calculations use the employee's first IN to select the shift target.
+6. Monthly Reports shows employee-wise attendance and overtime totals.
+7. Export Excel creates a workbook with Monthly Summary, Daily Details and Punch Log sheets.
+
+## Attendance and overtime calculation rules
+
+- The workbook provides four IN/OUT session slots per employee per date.
+- Each IN/OUT pair is calculated separately, including overnight pairs.
+- Total daily hours are the sum of the session durations.
+- If the first IN is at or after 7:00 PM, required shift duration is 7 hours.
+- Otherwise, required shift duration is 8 hours.
+- Extra time is `max(0, total worked minutes - required shift minutes)`.
+- OT is calculated per day using the workbook's formula:
+
+```excel
+=IF(HOUR(S8)=0,0,HOUR(S8)+IF(MINUTE(S8)>=30,0.5,0))
+```
+
+Equivalent logic for nonnegative extra minutes:
+- Less than 60 extra minutes: 0 OT.
+- One or more full hours: retain whole hours.
+- Add another 0.5 hour if the remaining minutes are 30 or more.
+- Monthly OT is the sum of daily OT values, not a fresh rounding of monthly extra time.
+- The workbook summary counts days with any positive extra time separately from OT hours.
+
+Examples:
+| Extra time | OT |
+|---:|---:|
+| 0:45 | 0 |
+| 1:20 | 1.0 |
+| 1:30 | 1.5 |
+| 1:59 | 1.5 |
+| 2:20 | 2.0 |
+| 2:30 | 2.5 |
+
+The workbook also uses a green fill on some serial-number cells. This is treated as a manual validation marker, not an attendance rule.
+
+## Important interpretation limits
+
+- The workbook's green highlights do not define how attendance should be calculated.
+- The workbook does not establish a reliable holiday, weekly-off or scheduled-working-day calendar. Therefore, a day without punches is reported as **No punch**, not automatically as absent.
+- This phase does not infer lateness, half-days, paid leave or payroll deductions.
+- Incomplete IN/OUT sessions are counted as incomplete and are not added to completed working minutes.
+- The reference workbook has four daily IN/OUT slots. The application currently supports repeated sequential punch pairs; the report shows the first four pairs as separate columns in Excel.
+- The exact OT formula is applied to positive extra time. Negative extra time is clamped to zero for safety rather than passing a negative Excel time value to `HOUR()`.
+
+## Run on Windows
+
+Backend terminal:
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Frontend terminal:
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173
+
+## Phase 5 endpoints
+
+- `GET /api/reports/monthly?year=2026&month=6` — employee monthly summaries and daily details.
+- `GET /api/reports/monthly/export?year=2026&month=6` — Excel workbook download.
+- Phase 4 punch endpoints remain available:
+  - `GET /api/attendance/status/{employee_id}`
+  - `POST /api/attendance/punch`
+  - `GET /api/attendance/day?work_date=YYYY-MM-DD`
+  - `GET /api/attendance/events?work_date=YYYY-MM-DD`
+
+API documentation: http://127.0.0.1:8000/docs
+
+## Excel export worksheets
+
+1. **Monthly Summary** — employee, department, days present, days with extra time, incomplete days, total worked hours and total OT hours.
+2. **Daily Details** — each day with attendance punches, session pairs, worked hours, required hours, extra minutes and Excel-rule OT.
+3. **Punch Log** — timestamped IN/OUT events, source and recognition match score.
+
+## Dependencies
+
+`openpyxl` has been added to `backend/requirements.txt` for `.xlsx` report generation. Install updated requirements if upgrading an existing environment:
+
+```powershell
+pip install -r requirements.txt
+```
+
+## Database compatibility
+
+No new database table is required for Phase 5. Existing Phase 4 punch events are used to calculate the monthly reports. Back up the database before upgrading. Use Alembic migrations before production.
+
+## Security limitations — not production-ready
+
+- Admin login/authorization is not yet implemented. Do not expose the API publicly.
+- There is no liveness / anti-spoofing; a photo or replay may fool face recognition.
+- Use HTTPS for Android camera access and protect the database, face embeddings and enrollment images.
+- Add device registration, rate limiting, audit review, backup/restore, data-retention/deletion controls and employee notice/authorization before workplace deployment.
+- Validate false-accept and false-reject rates with the actual phone, camera placement, lighting and employee population.
+- A face similarity score is not a probability of identity.
+
+## Next development steps
+
+- Admin corrections with mandatory reason and audit trail.
+- Holiday/weekly-off calendar and scheduled working days.
+- Configurable shift assignment, grace period and late-entry rules.
+- Half-day and leave policy, after confirming company rules.
+- Admin authentication, roles and trusted device registration.
+- Liveness / anti-spoofing assessment.
+
+
+# Phase 6 — Administrator, Corrections, Audit & Calendar
+
+Phase 6 builds on the Phase 5 monthly reporting system.
+
+## New features
+
+- Administrator sign-in using expiring signed bearer tokens.
+- Password hashing with PBKDF2-HMAC-SHA256 and per-user random salt.
+- Role support: `admin` and `supervisor` in the historical Phase 6 implementation; Phase 11 replaces the active roles with `admin` and `terminal`.
+- Attendance event correction (IN/OUT type or local timestamp) requires a reason.
+- Audit log stores actor, action, record, reason and before/after details for employee creation/updates, punch corrections and calendar changes.
+- Calendar entries support `holiday`, `weekly_off`, and `company_closed`.
+- Admin UI includes calendar management, recent audit history, and correction controls on the punch log.
+- The application automatically adds the new `details` column to an existing Phase 5 `audit_logs` table at startup. New calendar table is created by SQLAlchemy.
+
+## First-time setup
+
+Back up the Phase 5 database first. Configure a strong signing secret in `backend/.env` (the app loads environment variables through the runtime setup; ensure the variable is present before starting the backend):
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Set the generated value as:
+
+```text
+ATTENDEASE_TOKEN_SECRET=your-generated-random-value
+ATTENDEASE_TOKEN_TTL_HOURS=8
+```
+
+Create the first account in the web app using **Register company**. The first account must use the Admin role. After signing in, an Admin can create further Admin and Terminal accounts in Settings. Passwords must be at least 12 characters and are stored as salted PBKDF2 hashes.
+
+Backend:
+
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Frontend:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Sign in at `http://localhost:5173`. The bearer token is held in browser `sessionStorage` and expires after the configured number of hours. Sign out to clear the current browser session.
+
+## Phase 6 API endpoints
+
+- `POST /api/auth/login` — Admin or Terminal login.
+- `GET /api/auth/me` — validate current token.
+- `PATCH /api/admin/attendance/events/{event_id}` — correct a punch with a mandatory reason.
+- `GET /api/admin/audit?limit=200` — inspect audit history.
+- `GET /api/admin/calendar?year=2026&month=6` — view calendar entries.
+- `POST /api/admin/calendar` — add holiday/weekly-off/company-closed date (admin role).
+- `DELETE /api/admin/calendar/{calendar_id}` — remove calendar entry (admin role).
+
+Existing administrative endpoints for employees, departments, attendance views and reports now require an Authorization bearer token. Face recognition and the employee punch submission endpoints remain available to the attendance terminal flow; protect the terminal with HTTPS and device controls before deployment.
+
+## Policy and deployment limits
+
+- Calendar dates are stored and displayed, but do not yet automatically change absence classification, shift targets, OT, or payroll. Confirm company policy before linking these.
+- Late arrival, half-day, leave and salary deduction rules are not guessed or added in this phase.
+- Corrections modify the punch event in place, while the audit record preserves the previous and updated values and the administrator's reason.
+- This is a first admin-security layer, not a production security audit. Add login throttling, CSRF strategy appropriate to the deployment, secure cookie/token handling, device registration, HTTPS, database backup, retention policy and migration management before public deployment.
+- Do not expose the development server on the public internet.
+
+
+# Phase 7 — Calendar-Integrated Attendance & Payroll-Ready Summary
+
+Phase 7 connects the existing company calendar entries to attendance and monthly summaries.
+
+## Calendar rules
+
+- An explicitly recorded `holiday`, `weekly_off`, or `company_closed` date is treated as a non-scheduled date.
+- An unmarked date is treated as a scheduled workday.
+- Weekdays are **not** automatically interpreted as weekly offs. Add the company's actual off dates in Settings → Calendar & audit trail.
+- A scheduled date with no punch is classified as `absent`.
+- A non-scheduled date with no punch retains its calendar type (`holiday`, `weekly_off`, or `company_closed`) and is excluded from absence counts.
+- Attendance punches on a non-scheduled date are counted as `worked_on_off_day`; no special holiday-pay multiplier or alternate overtime policy is inferred.
+- The existing configured daily overtime rounding rule remains unchanged.
+
+## Payroll-ready monthly fields
+
+Each employee's monthly summary now includes:
+- Scheduled workdays
+- Days present (a day with a recorded IN/OUT session)
+- Absence days (scheduled dates without punches)
+- Calendar off days
+- Worked-on-off days
+- Days with extra time and incomplete sessions
+- Total worked hours, extra minutes and daily-rounded OT hours
+
+The Excel export's **Daily Details** sheet now includes dates without punches, calendar type and calendar note. This makes the report useful for attendance review and payroll preparation, but it is not a wage/payroll calculation: salary rates, leave credits, half-days, late deductions and holiday OT multipliers have not been configured.
+
+## Verification
+
+Calendar-aware monthly aggregation is covered by tests for:
+- An unmarked no-punch date classified as a scheduled absence.
+- An explicit weekly-off date excluded from absence counts.
+- Monthly scheduled, present, absent and calendar-off totals.
+- Preservation of the overtime rounding tests.
+
+Before production, configure the actual weekly-off schedule and verify month totals against the company's approved attendance workbook.
+
+
+# Phase 11 — Punch-Only Export, Night-Shift Qualification & Testing
+
+Phase 11 updates the monthly Excel export and attendance calculations, and adds a temporary administrator-only testing workspace.
+
+## Phase 10 changes
+
+- **Daily Details export:** includes only employee/date rows with at least one recorded punch. It no longer creates a row for every calendar date for every employee. Monthly Summary continues to include scheduled, absent and calendar-off totals.
+- **Night-shift qualification:** the 7-hour requirement applies only when one completed, continuous IN/OUT session covers the entire local-time interval from 01:30 through 08:30 on the attendance date. If the session starts after 01:30, ends before 08:30, is incomplete, or does not cover that interval, the requirement is 8 hours.
+- **Testing page:** administrator-only page for manually creating IN/OUT events for any employee and selected date/time. Test events use source `testing`, appear in reports like normal punches, and can be listed/deleted from the Testing page. Deletion is limited to events created by this testing tool and is audit logged.
+- **Version at Phase 10:** backend app version was `0.10.0`. The current Phase 11 release is `0.11.0`.
+
+## Phase 10 API endpoints
+
+- `GET /api/admin/testing/punches?year=2026&month=11` — list test punches for a month (admin only).
+- `POST /api/admin/testing/punches` — create a test punch with `employee_id`, `event_type` (`IN` or `OUT`) and `occurred_at` (local date/time).
+- `DELETE /api/admin/testing/punches/{event_id}` — delete a test punch created by the Testing page only.
+
+Testing page safety: test punches affect attendance totals and Excel exports. Delete test events after validation. Never use the Testing page for live attendance.
+
+## Phase 10 verification
+
+Backend test suite at Phase 10: 9 tests passed, including tests for the exact 01:30–08:30 coverage boundary and punch-only Daily Details export. Existing overtime rounding and calendar summary tests remain passing.
+
+Frontend build could not be verified in this environment because frontend dependencies were not installed; the dependency installation attempt timed out. Run `npm install` and `npm run build` in the `frontend` folder on the development PC before using the UI.
+
+
+## Phase 11 — Editable Rules & Admin/Terminal Accounts
+
+- Attendance rules are editable in **Settings**: standard and night shift durations, qualifying night-window start/end, whether night-window qualification is enabled, minimum extra minutes for OT, and the remaining-minute threshold for half-hour OT rounding. Changes are persisted in the database and audited.
+- The first account is created from the registration page and must be an **Admin**. Registration asks for company name, username, role and password. Later accounts can be created by an authenticated Admin from Settings.
+- Roles are **Admin** and **Terminal**. Admin retains management access. Terminal is limited to the Face terminal interface; recognition and punch endpoints remain available to the terminal workflow, while administrative endpoints reject Terminal tokens.
+- Passwords require at least 12 characters and are stored as PBKDF2-HMAC-SHA256 hashes. Set `ATTENDEASE_TOKEN_SECRET` to a random secret of at least 32 characters before login.
+- Existing databases are upgraded at startup with a `company_name` column on `admin_users` and the new `attendance_settings` table. Back up the database before upgrading.
+
+### Phase 11 API additions
+- `GET /api/auth/bootstrap-status` — tells the registration screen whether the first account can be created.
+- `POST /api/auth/register` — creates the first Admin account, or creates subsequent accounts when called by an authenticated Admin.
+- `GET /api/admin/settings` and `PUT /api/admin/settings` — read/update persisted shift and OT rules (Admin only).
+
+
+# Phase 13 — Multi-company Workspaces, Attendance Day Boundary & Bulk Test Vectors
+
+Current release: **Phase 13 / 0.13.0**.
+
+## What's new
+- Every tenant-owned table now carries a `company_id`. Authenticated requests are scoped to the company embedded in the signed access token; ORM queries and inserts apply the tenant boundary automatically.
+- Public login always displays **Register a new company**. Public registration creates a company and its first Admin. Further Admin/Terminal accounts are created by an authenticated company Admin and remain within that company. Usernames remain globally unique for unambiguous login.
+- Legacy Phase 11 databases are migrated additively: existing rows are assigned to a single legacy company (company ID 1). Back up the database before upgrading.
+- Settings now includes **Attendance day starts at**. The default is 00:00. If set to 04:00, punches before 04:00 are assigned to the previous attendance date. Attendance grouping, day views, daily summaries, punch event views, and report calculations use this boundary.
+- Testing includes bulk vector entry. Select an employee and paste one record per line as `YYYY-MM-DD HH:MM,IN` or `YYYY-MM-DD HH:MM,OUT`. Up to 500 records can be submitted in one batch. Events remain marked as `testing` and removable from the test-punch list.
+
+## Multi-company notes
+- Company data is isolated for employees, departments, punches, attendance, calendars, settings, audit entries, face templates and grants.
+- Usernames and employee codes are currently globally unique identifiers; use distinct values across companies.
+- This is an application-level tenant scope, not a replacement for database-level row-level security. Keep the database private and do not expose it directly to clients.
+
+## Phase 13 validation
+- Backend suite: 13 tests passed.
+- Added tests for company query isolation, duplicate department names across companies, and the configurable attendance-day boundary.
+- API integration smoke test created two companies, created same-named departments in both, and confirmed each company sees only its own department.
+- Frontend production build was not verified because npm dependency installation timed out in the build environment. Run `npm install` and `npm run build` from `frontend` before deployment.
+
+
+## Phase 13 updates
+
+- Absence totals count scheduled workdays only through the current India-local date; future scheduled dates in the selected month are excluded.
+- Monthly summaries include days present excluding short-hours days.
+- Short-hours days show a negative Extra Minutes value and are highlighted in the Daily Details Excel sheet.
+- The company workspace name is displayed in the signed-in application header.
+- Added a separate, read-only developer operations API and dashboard for cross-company counts.
+
+### Developer access configuration
+
+For security, the developer password is not embedded in source code. Configure `ATTENDEASE_DEVELOPER_USERNAME=Midun` and `ATTENDEASE_DEVELOPER_PASSWORD` as deployment secrets, alongside the existing `ATTENDEASE_TOKEN_SECRET`. Do not commit the password or `.env` file. The developer dashboard is available through the separate Developer sign in option.

@@ -1,0 +1,977 @@
+import os
+import uuid
+import secrets
+import hashlib
+from pathlib import Path
+from dotenv import load_dotenv
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+from datetime import time, datetime, date, timedelta
+from contextlib import asynccontextmanager
+
+import cv2
+import numpy as np
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text, inspect
+from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+
+from .database import Base, engine, get_db, SessionLocal
+from . import models
+from .report_service import build_monthly_report
+from .report_export import create_monthly_workbook
+from fastapi.responses import StreamingResponse
+from .attendance_service import now_ist_naive, next_punch_for_employee, employee_day_summary, refresh_daily_record, attendance_work_date
+from .face_service import build_template, recognize, FaceModelUnavailable, FaceProcessingError
+from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
+from .schemas import (
+    HealthResponse, DepartmentCreate, DepartmentRead,
+    EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate
+)
+
+APP_VERSION = "0.13.0"
+BASE_DIR = Path(__file__).resolve().parents[1]
+PRIVATE_DATA_DIR = Path(os.getenv("PRIVATE_DATA_DIR", str(BASE_DIR / "private_data")))
+ENROLLMENT_DIR = PRIVATE_DATA_DIR / "face_enrollment"
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_IMAGES_PER_EMPLOYEE = 10
+ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Development convenience. Production should use Alembic migrations.
+    Base.metadata.create_all(bind=engine)
+    # Additive tenant migration: legacy data is assigned to a single legacy company.
+    with engine.begin() as connection:
+        tables = inspect(engine).get_table_names()
+        if "companies" in tables and connection.execute(text("SELECT COUNT(*) FROM companies")).scalar() == 0:
+            legacy_rows = 0
+            for legacy_table in ("admin_users", "employees", "departments", "punch_events", "attendance_settings"):
+                if legacy_table in tables:
+                    legacy_rows += int(connection.execute(text(f"SELECT COUNT(*) FROM {legacy_table}")).scalar() or 0)
+            if legacy_rows:
+                connection.execute(text("INSERT INTO companies (id, name, created_at) VALUES (1, 'Default Company', CURRENT_TIMESTAMP)"))
+        tenant_tables = ["departments", "employees", "shift_rules", "face_templates", "face_enrollment_images", "punch_events", "daily_attendance", "admin_users", "audit_logs", "face_recognition_grants", "attendance_calendar_days", "attendance_settings"]
+        for table in tenant_tables:
+            if table in tables:
+                cols = {c["name"] for c in inspect(engine).get_columns(table)}
+                if "company_id" not in cols:
+                    connection.execute(text(f"ALTER TABLE {table} ADD COLUMN company_id INTEGER NOT NULL DEFAULT 1"))
+        if "attendance_settings" in tables:
+            cols = {c["name"] for c in inspect(engine).get_columns("attendance_settings")}
+            if "attendance_day_start" not in cols:
+                connection.execute(text("ALTER TABLE attendance_settings ADD COLUMN attendance_day_start TIME NOT NULL DEFAULT '00:00:00'"))
+        if "admin_users" in tables:
+            legacy_name = connection.execute(text("SELECT company_name FROM admin_users WHERE company_name <> '' ORDER BY id LIMIT 1")).scalar()
+            if legacy_name:
+                connection.execute(text("UPDATE companies SET name = :name WHERE id = 1"), {"name": legacy_name})
+    # Lightweight compatibility migration for existing Phase 5 databases.
+    audit_columns = {column["name"] for column in inspect(engine).get_columns("audit_logs")}
+    if "details" not in audit_columns:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE audit_logs ADD COLUMN details TEXT"))
+    user_columns = {column["name"] for column in inspect(engine).get_columns("admin_users")}
+    if "company_name" not in user_columns:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE admin_users ADD COLUMN company_name VARCHAR(160) NOT NULL DEFAULT ''"))
+    ENROLLMENT_DIR.mkdir(parents=True, exist_ok=True)
+    with SessionLocal() as db:
+        if db.query(models.AttendanceSettings).count() == 0:
+            db.add(models.AttendanceSettings())
+            db.commit()
+        if db.query(models.ShiftRule).count() == 0:
+            db.add_all([
+                models.ShiftRule(name="Standard shift", required_hours=8,
+                                 applies_from=time(0, 0), is_default=True),
+                models.ShiftRule(name="Evening shift", required_hours=7,
+                                 applies_from=time(19, 0), is_default=False),
+            ])
+            db.commit()
+    yield
+
+app = FastAPI(
+    title="Employee Attendance API",
+    description="Phase 13: attendance summaries, short-hours reporting, company administration and operational overview.",
+    version=APP_VERSION,
+    lifespan=lifespan,
+)
+
+allowed_origins = os.getenv(
+    "CORS_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173"
+).split(",")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in allowed_origins if origin.strip()],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.get("/")
+def root():
+    return {"message": "Employee Attendance API is running", "docs": "/docs", "version": APP_VERSION}
+
+@app.get("/api/health", response_model=HealthResponse)
+def health(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+    return HealthResponse(status="ok", database="connected", app_version=APP_VERSION)
+
+@app.get("/api/departments", response_model=list[DepartmentRead])
+def list_departments(db: Session = Depends(get_db), admin=Depends(require_admin)):
+    return db.query(models.Department).filter(
+        models.Department.is_active.is_(True)
+    ).order_by(models.Department.name).all()
+
+@app.post("/api/departments", response_model=DepartmentRead, status_code=201)
+def create_department(payload: DepartmentCreate, db: Session = Depends(get_db), admin=Depends(require_admin)):
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Department name is required")
+    existing = db.query(models.Department).filter(
+        models.Department.name.ilike(name)
+    ).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="Department already exists")
+    department = models.Department(name=name)
+    db.add(department)
+    db.commit()
+    db.refresh(department)
+    return department
+
+def employee_to_read(employee: models.Employee) -> EmployeeRead:
+    return EmployeeRead(
+        id=employee.id,
+        employee_code=employee.employee_code,
+        full_name=employee.full_name,
+        department_id=employee.department_id,
+        is_active=employee.is_active,
+        created_at=employee.created_at,
+        enrollment_image_count=len(employee.enrollment_images),
+    )
+
+@app.get("/api/employees", response_model=list[EmployeeRead])
+def list_employees(
+    include_inactive: bool = False,
+    db: Session = Depends(get_db), admin=Depends(require_admin)
+):
+    query = db.query(models.Employee)
+    if not include_inactive:
+        query = query.filter(models.Employee.is_active.is_(True))
+    employees = query.order_by(models.Employee.employee_code).all()
+    return [employee_to_read(employee) for employee in employees]
+
+@app.post("/api/employees", response_model=EmployeeRead, status_code=201)
+def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admin=Depends(require_admin)):
+    code = payload.employee_code.strip().upper()
+    name = payload.full_name.strip()
+    if not code or not name:
+        raise HTTPException(status_code=422, detail="Employee ID and name are required")
+
+    if db.query(models.Employee).filter(
+        models.Employee.employee_code == code
+    ).first():
+        raise HTTPException(status_code=409, detail="Employee ID already exists")
+
+    if payload.department_id is not None:
+        department = db.get(models.Department, payload.department_id)
+        if department is None or not department.is_active:
+            raise HTTPException(status_code=404, detail="Department not found")
+
+    employee = models.Employee(
+        employee_code=code,
+        full_name=name,
+        department_id=payload.department_id,
+    )
+    db.add(employee)
+    db.flush()
+    _audit(db, admin.username, "employee.created", "employee", str(employee.id),
+           "Employee record created", {"employee_code": code, "full_name": name})
+    db.commit()
+    db.refresh(employee)
+    return employee_to_read(employee)
+
+@app.patch("/api/employees/{employee_id}", response_model=EmployeeRead)
+def update_employee(
+    employee_id: int,
+    payload: EmployeeUpdate,
+    db: Session = Depends(get_db), admin=Depends(require_admin)
+):
+    employee = db.get(models.Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="Employee not found")
+
+    changes = payload.model_dump(exclude_unset=True)
+    if "full_name" in changes and changes["full_name"] is not None:
+        changes["full_name"] = changes["full_name"].strip()
+        if not changes["full_name"]:
+            raise HTTPException(status_code=422, detail="Name cannot be empty")
+
+    if changes.get("department_id") is not None:
+        department = db.get(models.Department, changes["department_id"])
+        if department is None or not department.is_active:
+            raise HTTPException(status_code=404, detail="Department not found")
+
+    before = {key: getattr(employee, key) for key in changes}
+    for key, value in changes.items():
+        setattr(employee, key, value)
+    _audit(db, admin.username, "employee.updated", "employee", str(employee.id),
+           "Employee details updated", {"before": before, "after": changes})
+    db.commit()
+    db.refresh(employee)
+    return employee_to_read(employee)
+
+@app.post("/api/employees/{employee_id}/face-enrollment", status_code=201)
+async def upload_face_enrollment_images(
+    employee_id: int,
+    images: list[UploadFile] = File(...),
+    db: Session = Depends(get_db), admin=Depends(require_admin)
+):
+    """
+    Store temporary enrollment captures privately for the next phase's
+    YuNet/SFace embedding generation. This endpoint does not yet recognize
+    faces or create templates.
+    """
+    employee = db.get(models.Employee, employee_id)
+    if employee is None or not employee.is_active:
+        raise HTTPException(status_code=404, detail="Active employee not found")
+
+    if not images:
+        raise HTTPException(status_code=422, detail="Upload at least one image")
+    if len(images) > MAX_IMAGES_PER_EMPLOYEE:
+        raise HTTPException(status_code=413, detail=f"Maximum {MAX_IMAGES_PER_EMPLOYEE} images per upload")
+
+    current_count = db.query(models.FaceEnrollmentImage).filter(
+        models.FaceEnrollmentImage.employee_id == employee_id
+    ).count()
+    if current_count + len(images) > MAX_IMAGES_PER_EMPLOYEE:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Employee can have at most {MAX_IMAGES_PER_EMPLOYEE} enrollment images in this phase"
+        )
+
+    saved_paths: list[Path] = []
+    records: list[models.FaceEnrollmentImage] = []
+
+    try:
+        for upload in images:
+            if upload.content_type not in ALLOWED_CONTENT_TYPES:
+                raise HTTPException(status_code=415, detail="Only JPEG, PNG or WEBP images are accepted")
+
+            content = await upload.read()
+            if not content or len(content) > MAX_IMAGE_BYTES:
+                raise HTTPException(status_code=413, detail="Each image must be between 1 byte and 5 MB")
+
+            decoded = cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR)
+            if decoded is None or decoded.size == 0:
+                raise HTTPException(status_code=422, detail="One uploaded file is not a valid image")
+
+            height, width = decoded.shape[:2]
+            if width < 160 or height < 160:
+                raise HTTPException(status_code=422, detail="Image resolution must be at least 160 x 160")
+
+            filename = f"{employee.employee_code}_{uuid.uuid4().hex}.jpg"
+            employee_dir = ENROLLMENT_DIR / str(employee.id)
+            employee_dir.mkdir(parents=True, exist_ok=True)
+            destination = employee_dir / filename
+
+            # Re-encode to JPEG so file extension and stored bytes agree.
+            ok, encoded = cv2.imencode(".jpg", decoded)
+            if not ok:
+                raise HTTPException(status_code=422, detail="Could not process uploaded image")
+            destination.write_bytes(encoded.tobytes())
+            saved_paths.append(destination)
+
+            records.append(models.FaceEnrollmentImage(
+                employee_id=employee.id,
+                stored_filename=str(destination.relative_to(PRIVATE_DATA_DIR)),
+                content_type="image/jpeg",
+                file_size=destination.stat().st_size,
+            ))
+
+        db.add_all(records)
+        db.commit()
+    except Exception:
+        db.rollback()
+        for path in saved_paths:
+            path.unlink(missing_ok=True)
+        raise
+    finally:
+        for upload in images:
+            await upload.close()
+
+    return {
+        "message": "Enrollment images saved for processing in the next phase",
+        "employee_code": employee.employee_code,
+        "saved_count": len(records),
+        "recognition_ready": False,
+    }
+
+
+@app.post("/api/employees/{employee_id}/face-template", status_code=201)
+def create_face_template(employee_id: int, db: Session = Depends(get_db), admin=Depends(require_admin)):
+    employee = db.get(models.Employee, employee_id)
+    if employee is None or not employee.is_active:
+        raise HTTPException(status_code=404, detail="Active employee not found")
+    try:
+        count = build_template(db, employee, PRIVATE_DATA_DIR)
+    except FaceModelUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except FaceProcessingError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"message": "Face template created", "employee_code": employee.employee_code,
+            "processed_images": count, "recognition_ready": True}
+
+
+@app.post("/api/face/recognize")
+async def recognize_face(image: UploadFile = File(...), db: Session = Depends(get_db), user=Depends(get_current_admin)):
+    if image.content_type not in ALLOWED_CONTENT_TYPES:
+        raise HTTPException(status_code=415, detail="Upload JPEG, PNG or WEBP.")
+    content = await image.read()
+    await image.close()
+    try:
+        result = recognize(db, content)
+        if result.get("matched") and result.get("employee_id") is not None:
+            raw_token = secrets.token_urlsafe(32)
+            token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+            issued_at = now_ist_naive()
+            db.add(models.FaceRecognitionGrant(
+                token_hash=token_hash,
+                employee_id=result["employee_id"],
+                confidence=result["similarity"],
+                expires_at=issued_at + timedelta(minutes=2),
+            ))
+            db.commit()
+            result["punch_token"] = raw_token
+        else:
+            result["punch_token"] = None
+        return result
+    except FaceModelUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except FaceProcessingError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.delete("/api/employees/{employee_id}/face-enrollment", status_code=200)
+def delete_face_enrollment_images(employee_id: int, db: Session = Depends(get_db), admin=Depends(require_admin)):
+    employee = db.get(models.Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="Employee not found")
+
+    records = db.query(models.FaceEnrollmentImage).filter(
+        models.FaceEnrollmentImage.employee_id == employee_id
+    ).all()
+
+    for record in records:
+        path = PRIVATE_DATA_DIR / record.stored_filename
+        path.unlink(missing_ok=True)
+        db.delete(record)
+
+    db.commit()
+    return {"message": "Enrollment images deleted", "deleted_count": len(records)}
+
+
+# ---------------- PHASE 4: ATTENDANCE PUNCHING ----------------
+
+@app.get("/api/attendance/status/{employee_id}")
+def attendance_status(employee_id: int, db: Session = Depends(get_db), user=Depends(get_current_admin)):
+    employee = db.get(models.Employee, employee_id)
+    if employee is None or not employee.is_active:
+        raise HTTPException(status_code=404, detail="Active employee not found")
+    last = db.query(models.PunchEvent).filter(
+        models.PunchEvent.employee_id == employee_id
+    ).order_by(models.PunchEvent.occurred_at.desc(), models.PunchEvent.id.desc()).first()
+    return {
+        "employee_id": employee.id,
+        "employee_code": employee.employee_code,
+        "full_name": employee.full_name,
+        "last_event": last.event_type if last else None,
+        "last_event_at": last.occurred_at.isoformat(sep=" ", timespec="minutes") if last else None,
+        "next_punch": next_punch_for_employee(db, employee_id),
+    }
+
+
+@app.post("/api/attendance/punch", status_code=201)
+def create_attendance_punch(payload: PunchCreate, db: Session = Depends(get_db), user=Depends(get_current_admin)):
+    employee = db.get(models.Employee, payload.employee_id)
+    if employee is None or not employee.is_active:
+        raise HTTPException(status_code=404, detail="Active employee not found")
+
+    if payload.confidence < 0.45:
+        raise HTTPException(status_code=403, detail="Face match score is below the minimum punch threshold")
+
+    token_hash = hashlib.sha256(payload.punch_token.encode("utf-8")).hexdigest()
+    grant = db.query(models.FaceRecognitionGrant).filter(
+        models.FaceRecognitionGrant.token_hash == token_hash,
+        models.FaceRecognitionGrant.employee_id == employee.id,
+    ).first()
+    timestamp = now_ist_naive()
+    if grant is None or grant.consumed_at is not None or grant.expires_at < timestamp:
+        raise HTTPException(status_code=403, detail="Recognition proof is missing, expired or already used")
+    if abs(float(grant.confidence) - float(payload.confidence)) > 0.0001:
+        raise HTTPException(status_code=403, detail="Recognition score does not match the verified scan")
+
+    expected = next_punch_for_employee(db, employee.id)
+    if payload.event_type != expected:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Invalid punch sequence. The next allowed punch is {expected}."
+        )
+
+    grant.consumed_at = timestamp
+    event = models.PunchEvent(
+        employee_id=employee.id,
+        event_type=payload.event_type,
+        occurred_at=timestamp,
+        source=payload.source,
+        confidence=payload.confidence,
+    )
+    db.add(event)
+    db.commit()
+    db.refresh(event)
+
+    summary = refresh_daily_record(db, employee, attendance_work_date(db, timestamp))
+    return {
+        "message": f"{payload.event_type} punch recorded",
+        "event_id": event.id,
+        "employee_id": employee.id,
+        "employee_code": employee.employee_code,
+        "full_name": employee.full_name,
+        "event_type": event.event_type,
+        "occurred_at": timestamp.isoformat(sep=" ", timespec="seconds"),
+        "next_punch": next_punch_for_employee(db, employee.id),
+        "today_summary": summary,
+    }
+
+
+@app.get("/api/attendance/day")
+def attendance_day(work_date: date | None = None, db: Session = Depends(get_db), admin=Depends(require_admin)):
+    selected_date = work_date or attendance_work_date(db, now_ist_naive())
+    employees = db.query(models.Employee).filter(
+        models.Employee.is_active.is_(True)
+    ).order_by(models.Employee.employee_code).all()
+
+    rows = [employee_day_summary(db, employee, selected_date) for employee in employees]
+    today_ist = now_ist_naive().date()
+    if selected_date > today_ist:
+        for row in rows:
+            if not row["has_punch"] and row["is_scheduled_workday"]:
+                row["status"] = "upcoming"
+    present = sum(1 for row in rows if row["has_punch"])
+    today_ist = now_ist_naive().date()
+    absent = sum(1 for row in rows if selected_date <= today_ist and row["is_scheduled_workday"] and not row["has_punch"])
+    calendar_off = sum(1 for row in rows if not row["is_scheduled_workday"])
+    completed = sum(1 for row in rows if row["status"] == "completed")
+    in_progress = sum(1 for row in rows if row["status"] == "in_progress")
+    total_ot = round(sum(row["ot_hours"] for row in rows), 2)
+
+    # Refresh persisted daily calculations for the selected date.
+    for employee in employees:
+        refresh_daily_record(db, employee, selected_date)
+
+    return {
+        "work_date": selected_date.isoformat(),
+        "employees": rows,
+        "totals": {
+            "employee_count": len(employees),
+            "present": present,
+            "absent": absent,
+            "calendar_off": calendar_off,
+            "scheduled_workdays": len(employees) - calendar_off,
+            "completed": completed,
+            "in_progress": in_progress,
+            "total_ot_hours": total_ot,
+        },
+    }
+
+
+@app.get("/api/attendance/events")
+def attendance_events(
+    work_date: date | None = None,
+    employee_id: int | None = None,
+    limit: int = 300,
+    db: Session = Depends(get_db), admin=Depends(require_admin)
+):
+    selected_date = work_date or attendance_work_date(db, now_ist_naive())
+    cfg = db.query(models.AttendanceSettings).first()
+    boundary = cfg.attendance_day_start if cfg else time(0, 0)
+    start = datetime.combine(selected_date, boundary)
+    end = datetime.combine(selected_date + timedelta(days=1), boundary)
+    query = db.query(models.PunchEvent, models.Employee).join(
+        models.Employee, models.PunchEvent.employee_id == models.Employee.id
+    ).filter(
+        models.PunchEvent.occurred_at >= start,
+        models.PunchEvent.occurred_at < end,
+    )
+    if employee_id is not None:
+        query = query.filter(models.PunchEvent.employee_id == employee_id)
+    records = query.order_by(models.PunchEvent.occurred_at.desc()).limit(min(max(limit, 1), 1000)).all()
+    return [{
+        "id": event.id,
+        "employee_id": employee.id,
+        "employee_code": employee.employee_code,
+        "full_name": employee.full_name,
+        "event_type": event.event_type,
+        "occurred_at": event.occurred_at.isoformat(sep=" ", timespec="seconds"),
+        "confidence": event.confidence,
+        "source": event.source,
+    } for event, employee in records]
+
+
+# ---------------- PHASE 5: MONTHLY REPORTS ----------------
+
+def _monthly_punch_events(db: Session, year: int, month: int):
+    from calendar import monthrange
+    start = datetime(year, month, 1)
+    end = datetime(year, month, monthrange(year, month)[1]) + timedelta(days=1)
+    records = db.query(models.PunchEvent, models.Employee).join(
+        models.Employee, models.PunchEvent.employee_id == models.Employee.id
+    ).filter(
+        models.PunchEvent.occurred_at >= start,
+        models.PunchEvent.occurred_at < end,
+    ).order_by(models.PunchEvent.occurred_at.asc()).all()
+    return [{
+        "id": event.id,
+        "employee_id": employee.id,
+        "employee_code": employee.employee_code,
+        "full_name": employee.full_name,
+        "event_type": event.event_type,
+        "occurred_at": event.occurred_at.isoformat(sep=" ", timespec="seconds"),
+        "confidence": event.confidence,
+        "source": event.source,
+    } for event, employee in records]
+
+
+@app.get("/api/reports/monthly")
+def monthly_attendance_report(
+    year: int,
+    month: int,
+    db: Session = Depends(get_db), admin=Depends(require_admin)
+):
+    if year < 2000 or year > 2100:
+        raise HTTPException(status_code=422, detail="Year must be between 2000 and 2100")
+    if month < 1 or month > 12:
+        raise HTTPException(status_code=422, detail="Month must be between 1 and 12")
+    report = build_monthly_report(db, year, month)
+    return {
+        "year": report["year"],
+        "month": report["month"],
+        "month_name": report["month_name"],
+        "employee_count": report["employee_count"],
+        "summary": report["summary"],
+        "daily": report["daily"],
+    }
+
+
+@app.get("/api/reports/monthly/export")
+def export_monthly_attendance_report(
+    year: int,
+    month: int,
+    db: Session = Depends(get_db), admin=Depends(require_admin)
+):
+    if year < 2000 or year > 2100 or month < 1 or month > 12:
+        raise HTTPException(status_code=422, detail="Provide a valid year and month")
+    report = build_monthly_report(db, year, month)
+    events = _monthly_punch_events(db, year, month)
+    workbook = create_monthly_workbook(report, events)
+    filename = f"Attendance_{report['month_name']}_{year}.xlsx"
+    return StreamingResponse(
+        workbook,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# ---------------- PHASE 6: ADMIN SECURITY, CORRECTIONS & CALENDAR ----------------
+
+from pydantic import BaseModel, Field
+from datetime import datetime as _datetime
+import json as _json
+
+
+class RegistrationPayload(BaseModel):
+    company_name: str = Field(default="Current company", min_length=2, max_length=160)
+    username: str = Field(min_length=3, max_length=80)
+    role: str = Field(pattern=r"^(admin|terminal)$")
+    password: str = Field(min_length=12, max_length=200)
+
+
+class AttendanceSettingsPayload(BaseModel):
+    standard_required_hours: int = Field(ge=1, le=24)
+    night_required_hours: int = Field(ge=1, le=24)
+    night_window_start: time
+    night_window_end: time
+    night_window_enabled: bool = True
+    ot_minimum_minutes: int = Field(ge=0, le=600)
+    ot_half_hour_threshold: int = Field(ge=0, le=59)
+    attendance_day_start: time = time(0, 0)
+
+
+class AdminLoginPayload(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class AttendanceCorrectionPayload(BaseModel):
+    event_type: str = Field(pattern=r"^(IN|OUT)$")
+    occurred_at: _datetime
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class CalendarDayPayload(BaseModel):
+    calendar_date: date
+    title: str = Field(min_length=1, max_length=160)
+    day_type: str = Field(pattern=r"^(holiday|weekly_off|company_closed)$")
+
+
+class TestingPunchPayload(BaseModel):
+    employee_id: int
+    event_type: str = Field(pattern=r"^(IN|OUT)$")
+    occurred_at: _datetime
+
+class TestingPunchBulkPayload(BaseModel):
+    employee_id: int
+    rows: list[dict] = Field(min_length=1, max_length=500)
+
+
+@app.post("/api/auth/register", status_code=201)
+def register_account(payload: RegistrationPayload, db: Session = Depends(get_db), credentials=Depends(__import__("app.auth_service", fromlist=["bearer"]).bearer)):
+    """Create a new company workspace and its first Admin, or add a user to the signed-in Admin's company."""
+    if credentials is not None:
+        from .auth_service import _b64, TOKEN_SECRET
+        import hmac as _hmac, hashlib as _hashlib, json as _jsonlib, base64 as _base64
+        try:
+            body, sig = credentials.credentials.split(".", 1)
+            expected = _b64(_hmac.new(TOKEN_SECRET.encode(), body.encode(), _hashlib.sha256).digest())
+            data = _jsonlib.loads(_base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+            actor = db.query(models.AdminUser).filter_by(username=data.get("sub"), is_active=True).first()
+            if len(TOKEN_SECRET) < 32 or not _hmac.compare_digest(sig, expected) or not actor or actor.role != "admin" or data.get("role") != "admin" or int(data.get("exp", 0)) <= int(datetime.now().timestamp()) or actor.company_id != int(data.get("company_id", 0)):
+                raise ValueError()
+            db.info["company_id"] = actor.company_id
+            company = db.get(models.Company, actor.company_id)
+        except Exception:
+            raise HTTPException(status_code=403, detail="Only an authenticated company Admin can add accounts.")
+    else:
+        company = models.Company(name=payload.company_name.strip())
+        db.add(company); db.flush()
+        db.info["company_id"] = company.id
+        if payload.role != "admin":
+            raise HTTPException(status_code=400, detail="The first account for a company must be an Admin.")
+    username = payload.username.strip()
+    if db.query(models.AdminUser).filter(models.AdminUser.username == username).first():
+        raise HTTPException(status_code=409, detail="Username already exists. Choose a globally unique username.")
+    try:
+        password_hash = hash_password(payload.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    user = models.AdminUser(username=username, password_hash=password_hash, role=payload.role,
+                            company_name=company.name, company_id=company.id)
+    db.add(user); db.commit(); db.refresh(user)
+    return {"id": user.id, "username": user.username, "role": user.role, "company_name": company.name, "company_id": company.id}
+
+
+@app.get("/api/auth/bootstrap-status")
+def bootstrap_status(db: Session = Depends(get_db)):
+    return {"registration_open": True}
+
+
+@app.get("/api/admin/settings")
+def read_attendance_settings(db: Session = Depends(get_db), user=Depends(require_admin)):
+    cfg = db.query(models.AttendanceSettings).first()
+    if cfg is None:
+        cfg = models.AttendanceSettings(); db.add(cfg); db.commit(); db.refresh(cfg)
+    return {"standard_required_hours": cfg.standard_required_hours, "night_required_hours": cfg.night_required_hours,
+            "night_window_start": cfg.night_window_start.strftime("%H:%M"), "night_window_end": cfg.night_window_end.strftime("%H:%M"),
+            "night_window_enabled": cfg.night_window_enabled, "ot_minimum_minutes": cfg.ot_minimum_minutes,
+            "ot_half_hour_threshold": cfg.ot_half_hour_threshold, "attendance_day_start": cfg.attendance_day_start.strftime("%H:%M")}
+
+
+@app.put("/api/admin/settings")
+def update_attendance_settings(payload: AttendanceSettingsPayload, db: Session = Depends(get_db), user=Depends(require_admin)):
+    if payload.night_window_start >= payload.night_window_end:
+        raise HTTPException(status_code=422, detail="Night shift window end must be later than its start.")
+    cfg = db.query(models.AttendanceSettings).first()
+    if cfg is None: cfg = models.AttendanceSettings(); db.add(cfg)
+    for key, value in payload.model_dump().items(): setattr(cfg, key, value)
+    _audit(db, user.username, "settings.attendance_rules_updated", "attendance_settings", str(cfg.id),
+           "Attendance and overtime rules updated", payload.model_dump(mode="json"))
+    db.commit()
+    return read_attendance_settings(db, user)
+
+
+@app.post("/api/auth/login")
+def admin_login(payload: AdminLoginPayload, db: Session = Depends(get_db)):
+    user = db.query(models.AdminUser).filter(
+        models.AdminUser.username == payload.username.strip(),
+        models.AdminUser.is_active.is_(True)
+    ).first()
+    if user is None or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Incorrect username or password.")
+    db.info["company_id"] = user.company_id
+    token = issue_token(user.username, user.role, user.company_id)
+    return {"access_token": token, "token_type": "bearer",
+            "expires_in": int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")) * 3600,
+            "username": user.username, "role": user.role, "company_id": user.company_id, "company_name": user.company_name}
+
+
+@app.get("/api/auth/me")
+def admin_me(user=Depends(get_current_admin)):
+    return {"username": user.username, "role": user.role, "company_id": user.company_id, "company_name": user.company_name}
+
+
+def _audit(db: Session, actor: str, action: str, entity_type: str,
+           entity_id: str | None, reason: str | None, details: dict | None = None):
+    db.add(models.AuditLog(
+        actor_username=actor, action=action, entity_type=entity_type,
+        entity_id=entity_id, reason=reason,
+        details=_json.dumps(details, ensure_ascii=False) if details else None,
+    ))
+
+
+@app.get("/api/admin/testing/punches")
+def list_testing_punches(
+    year: int, month: int, db: Session = Depends(get_db), user=Depends(require_admin)
+):
+    if year < 2000 or year > 2100 or month < 1 or month > 12:
+        raise HTTPException(status_code=422, detail="Provide a valid year and month")
+    from calendar import monthrange
+    start = _datetime(year, month, 1)
+    end = _datetime(year, month, monthrange(year, month)[1], 23, 59, 59)
+    rows = db.query(models.PunchEvent, models.Employee).join(
+        models.Employee, models.Employee.id == models.PunchEvent.employee_id
+    ).filter(models.PunchEvent.source == "testing",
+             models.PunchEvent.occurred_at >= start,
+             models.PunchEvent.occurred_at <= end).order_by(
+                 models.PunchEvent.occurred_at.desc()).all()
+    return [{"id": e.id, "employee_id": emp.id, "employee_code": emp.employee_code,
+             "full_name": emp.full_name, "event_type": e.event_type,
+             "occurred_at": e.occurred_at.isoformat(sep=" ", timespec="seconds")}
+            for e, emp in rows]
+
+
+@app.post("/api/admin/testing/punches", status_code=201)
+def create_testing_punch(
+    payload: TestingPunchPayload, db: Session = Depends(get_db), user=Depends(require_admin)
+):
+    employee = db.get(models.Employee, payload.employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    stamp = payload.occurred_at
+    if stamp.tzinfo is not None:
+        stamp = stamp.replace(tzinfo=None)
+    event = models.PunchEvent(employee_id=employee.id, event_type=payload.event_type,
+                              occurred_at=stamp, source="testing", confidence=None)
+    db.add(event)
+    _audit(db, user.username, "testing.punch_created", "punch_event", None,
+           "Temporary testing punch", {"employee_id": employee.id,
+           "event_type": payload.event_type, "occurred_at": stamp.isoformat(sep=" ")})
+    db.commit()
+    db.refresh(event)
+    refresh_daily_record(db, employee, attendance_work_date(db, stamp))
+    return {"id": event.id, "employee_id": employee.id, "employee_code": employee.employee_code,
+            "full_name": employee.full_name, "event_type": event.event_type,
+            "occurred_at": event.occurred_at.isoformat(sep=" ", timespec="seconds"),
+            "source": "testing"}
+
+
+@app.post("/api/admin/testing/punches/bulk", status_code=201)
+def create_testing_punches_bulk(payload: TestingPunchBulkPayload, db: Session = Depends(get_db), user=Depends(require_admin)):
+    employee = db.get(models.Employee, payload.employee_id)
+    if employee is None or not employee.is_active:
+        raise HTTPException(status_code=404, detail="Active employee not found")
+    records = []
+    for index, row in enumerate(payload.rows, start=1):
+        try:
+            event_type = str(row.get("event_type", "")).upper().strip()
+            occurred_at = _datetime.fromisoformat(str(row.get("occurred_at", "")))
+            if event_type not in {"IN", "OUT"}:
+                raise ValueError("Event must be IN or OUT")
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Row {index}: provide a valid ISO date/time and IN or OUT event") from exc
+        records.append(models.PunchEvent(employee_id=employee.id, event_type=event_type, occurred_at=occurred_at, source="testing"))
+    db.add_all(records)
+    _audit(db, user.username, "testing.punches_bulk_created", "employee", str(employee.id), "Bulk test vector imported", {"count": len(records)})
+    db.commit()
+    return {"created_count": len(records), "message": f"Created {len(records)} testing punches."}
+
+
+@app.delete("/api/admin/testing/punches/{event_id}")
+def delete_testing_punch(
+    event_id: int, db: Session = Depends(get_db), user=Depends(require_admin)
+):
+    event = db.get(models.PunchEvent, event_id)
+    if event is None or event.source != "testing":
+        raise HTTPException(status_code=404, detail="Testing punch not found")
+    employee = db.get(models.Employee, event.employee_id)
+    work_date = attendance_work_date(db, event.occurred_at)
+    before = {"employee_id": event.employee_id, "event_type": event.event_type,
+              "occurred_at": event.occurred_at.isoformat(sep=" ")}
+    db.delete(event)
+    _audit(db, user.username, "testing.punch_deleted", "punch_event", str(event_id),
+           "Temporary testing punch removed", before)
+    db.commit()
+    if employee:
+        refresh_daily_record(db, employee, work_date)
+    return {"message": "Testing punch deleted"}
+
+
+@app.get("/api/admin/audit")
+def list_audit_logs(
+    limit: int = 100, db: Session = Depends(get_db), user=Depends(require_admin)
+):
+    rows = db.query(models.AuditLog).order_by(
+        models.AuditLog.created_at.desc(), models.AuditLog.id.desc()
+    ).limit(min(max(limit, 1), 500)).all()
+    return [{
+        "id": x.id, "actor_username": x.actor_username, "action": x.action,
+        "entity_type": x.entity_type, "entity_id": x.entity_id,
+        "reason": x.reason, "details": x.details,
+        "created_at": x.created_at.isoformat(sep=" ", timespec="seconds"),
+    } for x in rows]
+
+
+@app.patch("/api/admin/attendance/events/{event_id}")
+def correct_attendance_event(
+    event_id: int, payload: AttendanceCorrectionPayload,
+    db: Session = Depends(get_db), user=Depends(require_admin)
+):
+    event = db.get(models.PunchEvent, event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="Punch event not found.")
+    reason = payload.reason.strip()
+    if len(reason) < 5:
+        raise HTTPException(status_code=422, detail="A meaningful correction reason is required.")
+    old = {"event_type": event.event_type, "occurred_at": event.occurred_at.isoformat(sep=" ")}
+    new_time = payload.occurred_at
+    if new_time.tzinfo is not None:
+        new_time = new_time.astimezone().replace(tzinfo=None)
+    event.event_type = payload.event_type
+    event.occurred_at = new_time
+    event.source = "admin_correction"
+    _audit(db, user.username, "attendance.corrected", "punch_event", str(event.id),
+           reason, {"before": old, "after": {"event_type": event.event_type,
+                                            "occurred_at": event.occurred_at.isoformat(sep=" ")}})
+    db.commit()
+    return {"message": "Punch corrected and audit entry recorded.", "event_id": event.id}
+
+
+@app.get("/api/admin/calendar")
+def get_attendance_calendar(
+    year: int, month: int, db: Session = Depends(get_db), user=Depends(require_admin)
+):
+    if year < 2000 or year > 2100 or month not in range(1, 13):
+        raise HTTPException(status_code=422, detail="Invalid year or month.")
+    from calendar import monthrange
+    start = date(year, month, 1)
+    end = date(year, month, monthrange(year, month)[1])
+    rows = db.query(models.AttendanceCalendarDay).filter(
+        models.AttendanceCalendarDay.calendar_date >= start,
+        models.AttendanceCalendarDay.calendar_date <= end
+    ).order_by(models.AttendanceCalendarDay.calendar_date).all()
+    return [{"id": x.id, "calendar_date": x.calendar_date.isoformat(),
+             "title": x.title, "day_type": x.day_type,
+             "created_by": x.created_by} for x in rows]
+
+
+@app.post("/api/admin/calendar", status_code=201)
+def add_attendance_calendar_day(
+    payload: CalendarDayPayload, db: Session = Depends(get_db), user=Depends(require_admin)
+):
+    title = payload.title.strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="Calendar title is required.")
+    existing = db.query(models.AttendanceCalendarDay).filter(
+        models.AttendanceCalendarDay.calendar_date == payload.calendar_date
+    ).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="A calendar entry already exists for this date.")
+    row = models.AttendanceCalendarDay(
+        calendar_date=payload.calendar_date, title=title, day_type=payload.day_type,
+        created_by=user.username,
+    )
+    db.add(row)
+    _audit(db, user.username, "calendar.created", "calendar_day", payload.calendar_date.isoformat(),
+           None, {"title": title, "day_type": payload.day_type})
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "calendar_date": row.calendar_date.isoformat(),
+            "title": row.title, "day_type": row.day_type, "created_by": row.created_by}
+
+
+@app.delete("/api/admin/calendar/{calendar_id}")
+def delete_attendance_calendar_day(
+    calendar_id: int, db: Session = Depends(get_db), user=Depends(require_admin)
+):
+    row = db.get(models.AttendanceCalendarDay, calendar_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Calendar entry not found.")
+    details = {"calendar_date": row.calendar_date.isoformat(), "title": row.title, "day_type": row.day_type}
+    db.delete(row)
+    _audit(db, user.username, "calendar.deleted", "calendar_day", str(calendar_id),
+           "Calendar entry removed", details)
+    db.commit()
+    return {"message": "Calendar entry deleted."}
+
+# ---------------- PHASE 13: DEVELOPER OPERATIONS ----------------
+
+class DeveloperLoginPayload(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=1, max_length=200)
+
+
+@app.post("/api/developer/login")
+def developer_login(payload: DeveloperLoginPayload):
+    """Separate operator login. Configure the password only through deployment secrets."""
+    expected_user = os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun")
+    expected_password = os.getenv("ATTENDEASE_DEVELOPER_PASSWORD", "")
+    if not expected_password:
+        raise HTTPException(status_code=503, detail="Developer login is not configured. Set ATTENDEASE_DEVELOPER_PASSWORD in the server environment.")
+    if not secrets.compare_digest(payload.username, expected_user) or not secrets.compare_digest(payload.password, expected_password):
+        raise HTTPException(status_code=401, detail="Incorrect developer credentials.")
+    return {"access_token": issue_token(expected_user, "developer", 0), "token_type": "bearer", "role": "developer", "username": expected_user}
+
+
+def _require_developer(credentials=Depends(__import__("app.auth_service", fromlist=["bearer"]).bearer)):
+    from .auth_service import _b64, TOKEN_SECRET
+    import hmac as _hmac, base64 as _base64
+    if credentials is None:
+        raise HTTPException(status_code=401, detail="Developer login required.")
+    try:
+        body, signature = credentials.credentials.split(".", 1)
+        expected = _b64(_hmac.new(TOKEN_SECRET.encode(), body.encode(), hashlib.sha256).digest())
+        data = _json.loads(_base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        if len(TOKEN_SECRET) < 32 or not _hmac.compare_digest(signature, expected) or data.get("role") != "developer" or data.get("company_id") != 0 or data.get("sub") != os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun") or int(data.get("exp", 0)) <= int(datetime.now().timestamp()):
+            raise ValueError()
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Developer session is invalid or expired.") from exc
+    return data
+
+
+@app.get("/api/developer/overview")
+def developer_overview(_developer=Depends(_require_developer), db: Session = Depends(get_db)):
+    """Cross-company operational metrics; intentionally read-only."""
+    # Temporarily remove tenant scoping only for this authenticated read-only endpoint.
+    previous = db.info.pop("company_id", None)
+    try:
+        companies = db.query(models.Company).order_by(models.Company.created_at.desc()).all()
+        company_rows = []
+        for company in companies:
+            company_rows.append({
+                "company_id": company.id,
+                "company_name": company.name,
+                "created_at": company.created_at.isoformat() if company.created_at else None,
+                "accounts": db.query(models.AdminUser).filter(models.AdminUser.company_id == company.id).count(),
+                "employees": db.query(models.Employee).filter(models.Employee.company_id == company.id).count(),
+                "active_employees": db.query(models.Employee).filter(models.Employee.company_id == company.id, models.Employee.is_active.is_(True)).count(),
+                "punch_events": db.query(models.PunchEvent).filter(models.PunchEvent.company_id == company.id).count(),
+            })
+        return {"company_count": len(company_rows), "account_count": sum(x["accounts"] for x in company_rows),
+                "employee_count": sum(x["employees"] for x in company_rows),
+                "punch_event_count": sum(x["punch_events"] for x in company_rows), "companies": company_rows}
+    finally:
+        if previous is not None:
+            db.info["company_id"] = previous
