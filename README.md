@@ -1,4 +1,4 @@
-# AttendEase — Phase 13: Multi-Company Workspaces & Configurable Attendance Day
+# AttendEase — Phase 14: Developer Console, Company Management & Subscription Controls
 
 Phase 5 builds on Phase 4. It applies the overtime rounding rule found in the company's `JUNE-2026 PUNCH (Completed)` workbook and adds a monthly report screen plus Excel export.
 
@@ -305,3 +305,23 @@ Current release: **Phase 13 / 0.13.0**.
 ### Developer access configuration
 
 For security, the developer password is not embedded in source code. Configure `ATTENDEASE_DEVELOPER_USERNAME=Midun` and `ATTENDEASE_DEVELOPER_PASSWORD` as deployment secrets, alongside the existing `ATTENDEASE_TOKEN_SECRET`. Do not commit the password or `.env` file. The developer dashboard is available through the separate Developer sign in option.
+
+
+# Phase 14 — Developer Console & SaaS Operations
+
+Current release: **Phase 14 / 0.14.0**.
+
+- Developer dashboard: cross-company counts for accounts, employees, punch events and enrollment storage.
+- Company management: rename, activate and suspend tenant workspaces.
+- Subscription plans: Starter, Growth and Business plans are seeded automatically; developers can create, enable and disable plans.
+- Plan assignment applies employee, administrator and face-enrollment storage limits.
+- Usage statistics include active employees, accounts, administrators, punch volume and enrollment-image storage.
+- System monitoring reports database availability, database engine, Python runtime, app version, disk capacity and face-model presence.
+- Developer audit logs record successful/failed developer sign-ins and company/plan changes. Passwords are never stored in audit entries.
+- Suspended companies and expired subscriptions are denied at login and in authenticated tenant requests. Employee creation, Admin account creation and face-enrollment uploads enforce assigned limits.
+
+## Phase 14 deployment notes
+
+Keep `ATTENDEASE_DEVELOPER_USERNAME`, `ATTENDEASE_DEVELOPER_PASSWORD` and `ATTENDEASE_TOKEN_SECRET` in Render environment secrets. Do not commit credentials. Rotate the developer credential exposed in an earlier screenshot before production deployment. Back up PostgreSQL before deploying the additive schema migration.
+
+Plan prices are administration metadata only. Payment collection, invoices, renewals and provider webhooks are not included. Subscription expiry is a manually managed timestamp. The system view is a basic health check, not a full APM or alerting service. Configure edge/shared rate limiting before offering public signups.

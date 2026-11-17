@@ -29,7 +29,7 @@ from .schemas import (
     EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate
 )
 
-APP_VERSION = "0.13.0"
+APP_VERSION = "0.14.0"
 BASE_DIR = Path(__file__).resolve().parents[1]
 PRIVATE_DATA_DIR = Path(os.getenv("PRIVATE_DATA_DIR", str(BASE_DIR / "private_data")))
 ENROLLMENT_DIR = PRIVATE_DATA_DIR / "face_enrollment"
@@ -57,6 +57,12 @@ async def lifespan(app: FastAPI):
                 cols = {c["name"] for c in inspect(engine).get_columns(table)}
                 if "company_id" not in cols:
                     connection.execute(text(f"ALTER TABLE {table} ADD COLUMN company_id INTEGER NOT NULL DEFAULT 1"))
+        if "companies" in tables:
+            company_columns = {c["name"] for c in inspect(engine).get_columns("companies")}
+            additions = {"is_active":"BOOLEAN NOT NULL DEFAULT TRUE","plan_id":"INTEGER", "max_employees":"INTEGER NOT NULL DEFAULT 25", "max_admins":"INTEGER NOT NULL DEFAULT 1", "storage_limit_mb":"INTEGER NOT NULL DEFAULT 250", "subscription_expires_at":"TIMESTAMP NULL"}
+            for column, definition in additions.items():
+                if column not in company_columns:
+                    connection.execute(text(f"ALTER TABLE companies ADD COLUMN {column} {definition}"))
         if "attendance_settings" in tables:
             cols = {c["name"] for c in inspect(engine).get_columns("attendance_settings")}
             if "attendance_day_start" not in cols:
@@ -79,6 +85,13 @@ async def lifespan(app: FastAPI):
         if db.query(models.AttendanceSettings).count() == 0:
             db.add(models.AttendanceSettings())
             db.commit()
+        if db.query(models.SubscriptionPlan).count() == 0:
+            db.add_all([
+                models.SubscriptionPlan(name="Starter", monthly_price=499, annual_price=4990, max_employees=25, max_admins=2, storage_limit_mb=250, features_json='["Attendance","Monthly reports","Excel export"]'),
+                models.SubscriptionPlan(name="Growth", monthly_price=999, annual_price=9990, max_employees=75, max_admins=5, storage_limit_mb=1000, features_json='["Attendance","Monthly reports","Excel export","Multiple administrators"]'),
+                models.SubscriptionPlan(name="Business", monthly_price=1999, annual_price=19990, max_employees=200, max_admins=15, storage_limit_mb=5000, features_json='["Attendance","Monthly reports","Excel export","Priority support"]'),
+            ])
+            db.commit()
         if db.query(models.ShiftRule).count() == 0:
             db.add_all([
                 models.ShiftRule(name="Standard shift", required_hours=8,
@@ -91,7 +104,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Employee Attendance API",
-    description="Phase 13: attendance summaries, short-hours reporting, company administration and operational overview.",
+    description="Phase 14: developer console, company lifecycle, subscription controls and platform monitoring.",
     version=APP_VERSION,
     lifespan=lifespan,
 )
@@ -177,6 +190,10 @@ def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admi
     if not code or not name:
         raise HTTPException(status_code=422, detail="Employee ID and name are required")
 
+    company = db.get(models.Company, admin.company_id)
+    employee_count = db.query(models.Employee).filter(models.Employee.company_id == admin.company_id).count()
+    if company and employee_count >= company.max_employees:
+        raise HTTPException(status_code=403, detail=f"Employee limit reached for your subscription ({company.max_employees}). Contact AttendEase support to upgrade.")
     if db.query(models.Employee).filter(
         models.Employee.employee_code == code
     ).first():
@@ -298,6 +315,11 @@ async def upload_face_enrollment_images(
                 file_size=destination.stat().st_size,
             ))
 
+        company = db.get(models.Company, admin.company_id)
+        sizes = db.query(models.FaceEnrollmentImage.file_size).filter(models.FaceEnrollmentImage.company_id == admin.company_id).all()
+        used_bytes = sum(int(row[0] or 0) for row in sizes)
+        if company and used_bytes + sum(record.file_size for record in records) > company.storage_limit_mb * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Company face-enrollment storage limit reached. Upgrade your subscription or remove old enrollment images.")
         db.add_all(records)
         db.commit()
     except Exception:
@@ -658,11 +680,28 @@ def register_account(payload: RegistrationPayload, db: Session = Depends(get_db)
                 raise ValueError()
             db.info["company_id"] = actor.company_id
             company = db.get(models.Company, actor.company_id)
+            if company is None or not company.is_active:
+                raise HTTPException(status_code=403, detail="Company is suspended.")
+            if company.subscription_expires_at and company.subscription_expires_at <= datetime.utcnow():
+                raise HTTPException(status_code=403, detail="Company subscription has expired.")
+            if payload.role == "admin":
+                admin_count = db.query(models.AdminUser).filter(models.AdminUser.company_id == company.id, models.AdminUser.role == "admin", models.AdminUser.is_active.is_(True)).count()
+                if admin_count >= company.max_admins:
+                    raise HTTPException(status_code=403, detail=f"Administrator limit reached ({company.max_admins}).")
+        except HTTPException:
+            raise
         except Exception:
             raise HTTPException(status_code=403, detail="Only an authenticated company Admin can add accounts.")
     else:
         company = models.Company(name=payload.company_name.strip())
+        company.is_active = True
         db.add(company); db.flush()
+        starter = db.query(models.SubscriptionPlan).filter(models.SubscriptionPlan.name == "Starter", models.SubscriptionPlan.is_active.is_(True)).first()
+        if starter:
+            company.plan_id = starter.id
+            company.max_employees = starter.max_employees
+            company.max_admins = starter.max_admins
+            company.storage_limit_mb = starter.storage_limit_mb
         db.info["company_id"] = company.id
         if payload.role != "admin":
             raise HTTPException(status_code=400, detail="The first account for a company must be an Admin.")
@@ -716,11 +755,16 @@ def admin_login(payload: AdminLoginPayload, db: Session = Depends(get_db)):
     ).first()
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Incorrect username or password.")
+    company = db.get(models.Company, user.company_id)
+    if company is None or not company.is_active:
+        raise HTTPException(status_code=403, detail="This company workspace is suspended. Contact AttendEase support.")
+    if company.subscription_expires_at and company.subscription_expires_at <= datetime.utcnow():
+        raise HTTPException(status_code=403, detail="This company's subscription has expired. Contact AttendEase support.")
     db.info["company_id"] = user.company_id
     token = issue_token(user.username, user.role, user.company_id)
     return {"access_token": token, "token_type": "bearer",
             "expires_in": int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")) * 3600,
-            "username": user.username, "role": user.role, "company_id": user.company_id, "company_name": user.company_name}
+            "username": user.username, "role": user.role, "company_id": user.company_id, "company_name": company.name}
 
 
 @app.get("/api/auth/me")
@@ -921,62 +965,156 @@ def delete_attendance_calendar_day(
     db.commit()
     return {"message": "Calendar entry deleted."}
 
-# ---------------- PHASE 13: DEVELOPER OPERATIONS ----------------
-
+# ---------------- PHASE 14: DEVELOPER CONSOLE ----------------
 class DeveloperLoginPayload(BaseModel):
     username: str = Field(min_length=1, max_length=80)
     password: str = Field(min_length=1, max_length=200)
-
-
-@app.post("/api/developer/login")
-def developer_login(payload: DeveloperLoginPayload):
-    """Separate operator login. Configure the password only through deployment secrets."""
-    expected_user = os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun")
-    expected_password = os.getenv("ATTENDEASE_DEVELOPER_PASSWORD", "")
-    if not expected_password:
-        raise HTTPException(status_code=503, detail="Developer login is not configured. Set ATTENDEASE_DEVELOPER_PASSWORD in the server environment.")
-    if not secrets.compare_digest(payload.username, expected_user) or not secrets.compare_digest(payload.password, expected_password):
-        raise HTTPException(status_code=401, detail="Incorrect developer credentials.")
-    return {"access_token": issue_token(expected_user, "developer", 0), "token_type": "bearer", "role": "developer", "username": expected_user}
-
+class DeveloperCompanyUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    is_active: bool | None = None
+    plan_id: int | None = None
+    max_employees: int | None = Field(default=None, ge=1, le=100000)
+    max_admins: int | None = Field(default=None, ge=1, le=1000)
+    storage_limit_mb: int | None = Field(default=None, ge=1, le=1000000)
+    subscription_expires_at: datetime | None = None
+class DeveloperPlanPayload(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    monthly_price: float = Field(default=0, ge=0, le=10000000)
+    annual_price: float = Field(default=0, ge=0, le=10000000)
+    max_employees: int = Field(default=25, ge=1, le=100000)
+    max_admins: int = Field(default=1, ge=1, le=1000)
+    storage_limit_mb: int = Field(default=250, ge=1, le=1000000)
+    features: list[str] = Field(default_factory=list, max_length=50)
+    is_active: bool = True
 
 def _require_developer(credentials=Depends(__import__("app.auth_service", fromlist=["bearer"]).bearer)):
     from .auth_service import _b64, TOKEN_SECRET
     import hmac as _hmac, base64 as _base64
-    if credentials is None:
-        raise HTTPException(status_code=401, detail="Developer login required.")
+    if credentials is None: raise HTTPException(status_code=401, detail="Developer login required.")
     try:
         body, signature = credentials.credentials.split(".", 1)
         expected = _b64(_hmac.new(TOKEN_SECRET.encode(), body.encode(), hashlib.sha256).digest())
         data = _json.loads(_base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-        if len(TOKEN_SECRET) < 32 or not _hmac.compare_digest(signature, expected) or data.get("role") != "developer" or data.get("company_id") != 0 or data.get("sub") != os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun") or int(data.get("exp", 0)) <= int(datetime.now().timestamp()):
-            raise ValueError()
-    except Exception as exc:
-        raise HTTPException(status_code=401, detail="Developer session is invalid or expired.") from exc
+        if len(TOKEN_SECRET)<32 or not _hmac.compare_digest(signature,expected) or data.get("role")!="developer" or data.get("company_id")!=0 or data.get("sub")!=os.getenv("ATTENDEASE_DEVELOPER_USERNAME","Midun") or int(data.get("exp",0))<=int(datetime.now().timestamp()): raise ValueError()
+    except Exception as exc: raise HTTPException(status_code=401,detail="Developer session is invalid or expired.") from exc
     return data
 
+def _dev_audit(db, actor, action, entity_type, entity_id=None, details=None):
+    db.add(models.DeveloperAuditLog(actor_username=actor,action=action,entity_type=entity_type,entity_id=entity_id,details=_json.dumps(details,ensure_ascii=False) if details else None))
+def _developer_unscoped(db):
+    return db.info.pop("company_id",None)
+def _restore_scope(db, previous):
+    if previous is not None: db.info["company_id"]=previous
+def _company_usage(db, company):
+    employees=db.query(models.Employee).filter(models.Employee.company_id==company.id).count()
+    active=db.query(models.Employee).filter(models.Employee.company_id==company.id,models.Employee.is_active.is_(True)).count()
+    admins=db.query(models.AdminUser).filter(models.AdminUser.company_id==company.id,models.AdminUser.role=="admin").count()
+    accounts=db.query(models.AdminUser).filter(models.AdminUser.company_id==company.id).count()
+    punches=db.query(models.PunchEvent).filter(models.PunchEvent.company_id==company.id).count()
+    sizes=db.query(models.FaceEnrollmentImage.file_size).filter(models.FaceEnrollmentImage.company_id==company.id).all()
+    storage=sum(int(x[0] or 0) for x in sizes)
+    return {"employees":employees,"active_employees":active,"admins":admins,"accounts":accounts,"punch_events":punches,"storage_bytes":storage,"storage_mb":round(storage/1048576,2)}
+
+@app.post("/api/developer/login")
+def developer_login(payload:DeveloperLoginPayload,db:Session=Depends(get_db)):
+    username=os.getenv("ATTENDEASE_DEVELOPER_USERNAME","Midun"); password=os.getenv("ATTENDEASE_DEVELOPER_PASSWORD","")
+    if not password: raise HTTPException(status_code=503,detail="Developer login is not configured. Set ATTENDEASE_DEVELOPER_PASSWORD in the server environment.")
+    if not secrets.compare_digest(payload.username,username) or not secrets.compare_digest(payload.password,password):
+        _dev_audit(db,payload.username,"developer.login_failed","session");db.commit()
+        raise HTTPException(status_code=401,detail="Incorrect developer credentials.")
+    token=issue_token(username,"developer",0)
+    _dev_audit(db,username,"developer.login_succeeded","session");db.commit()
+    return {"access_token":token,"token_type":"bearer","role":"developer","username":username,"expires_in":int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS","8"))*3600}
 
 @app.get("/api/developer/overview")
-def developer_overview(_developer=Depends(_require_developer), db: Session = Depends(get_db)):
-    """Cross-company operational metrics; intentionally read-only."""
-    # Temporarily remove tenant scoping only for this authenticated read-only endpoint.
-    previous = db.info.pop("company_id", None)
+def developer_overview(_developer=Depends(_require_developer),db:Session=Depends(get_db)):
+    previous=_developer_unscoped(db)
     try:
-        companies = db.query(models.Company).order_by(models.Company.created_at.desc()).all()
-        company_rows = []
-        for company in companies:
-            company_rows.append({
-                "company_id": company.id,
-                "company_name": company.name,
-                "created_at": company.created_at.isoformat() if company.created_at else None,
-                "accounts": db.query(models.AdminUser).filter(models.AdminUser.company_id == company.id).count(),
-                "employees": db.query(models.Employee).filter(models.Employee.company_id == company.id).count(),
-                "active_employees": db.query(models.Employee).filter(models.Employee.company_id == company.id, models.Employee.is_active.is_(True)).count(),
-                "punch_events": db.query(models.PunchEvent).filter(models.PunchEvent.company_id == company.id).count(),
-            })
-        return {"company_count": len(company_rows), "account_count": sum(x["accounts"] for x in company_rows),
-                "employee_count": sum(x["employees"] for x in company_rows),
-                "punch_event_count": sum(x["punch_events"] for x in company_rows), "companies": company_rows}
-    finally:
-        if previous is not None:
-            db.info["company_id"] = previous
+        companies=db.query(models.Company).order_by(models.Company.created_at.desc()).all(); rows=[]
+        for c in companies:
+            plan=db.get(models.SubscriptionPlan,c.plan_id) if c.plan_id else None
+            rows.append({"company_id":c.id,"company_name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,
+                "is_active":c.is_active,"plan_id":c.plan_id,"plan_name":plan.name if plan else "Custom / unassigned",
+                "max_employees":c.max_employees,"max_admins":c.max_admins,"storage_limit_mb":c.storage_limit_mb,
+                "subscription_expires_at":c.subscription_expires_at.isoformat() if c.subscription_expires_at else None,**_company_usage(db,c)})
+        return {"company_count":len(rows),"active_company_count":sum(1 for x in rows if x["is_active"]),
+            "suspended_company_count":sum(1 for x in rows if not x["is_active"]),"account_count":sum(x["accounts"] for x in rows),
+            "employee_count":sum(x["employees"] for x in rows),"active_employee_count":sum(x["active_employees"] for x in rows),
+            "punch_event_count":sum(x["punch_events"] for x in rows),"storage_bytes":sum(x["storage_bytes"] for x in rows),"companies":rows}
+    finally: _restore_scope(db,previous)
+
+@app.get("/api/developer/companies")
+def developer_companies(dev=Depends(_require_developer),db:Session=Depends(get_db)):
+    return developer_overview(dev,db)["companies"]
+
+@app.patch("/api/developer/companies/{company_id}")
+def developer_update_company(company_id:int,payload:DeveloperCompanyUpdate,developer=Depends(_require_developer),db:Session=Depends(get_db)):
+    previous=_developer_unscoped(db)
+    try:
+        c=db.get(models.Company,company_id)
+        if c is None: raise HTTPException(status_code=404,detail="Company not found.")
+        changes=payload.model_dump(exclude_unset=True)
+        if changes.get("plan_id") is not None:
+            plan=db.get(models.SubscriptionPlan,changes["plan_id"])
+            if plan is None or not plan.is_active: raise HTTPException(status_code=404,detail="Active subscription plan not found.")
+            changes.update(max_employees=plan.max_employees,max_admins=plan.max_admins,storage_limit_mb=plan.storage_limit_mb)
+        before={k:(getattr(c,k).isoformat() if isinstance(getattr(c,k),datetime) else getattr(c,k)) for k in changes}
+        for k,v in changes.items(): setattr(c,k,v)
+        if "name" in changes:
+            accounts = db.query(models.AdminUser).filter(models.AdminUser.company_id == c.id).all()
+            for account in accounts:
+                account.company_name = c.name
+        _dev_audit(db,developer["sub"],"developer.company_updated","company",str(c.id),{"before":before,"after":changes});db.commit()
+        return {"message":"Company updated.","company_id":c.id,"company_name":c.name,"is_active":c.is_active,"plan_id":c.plan_id}
+    finally: _restore_scope(db,previous)
+
+@app.get("/api/developer/plans")
+def developer_plans(_dev=Depends(_require_developer),db:Session=Depends(get_db)):
+    previous=_developer_unscoped(db)
+    try:
+        return [{"id":p.id,"name":p.name,"monthly_price":p.monthly_price,"annual_price":p.annual_price,"max_employees":p.max_employees,"max_admins":p.max_admins,"storage_limit_mb":p.storage_limit_mb,"features":_json.loads(p.features_json or "[]"),"is_active":p.is_active} for p in db.query(models.SubscriptionPlan).order_by(models.SubscriptionPlan.id).all()]
+    finally: _restore_scope(db,previous)
+
+@app.post("/api/developer/plans",status_code=201)
+def developer_create_plan(payload:DeveloperPlanPayload,developer=Depends(_require_developer),db:Session=Depends(get_db)):
+    previous=_developer_unscoped(db)
+    try:
+        name=payload.name.strip()
+        if db.query(models.SubscriptionPlan).filter(models.SubscriptionPlan.name.ilike(name)).first(): raise HTTPException(status_code=409,detail="A plan with this name already exists.")
+        p=models.SubscriptionPlan(name=name,monthly_price=payload.monthly_price,annual_price=payload.annual_price,max_employees=payload.max_employees,max_admins=payload.max_admins,storage_limit_mb=payload.storage_limit_mb,features_json=_json.dumps(payload.features),is_active=payload.is_active)
+        db.add(p);db.flush();_dev_audit(db,developer["sub"],"developer.plan_created","subscription_plan",str(p.id),{"name":name});db.commit()
+        return {"id":p.id,"name":p.name,"monthly_price":p.monthly_price,"annual_price":p.annual_price,"max_employees":p.max_employees,"max_admins":p.max_admins,"storage_limit_mb":p.storage_limit_mb,"features":payload.features,"is_active":p.is_active}
+    finally: _restore_scope(db,previous)
+
+@app.patch("/api/developer/plans/{plan_id}")
+def developer_update_plan(plan_id:int,payload:DeveloperPlanPayload,developer=Depends(_require_developer),db:Session=Depends(get_db)):
+    previous=_developer_unscoped(db)
+    try:
+        p=db.get(models.SubscriptionPlan,plan_id)
+        if p is None: raise HTTPException(status_code=404,detail="Plan not found.")
+        changes=payload.model_dump();changes["features_json"]=_json.dumps(changes.pop("features"));before={k:getattr(p,k) for k in changes}
+        for k,v in changes.items():setattr(p,k,v)
+        _dev_audit(db,developer["sub"],"developer.plan_updated","subscription_plan",str(p.id),{"before":before,"after":changes});db.commit()
+        return {"message":"Plan updated."}
+    finally: _restore_scope(db,previous)
+
+@app.get("/api/developer/audit")
+def developer_audit(limit:int=200,_dev=Depends(_require_developer),db:Session=Depends(get_db)):
+    return [{"id":x.id,"actor_username":x.actor_username,"action":x.action,"entity_type":x.entity_type,"entity_id":x.entity_id,"details":x.details,"created_at":x.created_at.isoformat()} for x in db.query(models.DeveloperAuditLog).order_by(models.DeveloperAuditLog.created_at.desc()).limit(max(1,min(limit,500))).all()]
+
+@app.get("/api/developer/system")
+def developer_system(_dev=Depends(_require_developer),db:Session=Depends(get_db)):
+    from shutil import disk_usage
+    import platform
+    out={"api":"healthy","database":"connected","app_version":APP_VERSION,"database_dialect":engine.dialect.name,"python_version":platform.python_version()}
+    try: db.execute(text("SELECT 1"))
+    except Exception: out["database"]="unavailable"
+    try:
+        d=disk_usage(PRIVATE_DATA_DIR if PRIVATE_DATA_DIR.exists() else BASE_DIR)
+        out["disk"]={"total_bytes":d.total,"used_bytes":d.used,"free_bytes":d.free,"path_available":True}
+    except Exception: out["disk"]={"path_available":False}
+    model_dir=Path(os.getenv("FACE_MODEL_DIR",str(BASE_DIR/"models")))
+    out["face_models"]={"yunet":(model_dir/"face_detection_yunet_2023mar.onnx").exists(),"sface":(model_dir/"face_recognition_sface_2021dec.onnx").exists()}
+    out["private_storage_path_exists"]=PRIVATE_DATA_DIR.exists()
+    return out
+

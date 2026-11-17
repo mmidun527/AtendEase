@@ -5,7 +5,7 @@ import {
   ScanFace, ShieldCheck, Wifi, WifiOff, Building2, Plus, Search,
   Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle
 } from 'lucide-react'
-import { api, faceApi, attendanceApi, type Department, type Employee, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings } from './api'
+import { api, faceApi, attendanceApi, type Department, type Employee, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan } from './api'
 
 type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing'
@@ -197,7 +197,7 @@ function FaceTerminal() {
     } finally {setPunchBusy(false)}
   }
   return <section>
-    <div className="page-heading"><div><div className="eyebrow">BIOMETRIC TERMINAL</div><h1>Face recognition</h1><p>Identify an enrolled employee and explicitly record the next IN/OUT punch.</p></div><span className="phase-pill">Phase 13</span></div>
+    <div className="page-heading"><div><div className="eyebrow">BIOMETRIC TERMINAL</div><h1>Face recognition</h1><p>Identify an enrolled employee and explicitly record the next IN/OUT punch.</p></div><span className="phase-pill">Phase 14</span></div>
     <div className="terminal-layout">
       <div className="panel terminal-camera">
         <div className="camera-frame terminal-video"><video ref={videoRef} autoPlay playsInline muted/><div className="camera-overlay"><ScanFace size={58}/><span>Look towards the camera</span></div></div>
@@ -209,7 +209,7 @@ function FaceTerminal() {
           {punchStatus && <div className="punch-action"><div className="punch-status">Next action: <strong>{punchStatus.next_punch}</strong>{punchStatus.last_event_at && <small>Last punch: {punchStatus.last_event} · {punchStatus.last_event_at}</small>}</div><button className="primary-btn punch-button" disabled={punchBusy} onClick={recordPunch}>{punchBusy?'Recording...':`Mark ${punchStatus.next_punch}`}</button>{punchMessage&&<p className="punch-message">{punchMessage}</p>}</div>}
         </div>
         : <div className="recognition-empty"><div className="empty-scan"><ScanFace size={34}/></div><strong>{result?'Unknown employee':'Waiting for scan'}</strong><p>{result?'No enrolled employee exceeded the matching threshold.':'Press Scan employee when someone is in front of the camera.'}</p>{result&&<small>Best score {(result.similarity*100).toFixed(1)}% · Threshold {(result.threshold*100).toFixed(0)}%</small>}</div>}
-        <div className="system-foot"><ShieldCheck size={16}/> Recognition only. Attendance IN/OUT is part of Phase 13.</div>
+        <div className="system-foot"><ShieldCheck size={16}/> Recognition only. Attendance IN/OUT is part of Phase 14.</div>
       </div>
     </div>
   </section>
@@ -229,7 +229,7 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
   async function submit(e:FormEvent) {
     e.preventDefault();setBusy(true);setError('')
     try {
-      if(developerMode){const response=await fetch('/api/developer/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});const data=await response.json();if(!response.ok)throw new Error(data.detail||'Developer login failed');sessionStorage.setItem('attendease_admin_token',data.access_token);sessionStorage.setItem('attendease_admin_username',data.username);sessionStorage.setItem('attendease_admin_role','developer');onLogin(data.access_token);return}
+      if(developerMode){const data=await developerApi.login(username,password);sessionStorage.setItem('attendease_admin_token',data.access_token);sessionStorage.setItem('attendease_admin_username',data.username);sessionStorage.setItem('attendease_admin_role','developer');onLogin(data.access_token);return}
       if(registering){await authApi.register({company_name:company,username,role,password});setRegistering(false);setRegistrationOpen(false);setError('Account created. Please sign in.');return}
       const result=await adminApi.login(username,password)
       sessionStorage.setItem('attendease_admin_token',result.access_token)
@@ -256,9 +256,83 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
 }
 
 function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
-  const [data,setData]=useState<any>(null); const [error,setError]=useState('')
-  useEffect(()=>{fetch('/api/developer/overview',{headers:{Authorization:`Bearer ${sessionStorage.getItem('attendease_admin_token')||''}`}}).then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.detail||'Could not load developer overview');setData(d)}).catch(e=>setError(e.message))},[])
-  return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Developer operations</div><button className="logout-btn" onClick={onLogout}>Sign out</button></header><section><div className="page-heading"><div><div className="eyebrow">PLATFORM OPERATIONS</div><h1>Developer overview</h1><p>Cross-company account and usage metrics.</p></div><span className="phase-pill">Phase 13</span></div>{error&&<div className="inline-error">{error}</div>}<div className="stats-grid">{[['Companies',data?.company_count],['Accounts',data?.account_count],['Employees',data?.employee_count],['Punch events',data?.punch_event_count]].map(([label,value])=><div className="stat-card" key={String(label)}><span>{label}</span><strong>{value??'—'}</strong></div>)}</div><div className="panel"><div className="panel-heading"><div><h2>Company workspaces</h2><p>Read-only operational overview</p></div></div><div className="table-wrap"><table><thead><tr><th>Company</th><th>Created</th><th>Accounts</th><th>Employees</th><th>Active</th><th>Punch events</th></tr></thead><tbody>{(data?.companies||[]).map((c:any)=><tr key={c.company_id}><td><strong>{c.company_name}</strong></td><td>{c.created_at?new Date(c.created_at).toLocaleDateString():'—'}</td><td>{c.accounts}</td><td>{c.employees}</td><td>{c.active_employees}</td><td>{c.punch_events}</td></tr>)}</tbody></table></div></div></section><footer>AttendEase · Developer operations · Phase 13</footer></main></div>
+  const [tab,setTab]=useState<'Overview'|'Companies'|'Plans'|'Audit'|'System'>('Overview')
+  const [data,setData]=useState<DeveloperOverviewData|null>(null)
+  const [plans,setPlans]=useState<SubscriptionPlan[]>([])
+  const [audit,setAudit]=useState<any[]>([])
+  const [system,setSystem]=useState<any>(null)
+  const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
+  const [loading,setLoading]=useState(false)
+  const [search,setSearch]=useState('')
+  const [planName,setPlanName]=useState('')
+  const [monthly,setMonthly]=useState('499')
+  const [annual,setAnnual]=useState('4990')
+  const [maxEmployees,setMaxEmployees]=useState('25')
+  const [maxAdmins,setMaxAdmins]=useState('2')
+  const [storage,setStorage]=useState('250')
+  const tabs:('Overview'|'Companies'|'Plans'|'Audit'|'System')[]=['Overview','Companies','Plans','Audit','System']
+  async function loadAll(){
+    setLoading(true);setError('')
+    try{const [o,p,a,s]=await Promise.all([developerApi.overview(),developerApi.plans(),developerApi.audit(),developerApi.system()]);setData(o);setPlans(p);setAudit(a);setSystem(s)}
+    catch(e){setError(e instanceof Error?e.message:'Could not load platform data')}finally{setLoading(false)}
+  }
+  useEffect(()=>{loadAll()},[])
+  const companies=(data?.companies||[]).filter(c=>(c.company_name+' '+c.company_id).toLowerCase().includes(search.toLowerCase()))
+  const bytes=(n:number)=>n<1048576?`${(n/1024).toFixed(1)} KB`:`${(n/1048576).toFixed(1)} MB`
+  async function status(c:DeveloperCompany){
+    const active=!c.is_active
+    if(!window.confirm(`${active?'Activate':'Suspend'} ${c.company_name}? ${active?'Company access will be restored.':'Company accounts will be blocked at login and API authentication.'}`))return
+    try{await developerApi.updateCompany(c.company_id,{is_active:active});setNotice(`Company ${active?'activated':'suspended'}.`);await loadAll()}
+    catch(e){setError(e instanceof Error?e.message:'Could not update company')}
+  }
+  async function rename(c:DeveloperCompany){
+    const name=window.prompt('Company name:',c.company_name)
+    if(name===null||!name.trim()||name.trim()===c.company_name)return
+    try{await developerApi.updateCompany(c.company_id,{name:name.trim()});setNotice('Company name updated.');await loadAll()}
+    catch(e){setError(e instanceof Error?e.message:'Could not rename company')}
+  }
+  async function assignPlan(c:DeveloperCompany,value:string){
+    try{await developerApi.updateCompany(c.company_id,{plan_id:value?Number(value):null});setNotice('Subscription limits updated.');await loadAll()}
+    catch(e){setError(e instanceof Error?e.message:'Could not assign plan')}
+  }
+  async function setExpiry(c:DeveloperCompany){
+    const current=c.subscription_expires_at?new Date(c.subscription_expires_at).toISOString().slice(0,10):''
+    const value=window.prompt('Subscription expiry date (YYYY-MM-DD). Leave blank for no expiry:',current)
+    if(value===null)return
+    if(value.trim()&&!/^\\d{4}-\\d{2}-\\d{2}$/.test(value.trim())){setError('Enter expiry as YYYY-MM-DD or leave blank.');return}
+    try{await developerApi.updateCompany(c.company_id,{subscription_expires_at:value.trim()?value.trim()+'T23:59:59':null});setNotice('Subscription expiry updated.');await loadAll()}
+    catch(e){setError(e instanceof Error?e.message:'Could not update subscription expiry')}
+  }
+  async function savePlan(e:FormEvent){
+    e.preventDefault();setError('');setNotice('')
+    try{
+      await developerApi.createPlan({name:planName.trim(),monthly_price:Number(monthly),annual_price:Number(annual),max_employees:Number(maxEmployees),max_admins:Number(maxAdmins),storage_limit_mb:Number(storage),features:['Face attendance','Monthly reports','Excel export'],is_active:true})
+      setPlanName('');setNotice('Plan created.');await loadAll()
+    }catch(e){setError(e instanceof Error?e.message:'Could not create plan')}
+  }
+  async function togglePlan(p:SubscriptionPlan){
+    try{await developerApi.updatePlan(p.id,{...p,is_active:!p.is_active});setNotice('Plan status updated.');await loadAll()}
+    catch(e){setError(e instanceof Error?e.message:'Could not update plan')}
+  }
+  return <div className="dev-shell">
+    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Developer console · Phase 14</small></div>{tabs.map(t=><button key={t} className={`dev-nav ${tab===t?'active':''}`} onClick={()=>setTab(t)}>{t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
+    <main className="dev-main">
+      <header className="dev-top"><span>Platform administration / {tab}</span><button className="secondary-btn" onClick={loadAll} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
+      <div className="dev-title"><div className="eyebrow">ATTENDEASE PLATFORM OPERATIONS</div><h1>{tab==='Overview'?'Developer dashboard':tab}</h1><p>Manage tenant workspaces, subscriptions, usage and platform health.</p></div>
+      {error&&<div className="dev-alert">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
+      {tab==='Overview'&&<><div className="dev-kpis">
+        {[{label:'Companies',value:data?.company_count},{label:'Active companies',value:data?.active_company_count},{label:'Suspended',value:data?.suspended_company_count},{label:'Accounts',value:data?.account_count},{label:'Employees',value:data?.employee_count},{label:'Active employees',value:data?.active_employee_count},{label:'Punch events',value:data?.punch_event_count},{label:'Enrollment storage',value:bytes(data?.storage_bytes||0)}].map(x=><div className="dev-kpi" key={x.label}><span>{x.label}</span><strong>{x.value??'—'}</strong></div>)}
+      </div><div className="dev-panel"><h2>Company usage</h2><p className="dev-muted">Cross-company totals. Biometric images and face templates are never displayed in the dashboard.</p><div className="dev-table"><table><thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Employees</th><th>Accounts</th><th>Punch events</th></tr></thead><tbody>{(data?.companies||[]).slice(0,10).map(c=><tr key={c.company_id}><td><strong>{c.company_name}</strong><small>ID {c.company_id}</small></td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td>{c.plan_name}</td><td>{c.active_employees}/{c.max_employees}</td><td>{c.accounts}</td><td>{c.punch_events}</td></tr>)}</tbody></table></div></div></>}
+      {tab==='Companies'&&<div className="dev-panel"><h2>Company management</h2><p className="dev-muted">Rename workspaces, activate or suspend access, and assign subscription plans. Plan limits are enforced by the API.</p><input className="date-input dev-search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search company name or ID"/><div className="dev-table"><table><thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Subscription expiry</th><th>Actions</th></tr></thead><tbody>{companies.map(c=><tr key={c.company_id}><td><strong>{c.company_name}</strong><small>Created {c.created_at?new Date(c.created_at).toLocaleDateString():'—'}</small></td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td><select value={c.plan_id??''} onChange={e=>assignPlan(c,e.target.value)}><option value="">Custom</option>{plans.filter(p=>p.is_active).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></td><td>{c.active_employees}/{c.max_employees}</td><td>{c.admins}/{c.max_admins}</td><td>{c.storage_mb.toFixed(1)}/{c.storage_limit_mb} MB</td><td>{c.subscription_expires_at?new Date(c.subscription_expires_at).toLocaleDateString():'No expiry'}</td><td><div className="dev-actions"><button className="secondary-btn" onClick={()=>rename(c)}>Rename</button><button className="secondary-btn" onClick={()=>setExpiry(c)}>Set expiry</button><button className="small-btn" onClick={()=>status(c)}>{c.is_active?'Suspend':'Activate'}</button></div></td></tr>)}</tbody></table></div></div>}
+      {tab==='Plans'&&<><div className="dev-panel"><h2>Create subscription plan</h2><p className="dev-muted">Prices and entitlements are metadata only; billing and payment collection are not connected in this phase.</p><form className="dev-form" onSubmit={savePlan}>
+        <label>Plan name<input value={planName} onChange={e=>setPlanName(e.target.value)} required minLength={2}/></label><label>Monthly price (₹)<input type="number" min="0" value={monthly} onChange={e=>setMonthly(e.target.value)} required/></label><label>Annual price (₹)<input type="number" min="0" value={annual} onChange={e=>setAnnual(e.target.value)} required/></label><label>Max employees<input type="number" min="1" value={maxEmployees} onChange={e=>setMaxEmployees(e.target.value)} required/></label><label>Max admins<input type="number" min="1" value={maxAdmins} onChange={e=>setMaxAdmins(e.target.value)} required/></label><label>Storage limit (MB)<input type="number" min="1" value={storage} onChange={e=>setStorage(e.target.value)} required/></label><button className="primary-btn">Create plan</button>
+      </form></div><div className="dev-panel"><h2>Subscription plans</h2><div className="dev-table"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Annual</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>{plans.map(p=><tr key={p.id}><td><strong>{p.name}</strong></td><td>₹{p.monthly_price.toLocaleString('en-IN')}</td><td>₹{p.annual_price.toLocaleString('en-IN')}</td><td>{p.max_employees}</td><td>{p.max_admins}</td><td>{p.storage_limit_mb} MB</td><td><span className={`dev-pill ${p.is_active?'':'off'}`}>{p.is_active?'Active':'Disabled'}</span></td><td><button className="secondary-btn" onClick={()=>togglePlan(p)}>{p.is_active?'Disable':'Enable'}</button></td></tr>)}</tbody></table></div></div></>}
+      {tab==='Audit'&&<div className="dev-panel"><h2>Developer audit log</h2><p className="dev-muted">Authentication outcomes and developer changes to company and plan configuration.</p><div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>{audit.map(x=><tr key={x.id}><td>{new Date(x.created_at).toLocaleString()}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td><small>{x.details||'—'}</small></td></tr>)}</tbody></table></div>{!audit.length&&<p className="dev-muted">No developer audit events yet.</p>}</div>}
+      {tab==='System'&&<div className="dev-grid"><div className="dev-panel"><h2>Service health</h2>{[['API',system?.api],['Database',system?.database],['Version',system?.app_version],['Database engine',system?.database_dialect],['Python',system?.python_version],['Private storage path',system?.private_storage_path_exists?'Available':'Missing'],['YuNet model',system?.face_models?.yunet?'Available':'Missing'],['SFace model',system?.face_models?.sface?'Available':'Missing']].map(([k,v])=><div className="system-line" key={String(k)}><span>{k}</span><strong>{v??'—'}</strong></div>)}</div><div className="dev-panel"><h2>Disk usage</h2><p className="dev-muted">Filesystem metrics for private data volume or app directory.</p><strong>{system?.disk?.free_bytes?bytes(system.disk.free_bytes)+' free':'—'}</strong><div className="dev-pre">{system?.disk?JSON.stringify(system.disk,null,2):'No disk data available'}</div></div></div>}
+      <div className="dev-footer">AttendEase · Developer console · Phase 14</div>
+    </main>
+  </div>
 }
 
 function AdminSettingsPage() {
@@ -363,7 +437,7 @@ function TestingPage({employees}:{employees:Employee[]}) {
   async function importVector(){setBusy(true);setError('');setNotice('');try{const rows=vector.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map((line,i)=>{const [stamp,type]=line.split(',').map(v=>v.trim());if(!stamp||!['IN','OUT'].includes((type||'').toUpperCase()))throw new Error(`Line ${i+1}: use YYYY-MM-DD HH:MM,IN or OUT`);return {occurred_at:stamp.replace(' ','T')+(stamp.length===16?':00':''),event_type:type.toUpperCase() as 'IN'|'OUT'}});const result=await adminApi.bulkTestingPunches({employee_id:Number(employeeId),rows});setNotice(result.message);await load()}catch(e){setError(e instanceof Error?e.message:'Could not import vector')}finally{setBusy(false)}}
   async function remove(id:number){if(!window.confirm('Delete this testing punch?'))return;try{await adminApi.deleteTestingPunch(id);setNotice('Testing punch deleted.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not delete test punch')}}
   return <section>
-    <div className="page-heading"><div><div className="eyebrow">TEMPORARY ADMIN TOOL</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div><span className="phase-pill">Phase 13</span></div>
+    <div className="page-heading"><div><div className="eyebrow">TEMPORARY ADMIN TOOL</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div><span className="phase-pill">Phase 14</span></div>
     {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
     <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Create test punch</h2><p>Select any employee, date, time and event type. This does not require face recognition.</p></div></div>
       <form className="calendar-form" onSubmit={create}>
@@ -430,7 +504,7 @@ function App() {
 
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
-  if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management · Phase 13</footer></main></div>
+  if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management · Phase 14</footer></main></div>
 
   async function saveEmployee(payload: { employee_code: string; full_name: string; department_id: number | null }) {
     setLoading(true)
@@ -497,7 +571,7 @@ function App() {
       </div>}
 
       {page === 'Overview' && <section>
-        <div className="welcome"><div><div className="eyebrow">ATTENDANCE MANAGEMENT</div><h1>Workspace overview</h1><p>Manage employees and prepare the attendance system.</p></div><div className="date-chip"><CalendarDays size={17}/> Phase 13 · Attendance punching</div></div>
+        <div className="welcome"><div><div className="eyebrow">ATTENDANCE MANAGEMENT</div><h1>Workspace overview</h1><p>Manage employees and prepare the attendance system.</p></div><div className="date-chip"><CalendarDays size={17}/> Phase 14 · Attendance punching</div></div>
         <div className="stats-grid">
           <Stat icon={<Users size={20}/>} label="Active employees" value={String(activeCount)} note="Registered employees" tone="blue"/>
           <Stat icon={<Building2 size={20}/>} label="Departments" value={String(departments.length)} note="Active departments" tone="green"/>
@@ -515,7 +589,7 @@ function App() {
             <SystemLine label="Backend API" value={health?.status === 'ok' ? 'Healthy' : 'Disconnected'} ok={health?.status === 'ok'}/>
             <SystemLine label="Database" value={health?.database ?? 'Waiting'} ok={health?.database === 'connected'}/>
             <SystemLine label="Face recognition" value="YuNet + SFace" />
-            <SystemLine label="Attendance punching" value="Phase 13" />
+            <SystemLine label="Attendance punching" value="Phase 14" />
             <div className="system-foot"><ShieldCheck size={16}/> Enrollment images are stored privately and are not yet used for recognition.</div>
           </div>
         </div>
@@ -550,7 +624,7 @@ function App() {
       {page === 'Settings' && <AdminSettingsPage />}
       {page === 'Testing' && <TestingPage employees={employees.filter(e=>e.is_active)} />}
 
-      <footer>AttendEase · Employee Attendance Management · Phase 13</footer>
+      <footer>AttendEase · Employee Attendance Management · Phase 14</footer>
     </main>
 
     {employeeModal && <EmployeeModal departments={departments} loading={loading} onClose={() => setEmployeeModal(false)} onSave={saveEmployee}/>}

@@ -17,6 +17,35 @@ class Company(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    plan_id: Mapped[int | None] = mapped_column(ForeignKey("subscription_plans.id"), nullable=True)
+    max_employees: Mapped[int] = mapped_column(Integer, default=25, nullable=False)
+    max_admins: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    storage_limit_mb: Mapped[int] = mapped_column(Integer, default=250, nullable=False)
+    subscription_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+class SubscriptionPlan(Base):
+    __tablename__ = "subscription_plans"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    monthly_price: Mapped[float] = mapped_column(Float, default=0, nullable=False)
+    annual_price: Mapped[float] = mapped_column(Float, default=0, nullable=False)
+    max_employees: Mapped[int] = mapped_column(Integer, default=25, nullable=False)
+    max_admins: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    storage_limit_mb: Mapped[int] = mapped_column(Integer, default=250, nullable=False)
+    features_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+class DeveloperAuditLog(Base):
+    __tablename__ = "developer_audit_logs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    actor_username: Mapped[str] = mapped_column(String(80), nullable=False)
+    action: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    entity_type: Mapped[str] = mapped_column(String(60), nullable=False)
+    entity_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
 class Department(TenantMixin, Base):
     __tablename__ = "departments"
