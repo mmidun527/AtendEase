@@ -474,7 +474,7 @@ def attendance_status(employee_id: int, db: Session = Depends(get_db), user=Depe
 
 
 def _perform_attendance_punch(db: Session, employee_id: int, confidence: float, punch_token: str, source: str, requested_event_type: str | None = None):
-    from .session_service import get_or_reconcile_session, last_valid_punch
+    from .session_service import get_or_reconcile_session, last_valid_punch, duplicate_cooldown_remaining_seconds
     timestamp = now_ist_naive()
     employee = db.query(models.Employee).filter(
         models.Employee.id == employee_id, models.Employee.is_active.is_(True)
@@ -497,13 +497,11 @@ def _perform_attendance_punch(db: Session, employee_id: int, confidence: float, 
         raise HTTPException(status_code=409, detail=f"Attendance requires administrator review. This IN session has been open for {age} hours.")
 
     last = last_valid_punch(db, employee.id)
-    cooldown_seconds = max(0, int(settings.punch_cooldown_minutes or 0)) * 60
-    if last and cooldown_seconds:
-        elapsed = max(0, int((timestamp - last.occurred_at).total_seconds()))
-        if elapsed < cooldown_seconds:
-            remaining = max(1, ceil((cooldown_seconds - elapsed) / 60))
-            db.commit()
-            raise HTTPException(status_code=429, detail=f"Duplicate punch blocked. Please wait approximately {remaining} minute(s).")
+    cooldown_remaining = duplicate_cooldown_remaining_seconds(last, timestamp, settings.punch_cooldown_minutes)
+    if cooldown_remaining > 0:
+        remaining = max(1, ceil(cooldown_remaining / 60))
+        db.commit()
+        raise HTTPException(status_code=429, detail=f"Duplicate punch blocked. Please wait approximately {remaining} minute(s).")
 
     event_type = "OUT" if current is not None else "IN"
     if current and current.status != "open":
@@ -1173,7 +1171,7 @@ def correct_attendance_event(
     old = {"event_type": event.event_type, "occurred_at": event.occurred_at.isoformat(sep=" ")}
     new_time = payload.occurred_at
     if new_time.tzinfo is not None:
-        new_time = new_time.astimezone().replace(tzinfo=None)
+        new_time = new_time.astimezone(ZoneInfo('Asia/Kolkata')).replace(tzinfo=None)
     event.event_type = payload.event_type
     event.occurred_at = new_time
     event.source = "admin_correction"
