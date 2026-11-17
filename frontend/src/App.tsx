@@ -205,6 +205,33 @@ function FaceTerminal() {
     async function runLoop() {
       while (active) {
         try {
+          const cameraTrack = streamRef.current?.getVideoTracks()[0]
+          if (!cameraTrack || cameraTrack.readyState === 'ended') {
+            setServiceState('offline')
+            setMessage('Camera disconnected. Attempting to reconnect…')
+            try {
+              streamRef.current?.getTracks().forEach(track=>track.stop())
+              const replacement = await navigator.mediaDevices.getUserMedia({
+                video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false,
+              })
+              if (!active) {
+                replacement.getTracks().forEach(track=>track.stop())
+                return
+              }
+              streamRef.current = replacement
+              if (videoRef.current) {
+                videoRef.current.srcObject = replacement
+                await videoRef.current.play().catch(()=>{})
+              }
+              setServiceState('ready')
+              setMessage('Camera reconnected. Please approach the terminal.')
+            } catch (cameraReconnectError) {
+              const detail = cameraReconnectError instanceof Error ? cameraReconnectError.message : 'Camera permission or device is unavailable.'
+              setCameraError(detail)
+              await sleep(1800)
+            }
+            continue
+          }
           const frame = await captureFrame()
           if (!frame) {
             setServiceState('starting')
