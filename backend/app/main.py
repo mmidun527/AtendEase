@@ -1165,20 +1165,28 @@ def correct_attendance_event(
     event = db.get(models.PunchEvent, event_id)
     if event is None:
         raise HTTPException(status_code=404, detail="Punch event not found.")
+    if event.is_voided:
+        raise HTTPException(status_code=409, detail="A voided punch is retained for audit and cannot be edited.")
     reason = payload.reason.strip()
     if len(reason) < 5:
         raise HTTPException(status_code=422, detail="A meaningful correction reason is required.")
     old = {"event_type": event.event_type, "occurred_at": event.occurred_at.isoformat(sep=" ")}
+    old_work_date = attendance_work_date(db, event.occurred_at)
     new_time = payload.occurred_at
     if new_time.tzinfo is not None:
-        new_time = new_time.astimezone(ZoneInfo('Asia/Kolkata')).replace(tzinfo=None)
-    event.event_type = payload.event_type
-    event.occurred_at = new_time
-    event.source = "admin_correction"
+        new_time = new_time.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
     linked_sessions = db.query(models.AttendanceSession).filter(
         (models.AttendanceSession.in_event_id == event.id) |
         (models.AttendanceSession.out_event_id == event.id)
     ).all()
+    if linked_sessions and payload.event_type != event.event_type:
+        raise HTTPException(
+            status_code=409,
+            detail="This punch is linked to a managed attendance session. Use Session Review to resolve or void the session rather than changing its IN/OUT type."
+        )
+    event.event_type = payload.event_type
+    event.occurred_at = new_time
+    event.source = "admin_correction"
     for linked in linked_sessions:
         if linked.in_event_id == event.id:
             linked.started_at = new_time
@@ -1194,7 +1202,10 @@ def correct_attendance_event(
         from .session_service import get_or_reconcile_session
         get_or_reconcile_session(db, employee, settings, now_ist_naive())
         db.commit()
-        refresh_daily_record(db, employee, attendance_work_date(db, new_time))
+        refresh_daily_record(db, employee, old_work_date)
+        new_work_date = attendance_work_date(db, new_time)
+        if new_work_date != old_work_date:
+            refresh_daily_record(db, employee, new_work_date)
     return {"message": "Punch corrected and audit entry recorded.", "event_id": event.id}
 
 
