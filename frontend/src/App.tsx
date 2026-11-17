@@ -240,18 +240,31 @@ function FaceTerminal() {
             continue
           }
 
-          const candidate = await faceApi.recognize(frame,false)
-          if (candidate.status === 'multiple_faces') {
+          // Run the lighter YuNet presence detector first. Full SFace matching
+          // is requested only when exactly one face is present.
+          const presence = await faceApi.detectFaceCount(frame)
+          if (presence.face_count === 0) {
+            stableEmployeeId = null
+            stableFrames = 0
+            stableSince = 0
+            setEmployee(null)
+            setServiceState('ready')
+            setMessage('Ready. Please approach the camera.')
+            await sleep(750)
+            continue
+          }
+          if (presence.face_count > 1) {
             stableEmployeeId = null
             stableFrames = 0
             stableSince = 0
             setEmployee(null)
             setServiceState('ready')
             setMessage('Multiple faces detected. Please stand separately.')
-            await sleep(650)
+            await sleep(750)
             continue
           }
 
+          const candidate = await faceApi.recognize(frame,false)
           if (!candidate.matched || candidate.employee_id === null) {
             stableEmployeeId = null
             stableFrames = 0
@@ -259,9 +272,9 @@ function FaceTerminal() {
             setEmployee(null)
             setServiceState('ready')
             setMessage(candidate.status === 'no_face'
-              ? 'Ready. Please approach the camera.'
+              ? 'Face moved out of the recognition area. Please face the camera.'
               : 'Face not recognized. Please face the camera clearly.')
-            await sleep(650)
+            await sleep(750)
             continue
           }
 
