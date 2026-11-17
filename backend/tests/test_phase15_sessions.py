@@ -219,3 +219,100 @@ def test_second_in_without_out_is_flagged_for_review_not_auto_resolved():
     assert reconciled.out_event_id is None
     assert last_valid_punch(db, employee.id).id == second_in.id
     db.close()
+
+
+def test_auto_punch_endpoint_derives_in_then_out_from_server_session():
+    import hashlib
+    import secrets
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app import main as api_main
+
+    db = make_db()
+    _, employee, settings = company_employee(db)
+    now = datetime.now()
+    admin = SimpleNamespace(username="test-admin")
+
+    in_token = secrets.token_urlsafe(32)
+    db.add(models.FaceRecognitionGrant(
+        token_hash=hashlib.sha256(in_token.encode()).hexdigest(),
+        employee_id=employee.id,
+        confidence=0.93,
+        expires_at=now + timedelta(minutes=2),
+    ))
+    db.commit()
+
+    first = api_main.create_automatic_attendance_punch(
+        api_main.AutoPunchPayload(employee_id=employee.id, confidence=0.93, punch_token=in_token),
+        db, admin,
+    )
+    assert first["event_type"] == "IN"
+    assert first["next_punch"] == "OUT"
+    session = db.query(models.AttendanceSession).filter_by(employee_id=employee.id, status="open").one()
+
+    # Disable the configured gap only for this test so the same proof is
+    # rejected by the one-time grant compare-and-set, not the cooldown.
+    settings.punch_cooldown_minutes = 0
+    db.commit()
+    with pytest.raises(HTTPException) as duplicate_proof:
+        api_main.create_automatic_attendance_punch(
+            api_main.AutoPunchPayload(employee_id=employee.id, confidence=0.93, punch_token=in_token),
+            db, admin,
+        )
+    assert duplicate_proof.value.status_code == 409
+
+    out_token = secrets.token_urlsafe(32)
+    db.add(models.FaceRecognitionGrant(
+        token_hash=hashlib.sha256(out_token.encode()).hexdigest(),
+        employee_id=employee.id,
+        confidence=0.94,
+        expires_at=datetime.now() + timedelta(minutes=2),
+    ))
+    db.commit()
+    second = api_main.create_automatic_attendance_punch(
+        api_main.AutoPunchPayload(employee_id=employee.id, confidence=0.94, punch_token=out_token),
+        db, admin,
+    )
+    assert second["event_type"] == "OUT"
+    assert second["next_punch"] == "IN"
+    db.refresh(session)
+    assert session.status == "closed"
+    assert session.out_event_id == second["event_id"]
+    db.close()
+
+
+def test_auto_punch_refuses_stale_session_and_does_not_create_out():
+    import hashlib
+    import secrets
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app import main as api_main
+
+    db = make_db()
+    _, employee, _ = company_employee(db)
+    old_in = datetime.now() - timedelta(hours=21)
+    in_event = add_punch(db, employee, "IN", old_in)
+    db.add(models.AttendanceSession(
+        employee_id=employee.id, in_event_id=in_event.id,
+        started_at=old_in, status="open",
+    ))
+    token = secrets.token_urlsafe(32)
+    db.add(models.FaceRecognitionGrant(
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        employee_id=employee.id,
+        confidence=0.9,
+        expires_at=datetime.now() + timedelta(minutes=2),
+    ))
+    db.commit()
+
+    with pytest.raises(HTTPException) as stale:
+        api_main.create_automatic_attendance_punch(
+            api_main.AutoPunchPayload(employee_id=employee.id, confidence=0.9, punch_token=token),
+            db, SimpleNamespace(username="test-admin"),
+        )
+    assert stale.value.status_code == 409
+    session = db.query(models.AttendanceSession).filter_by(in_event_id=in_event.id).one()
+    assert session.status == "stale_pending_review"
+    assert session.out_event_id is None
+    assert db.query(models.PunchEvent).filter(models.PunchEvent.employee_id == employee.id).count() == 1
+    db.close()
