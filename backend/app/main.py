@@ -675,7 +675,6 @@ def _monthly_punch_events(db: Session, year: int, month: int):
     ).filter(
         models.PunchEvent.occurred_at >= start,
         models.PunchEvent.occurred_at < end,
-        models.PunchEvent.is_voided.is_(False),
     ).order_by(models.PunchEvent.occurred_at.asc()).all()
     return [{
         "id": event.id,
@@ -686,6 +685,7 @@ def _monthly_punch_events(db: Session, year: int, month: int):
         "occurred_at": event.occurred_at.isoformat(sep=" ", timespec="seconds"),
         "confidence": event.confidence,
         "source": event.source,
+        "is_voided": event.is_voided,
     } for event, employee in records]
 
 
