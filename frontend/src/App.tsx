@@ -246,14 +246,6 @@ function FaceTerminal() {
     async function runLoop() {
       while (active) {
         try {
-          if (!configLoaded) {
-            // Camera startup is independent of API availability. Keep the camera
-            // running and retry tenant settings until the backend becomes reachable.
-            config = await settingsApi.terminalConfig()
-            configLoaded = true
-            setCameraError('')
-            setMessage('Camera active. Please approach the terminal.')
-          }
           const cameraTrack = streamRef.current?.getVideoTracks()[0]
           if (!cameraTrack || cameraTrack.readyState === 'ended') {
             setServiceState('offline')
@@ -280,6 +272,14 @@ function FaceTerminal() {
               await sleep(1800)
             }
             continue
+          }
+          if (!configLoaded) {
+            // Camera startup is independent of API availability. Keep the camera
+            // running and retry tenant settings until the backend becomes reachable.
+            config = await settingsApi.terminalConfig()
+            configLoaded = true
+            setCameraError('')
+            setMessage('Camera active. Please approach the terminal.')
           }
           if (lockEmployeeId === null && stableEmployeeId === null && !shouldCheckPresence()) {
             await sleep(250)
