@@ -356,7 +356,11 @@ function FaceTerminal() {
             setServiceState('ready')
             setMessage(candidate.status === 'no_face'
               ? 'Face moved out of the recognition area. Please face the camera.'
-              : 'Face not recognized. Please face the camera clearly.')
+              : candidate.status === 'processing_error'
+                ? (candidate.message || 'Face image quality is insufficient. Please face the camera clearly.')
+                : candidate.status === 'no_templates'
+                  ? 'No employee face templates are enrolled yet.'
+                  : 'Face not recognized. Please face the camera clearly.')
             await sleep(750)
             continue
           }
