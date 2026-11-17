@@ -1,5 +1,7 @@
 import os
 import uuid
+import asyncio
+import logging
 import secrets
 import hashlib
 from pathlib import Path
@@ -38,6 +40,49 @@ ENROLLMENT_DIR = PRIVATE_DATA_DIR / "face_enrollment"
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_IMAGES_PER_EMPLOYEE = 10
 ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+logger = logging.getLogger("attendease.phase15")
+
+
+def _reconcile_stale_sessions_once():
+    """Reconcile session timers for every active employee across all companies."""
+    from .session_service import get_or_reconcile_session
+    now = now_ist_naive()
+    with SessionLocal() as db:
+        employee_refs = db.query(models.Employee.id, models.Employee.company_id).filter(
+            models.Employee.is_active.is_(True)
+        ).all()
+        for employee_id, company_id in employee_refs:
+            try:
+                db.info["company_id"] = company_id
+                employee = db.query(models.Employee).filter(
+                    models.Employee.id == employee_id,
+                    models.Employee.is_active.is_(True),
+                ).with_for_update().first()
+                if employee is None:
+                    db.rollback()
+                    continue
+                settings = db.query(models.AttendanceSettings).first()
+                if settings is None:
+                    settings = models.AttendanceSettings()
+                get_or_reconcile_session(db, employee, settings, now)
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.exception("Could not reconcile attendance session for employee %s", employee_id)
+        db.info.pop("company_id", None)
+
+
+async def _stale_session_monitor():
+    """Run the stale-session timer without blocking the FastAPI event loop."""
+    interval = max(30, int(os.getenv("ATTENDEASE_SESSION_MONITOR_INTERVAL_SECONDS", "60")))
+    while True:
+        try:
+            await asyncio.to_thread(_reconcile_stale_sessions_once)
+        except Exception:
+            logger.exception("Phase 15 stale-session monitor failed")
+        await asyncio.sleep(interval)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -122,7 +167,15 @@ async def lifespan(app: FastAPI):
                                  applies_from=time(19, 0), is_default=False),
             ])
             db.commit()
-    yield
+    stale_monitor_task = asyncio.create_task(_stale_session_monitor())
+    try:
+        yield
+    finally:
+        stale_monitor_task.cancel()
+        try:
+            await stale_monitor_task
+        except asyncio.CancelledError:
+            pass
 
 app = FastAPI(
     title="Employee Attendance API",
