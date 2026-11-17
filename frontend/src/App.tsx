@@ -127,7 +127,7 @@ function AttendancePage() {
     <div className="panel attendance-panel events-panel">
       <div className="panel-heading"><div><h2>Punch log</h2><p>Server-recorded events for {selectedDate}</p></div><span className="event-count">{events.length} events</span></div>
       <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Time</th><th>Employee</th><th>Event</th><th>Match score</th><th>Source</th><th>Admin</th></tr></thead><tbody>
-        {events.map(event=><tr key={event.id}><td>{event.occurred_at.slice(11,19)}</td><td><strong>{event.full_name}</strong><small>{event.employee_code}</small></td><td><span className={`punch-pill ${event.event_type.toLowerCase()}`}>{event.event_type}</span></td><td>{event.confidence===null?'—':`${(event.confidence*100).toFixed(1)}%`}</td><td>{event.source}</td><td><button className="text-action" onClick={async()=>{
+        {events.map(event=><tr key={event.id}><td>{event.occurred_at.slice(11,19)}</td><td><strong>{event.full_name}</strong><small>{event.employee_code}</small></td><td><span className={`punch-pill ${event.is_voided?'out':event.event_type.toLowerCase()}`}>{event.is_voided?`VOIDED ${event.event_type}`:event.event_type}</span></td><td>{event.confidence===null?'—':`${(event.confidence*100).toFixed(1)}%`}</td><td>{event.source}</td><td>{event.is_voided?'—':<button className="text-action" onClick={async()=>{
           const local=event.occurred_at.replace(' ','T').slice(0,16)
           const nextType=window.prompt('Correct event type (IN or OUT):',event.event_type)
           if(nextType!=='IN'&&nextType!=='OUT')return
@@ -137,7 +137,7 @@ function AttendancePage() {
           if(!reason||reason.trim().length<5){window.alert('Please provide a meaningful reason (at least 5 characters).');return}
           try{await adminApi.correctEvent(event.id,{event_type:nextType,occurred_at:nextTime+':00',reason});setNotice('Punch corrected.');await load()}
           catch(e){setError(e instanceof Error?e.message:'Correction failed')}
-        }}>Correct</button></td></tr>)}
+        }}>Correct</button>}</td></tr>)}
         {events.length===0&&<tr><td colSpan={6} className="empty-cell">No punches recorded for this date.</td></tr>}
       </tbody></table></div>
     </div>
@@ -252,6 +252,7 @@ function FaceTerminal() {
                 stableFrames = 0
                 stableSince = 0
                 setEmployee(null)
+                setLastPunch(null)
                 setServiceState('ready')
                 setMessage('Ready. Please approach the camera.')
               } else {
@@ -285,6 +286,7 @@ function FaceTerminal() {
             stableFrames = 0
             stableSince = 0
             setEmployee(null)
+            setLastPunch(null)
             setServiceState('ready')
             setMessage('Multiple faces detected. Please stand separately.')
             await sleep(750)
@@ -297,6 +299,7 @@ function FaceTerminal() {
             stableFrames = 0
             stableSince = 0
             setEmployee(null)
+            setLastPunch(null)
             setServiceState('ready')
             setMessage(candidate.status === 'no_face'
               ? 'Face moved out of the recognition area. Please face the camera.'
