@@ -410,7 +410,9 @@ async def recognize_face(image: UploadFile = File(...), issue_punch_token: bool 
             return {"matched": False, "status": "multiple_faces", "message": "Multiple faces detected. Please stand separately.", "punch_token": None}
         if "No active employee face templates" in message or "No compatible face templates" in message:
             return {"matched": False, "status": "no_templates", "message": "No enrolled employee templates are available.", "punch_token": None}
-        raise HTTPException(status_code=422, detail=message) from exc
+        # Frame-level quality/alignment problems are ordinary recognition
+        # misses, not terminal outages. Return them as a non-match.
+        return {"matched": False, "status": "processing_error", "message": message, "punch_token": None}
 
 
 @app.post("/api/face/detect-count")
