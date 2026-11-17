@@ -6,6 +6,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 from datetime import time, datetime, date, timedelta
+from zoneinfo import ZoneInfo
 from math import ceil
 from contextlib import asynccontextmanager
 
@@ -1026,6 +1027,107 @@ def list_audit_logs(
         "reason": x.reason, "details": x.details,
         "created_at": x.created_at.isoformat(sep=" ", timespec="seconds"),
     } for x in rows]
+
+
+@app.get("/api/admin/attendance/sessions/review")
+def list_stale_attendance_sessions(db: Session = Depends(get_db), user=Depends(require_admin)):
+    from .session_service import get_or_reconcile_session, session_age_hours
+    now = now_ist_naive()
+    settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    employees = db.query(models.Employee).filter(models.Employee.is_active.is_(True)).all()
+    for employee in employees:
+        get_or_reconcile_session(db, employee, settings, now)
+    db.commit()
+
+    rows = db.query(models.AttendanceSession, models.Employee).join(
+        models.Employee, models.Employee.id == models.AttendanceSession.employee_id
+    ).filter(models.AttendanceSession.status == "stale_pending_review").order_by(
+        models.AttendanceSession.started_at.asc()
+    ).all()
+    result = []
+    for session, employee in rows:
+        later = db.query(models.PunchEvent).filter(
+            models.PunchEvent.employee_id == employee.id,
+            models.PunchEvent.is_voided.is_(False),
+            models.PunchEvent.occurred_at > session.started_at,
+        ).order_by(models.PunchEvent.occurred_at.asc()).limit(20).all()
+        result.append({
+            "id": session.id,
+            "employee_id": employee.id,
+            "employee_code": employee.employee_code,
+            "full_name": employee.full_name,
+            "in_event_id": session.in_event_id,
+            "started_at": session.started_at.isoformat(sep=" ", timespec="seconds"),
+            "age_hours": session_age_hours(session, now),
+            "status": session.status,
+            "recent_activity": [{
+                "id": event.id, "event_type": event.event_type,
+                "occurred_at": event.occurred_at.isoformat(sep=" ", timespec="seconds"),
+                "source": event.source,
+            } for event in later],
+        })
+    return {"count": len(result), "sessions": result, "threshold_hours": settings.max_open_session_hours}
+
+
+@app.post("/api/admin/attendance/sessions/{session_id}/resolve")
+def resolve_stale_attendance_session(
+    session_id: int, payload: SessionResolutionPayload,
+    db: Session = Depends(get_db), user=Depends(require_admin)
+):
+    session = db.query(models.AttendanceSession).filter(
+        models.AttendanceSession.id == session_id
+    ).with_for_update().first()
+    if session is None or session.status != "stale_pending_review":
+        raise HTTPException(status_code=404, detail="Stale attendance session not found.")
+    employee = db.get(models.Employee, session.employee_id)
+    in_event = db.get(models.PunchEvent, session.in_event_id)
+    if employee is None or in_event is None:
+        raise HTTPException(status_code=409, detail="Session records are incomplete. Contact support.")
+    reason = payload.reason.strip()
+    if len(reason) < 5:
+        raise HTTPException(status_code=422, detail="A meaningful resolution reason is required.")
+    now = now_ist_naive()
+
+    if payload.action == "record_out":
+        if payload.occurred_at is None:
+            raise HTTPException(status_code=422, detail="Provide the corrected OUT date and time.")
+        corrected_at = payload.occurred_at
+        if corrected_at.tzinfo is not None:
+            corrected_at = corrected_at.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+        if corrected_at < session.started_at:
+            raise HTTPException(status_code=422, detail="OUT time cannot be earlier than the original IN.")
+        if corrected_at > now:
+            raise HTTPException(status_code=422, detail="Corrected OUT time cannot be in the future.")
+        out_event = models.PunchEvent(
+            employee_id=employee.id, event_type="OUT", occurred_at=corrected_at,
+            source="admin_correction", confidence=None,
+        )
+        db.add(out_event)
+        db.flush()
+        session.out_event_id = out_event.id
+        session.ended_at = corrected_at
+        resolution = {"action": "record_out", "out_event_id": out_event.id, "occurred_at": corrected_at.isoformat(sep=" ")}
+    else:
+        in_event.is_voided = True
+        in_event.voided_at = now
+        in_event.voided_by = user.username
+        in_event.void_reason = reason
+        session.out_event_id = None
+        session.ended_at = None
+        resolution = {"action": "void_in", "in_event_id": in_event.id}
+
+    session.status = "resolved" if payload.action == "record_out" else "void"
+    session.resolved_by = user.username
+    session.resolved_at = now
+    session.resolution_reason = reason
+    session.updated_at = now
+    _audit(db, user.username, "attendance.stale_session_resolved", "attendance_session",
+           str(session.id), reason, resolution)
+    db.commit()
+    refresh_daily_record(db, employee, attendance_work_date(db, in_event.occurred_at))
+    if session.ended_at is not None:
+        refresh_daily_record(db, employee, attendance_work_date(db, session.ended_at))
+    return {"message": "Attendance session reviewed and resolved.", "session_id": session.id, "status": session.status}
 
 
 @app.patch("/api/admin/attendance/events/{event_id}")
