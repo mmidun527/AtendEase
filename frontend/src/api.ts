@@ -116,7 +116,7 @@ export type RecognitionResult = {
   threshold: number
   model_version: string
   punch_token: string | null
-  status?: 'matched' | 'unknown_face' | 'no_face' | 'multiple_faces' | 'no_templates'
+  status?: 'matched' | 'unknown_face' | 'no_face' | 'multiple_faces' | 'no_templates' | 'processing_error'
   message?: string
 }
 
