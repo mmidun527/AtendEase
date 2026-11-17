@@ -338,7 +338,7 @@ Current release: **Phase 15 / 0.15.0**.
 ## Touchless terminal
 
 - The terminal starts the camera automatically when its page opens. It does not need the employee to press Scan or Mark IN/OUT.
-- The browser samples reduced-size frames. The lighter YuNet presence check runs first; SFace identity matching is requested only when exactly one face is visible.
+- The browser first checks a small, low-resolution preview locally for motion. It uploads a reduced-size sample for the lighter YuNet presence check only after movement or a periodic 5-second idle refresh. SFace identity matching is requested only when exactly one face is visible.
 - A match must remain consistent over the company-configured stability duration and number of consecutive identity matches.
 - A short-lived one-time recognition proof is issued only for the final verification frame.
 - The server derives IN or OUT from the persistent attendance session. The frontend cannot select the event type for automatic punches.
@@ -350,7 +350,7 @@ Current release: **Phase 15 / 0.15.0**.
 - The new company-scoped `attendance_sessions` table tracks IN/OUT session state alongside the existing `punch_events` audit/history records.
 - A first valid IN creates an open session. A valid OUT closes that session.
 - Phase 14 punch history is reconciled into session records the first time an employee's status is checked or their attendance is reviewed.
-- The default maximum open-session duration is 20 hours. When it is exceeded, the session becomes `stale_pending_review`. The system never fabricates an OUT timestamp and blocks automatic IN/OUT punches until review.
+- The default maximum open-session duration is 20 hours. When it is exceeded, the session becomes `stale_pending_review` the next time the terminal, attendance-status endpoint, or Admin Session Review reconciles that employee's session. The system never fabricates an OUT timestamp and blocks automatic IN/OUT punches until review.
 - The Admin **Session review** page shows stale sessions and subsequent punch activity. An Admin can record a missed OUT using its actual corrected timestamp or void an erroneous IN. Both actions require a reason and create audit records; voided punches are retained, not deleted.
 - Voided events are excluded from attendance calculations and monthly summaries.
 
@@ -366,7 +366,7 @@ The company Attendance & overtime rules settings now also include:
 | Consistent identity frames | 3 frames | 2–10 frames |
 | Face disappearance before re-arm | 3 seconds | 1–15 seconds |
 
-The cooldown is based on the last successfully recorded, non-voided punch for that employee. Backend validation is authoritative. Recognition grant consumption is atomic, and an employee row lock plus the active-session database constraint protect concurrent requests.
+The cooldown is based on the last successfully recorded, non-voided punch for that employee. Backend validation is authoritative. A fixed 2-second concurrency safety floor remains even when the configurable cooldown is set to zero. Recognition grant consumption is atomic, and an employee row lock plus the active-session database constraint protect concurrent requests.
 
 ## Phase 15 endpoints
 
