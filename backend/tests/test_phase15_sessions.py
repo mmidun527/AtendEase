@@ -230,7 +230,8 @@ def test_auto_punch_endpoint_derives_in_then_out_from_server_session():
 
     db = make_db()
     _, employee, settings = company_employee(db)
-    now = datetime.now()
+    from app.attendance_service import now_ist_naive
+    now = now_ist_naive()
     admin = SimpleNamespace(username="test-admin")
 
     in_token = secrets.token_urlsafe(32)
@@ -266,7 +267,7 @@ def test_auto_punch_endpoint_derives_in_then_out_from_server_session():
         token_hash=hashlib.sha256(out_token.encode()).hexdigest(),
         employee_id=employee.id,
         confidence=0.94,
-        expires_at=datetime.now() + timedelta(minutes=2),
+        expires_at=now_ist_naive() + timedelta(minutes=2),
     ))
     db.commit()
     second = api_main.create_automatic_attendance_punch(
@@ -290,7 +291,8 @@ def test_auto_punch_refuses_stale_session_and_does_not_create_out():
 
     db = make_db()
     _, employee, _ = company_employee(db)
-    old_in = datetime.now() - timedelta(hours=21)
+    from app.attendance_service import now_ist_naive
+    old_in = now_ist_naive() - timedelta(hours=21)
     in_event = add_punch(db, employee, "IN", old_in)
     db.add(models.AttendanceSession(
         employee_id=employee.id, in_event_id=in_event.id,
@@ -301,7 +303,7 @@ def test_auto_punch_refuses_stale_session_and_does_not_create_out():
         token_hash=hashlib.sha256(token.encode()).hexdigest(),
         employee_id=employee.id,
         confidence=0.9,
-        expires_at=datetime.now() + timedelta(minutes=2),
+        expires_at=now_ist_naive() + timedelta(minutes=2),
     ))
     db.commit()
 
