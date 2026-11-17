@@ -1,4 +1,8 @@
-# AttendEase — Phase 14: Developer Console, Company Management & Subscription Controls
+# AttendEase — Phase 15: Touchless Face Attendance & Smart Session Management
+
+Current release: **Phase 15 / 0.15.0**.
+
+Phase 13 and Phase 14 sections below are retained as historical release notes.
 
 Phase 5 builds on Phase 4. It applies the overtime rounding rule found in the company's `JUNE-2026 PUNCH (Completed)` workbook and adds a monthly report screen plus Excel export.
 
@@ -6,8 +10,8 @@ Phase 5 builds on Phase 4. It applies the overtime rounding rule found in the co
 
 1. Register employees and enroll faces.
 2. Employees are recognized at the office Android phone.
-3. Employees explicitly press the next allowed IN or OUT action.
-4. The backend records India-local server timestamps and validates the alternating punch sequence.
+3. The Phase 15 terminal continuously samples the live camera while the terminal page remains active, detects face presence, verifies one employee over consecutive frames, and automatically records IN or OUT from persistent session state.
+4. The backend validates the employee session, one-time recognition proof, per-employee cooldown and stale-session state before recording India-local timestamps.
 5. Daily calculations use the employee's first IN to select the shift target.
 6. Monthly Reports shows employee-wise attendance and overtime totals.
 7. Export Excel creates a workbook with Monthly Summary, Daily Details and Punch Log sheets.
@@ -325,3 +329,67 @@ Current release: **Phase 14 / 0.14.0**.
 Keep `ATTENDEASE_DEVELOPER_USERNAME`, `ATTENDEASE_DEVELOPER_PASSWORD` and `ATTENDEASE_TOKEN_SECRET` in Render environment secrets. Do not commit credentials. Rotate the developer credential exposed in an earlier screenshot before production deployment. Back up PostgreSQL before deploying the additive schema migration.
 
 Plan prices are administration metadata only. Payment collection, invoices, renewals and provider webhooks are not included. Subscription expiry is a manually managed timestamp. The system view is a basic health check, not a full APM or alerting service. Configure edge/shared rate limiting before offering public signups.
+
+
+# Phase 15 — Touchless Face Attendance & Smart Session Management
+
+Current release: **Phase 15 / 0.15.0**.
+
+## Touchless terminal
+
+- The terminal starts the camera automatically when its page opens. It does not need the employee to press Scan or Mark IN/OUT.
+- The browser samples reduced-size frames. The lighter YuNet presence check runs first; SFace identity matching is requested only when exactly one face is visible.
+- A match must remain consistent over the company-configured stability duration and number of consecutive identity matches.
+- A short-lived one-time recognition proof is issued only for the final verification frame.
+- The server derives IN or OUT from the persistent attendance session. The frontend cannot select the event type for automatic punches.
+- After a successful punch (or a duplicate/stale-session rejection), that employee is locked until the camera area has been clear for the configured re-arm period. This implementation uses the conservative whole-camera-area-clear rule: another person in view also keeps the terminal locked, preventing ambiguous hand-offs.
+- Voice feedback uses the browser Speech Synthesis API where available. On-screen feedback remains authoritative.
+
+## Attendance session state
+
+- The new company-scoped `attendance_sessions` table tracks IN/OUT session state alongside the existing `punch_events` audit/history records.
+- A first valid IN creates an open session. A valid OUT closes that session.
+- Phase 14 punch history is reconciled into session records the first time an employee's status is checked or their attendance is reviewed.
+- The default maximum open-session duration is 20 hours. When it is exceeded, the session becomes `stale_pending_review`. The system never fabricates an OUT timestamp and blocks automatic IN/OUT punches until review.
+- The Admin **Session review** page shows stale sessions and subsequent punch activity. An Admin can record a missed OUT using its actual corrected timestamp or void an erroneous IN. Both actions require a reason and create audit records; voided punches are retained, not deleted.
+- Voided events are excluded from attendance calculations and monthly summaries.
+
+## Duplicate prevention and company settings
+
+The company Attendance & overtime rules settings now also include:
+
+| Setting | Default | Validation |
+|---|---:|---|
+| Maximum open session before review | 20 hours | 1–72 hours |
+| Minimum gap between successful punches | 2 minutes | 0–60 minutes |
+| Face stability confirmation | 2 seconds | 1–10 seconds |
+| Consistent identity frames | 3 frames | 2–10 frames |
+| Face disappearance before re-arm | 3 seconds | 1–15 seconds |
+
+The cooldown is based on the last successfully recorded, non-voided punch for that employee. Backend validation is authoritative. Recognition grant consumption is atomic, and an employee row lock plus the active-session database constraint protect concurrent requests.
+
+## Phase 15 endpoints
+
+- `POST /api/face/detect-count` — detect face count without creating identity or punch grants.
+- `POST /api/face/recognize?issue_punch_token=false` — candidate identity check without issuing a punch token.
+- `POST /api/face/recognize?issue_punch_token=true` — final verified identity and short-lived one-time proof.
+- `POST /api/attendance/auto-punch` — backend selects IN or OUT from the active session.
+- `GET /api/terminal/config` — touchless terminal configuration for the signed-in company.
+- `GET /api/admin/attendance/sessions/review` — list and reconcile stale open sessions.
+- `POST /api/admin/attendance/sessions/{session_id}/resolve` — resolve a stale session by corrected OUT or voiding its IN with a reason.
+
+Existing `/api/attendance/punch` remains for compatibility, but its requested event type is checked against server session state.
+
+## Android and biometric limitations
+
+- The terminal must stay open in the foreground. Browser camera access can pause when Android sleeps the screen, the tab is backgrounded, browser memory is reclaimed, or the device restarts. The page requests a Screen Wake Lock when supported, but that is not a guarantee.
+- Use an Android kiosk configuration, disable battery optimisation for the browser/kiosk app where appropriate, keep the phone powered, and test reconnect/restart behaviour on the actual device.
+- Voice prompts depend on browser audio permissions and autoplay policies; visual feedback is always shown.
+- YuNet/SFace is face detection and similarity matching, not proof of liveness. Phase 15 does not include a validated presentation-attack/liveness detector. A photograph or replay may still fool face matching; do not claim spoof protection.
+- This release has not yet been validated with real production camera placement, lighting, employee flows, or biometric presentation-attack testing. Test in a controlled environment before using for payroll.
+
+## Phase 15 database migration and validation
+
+- Startup performs additive migrations for the new company attendance settings and void metadata; SQLAlchemy creates the new `attendance_sessions` table.
+- Back up PostgreSQL before deploying. Confirm that the Render service uses the expected database and that its storage volume is configured independently of the temporary `/tmp` directory.
+- Run backend tests and the frontend production build from CI before merging. Do not merge/deploy without review.
