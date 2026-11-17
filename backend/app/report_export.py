@@ -83,7 +83,7 @@ def create_monthly_workbook(report: dict, punch_events: list[dict]) -> BytesIO:
     log.append(["PUNCH EVENT LOG"])
     log.append([f"{report['month_name']} {report['year']}"])
     log.append([])
-    punch_headers = ["Date", "Time", "Employee ID", "Employee Name", "Event", "Match Score (%)", "Source"]
+    punch_headers = ["Date", "Time", "Employee ID", "Employee Name", "Event", "Match Score (%)", "Source", "Record Status"]
     # Separate each employee into a distinct section; keep each employee's punches chronological.
     employee_groups = {}
     for event in punch_events:
@@ -110,7 +110,8 @@ def create_monthly_workbook(report: dict, punch_events: list[dict]) -> BytesIO:
                 stamp[:10], stamp[11:19], event["employee_code"], event["full_name"],
                 event["event_type"],
                 round(event["confidence"] * 100, 1) if event["confidence"] is not None else "",
-                event["source"]
+                event["source"],
+                "VOIDED" if event.get("is_voided") else "Valid"
             ])
         log.append([])  # visible separation between employee sections
 
