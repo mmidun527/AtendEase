@@ -111,3 +111,12 @@ def rearm_session_from_history(
 
 def session_age_hours(session: models.AttendanceSession, now: datetime) -> float:
     return round(max(0.0, (now - session.started_at).total_seconds() / 3600), 2)
+
+
+def duplicate_cooldown_remaining_seconds(last_punch, now: datetime, cooldown_minutes: int) -> int:
+    """Return seconds remaining in the per-employee punch cooldown."""
+    cooldown_seconds = max(0, int(cooldown_minutes or 0)) * 60
+    if last_punch is None or cooldown_seconds == 0:
+        return 0
+    elapsed = max(0, int((now - last_punch.occurred_at).total_seconds()))
+    return max(0, cooldown_seconds - elapsed)
