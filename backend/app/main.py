@@ -764,7 +764,7 @@ def admin_login(payload: AdminLoginPayload, db: Session = Depends(get_db)):
     token = issue_token(user.username, user.role, user.company_id)
     return {"access_token": token, "token_type": "bearer",
             "expires_in": int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")) * 3600,
-            "username": user.username, "role": user.role, "company_id": user.company_id, "company_name": user.company_name}
+            "username": user.username, "role": user.role, "company_id": user.company_id, "company_name": company.name}
 
 
 @app.get("/api/auth/me")
@@ -1060,6 +1060,10 @@ def developer_update_company(company_id:int,payload:DeveloperCompanyUpdate,devel
             changes.update(max_employees=plan.max_employees,max_admins=plan.max_admins,storage_limit_mb=plan.storage_limit_mb)
         before={k:(getattr(c,k).isoformat() if isinstance(getattr(c,k),datetime) else getattr(c,k)) for k in changes}
         for k,v in changes.items(): setattr(c,k,v)
+        if "name" in changes:
+            accounts = db.query(models.AdminUser).filter(models.AdminUser.company_id == c.id).all()
+            for account in accounts:
+                account.company_name = c.name
         _dev_audit(db,developer["sub"],"developer.company_updated","company",str(c.id),{"before":before,"after":changes});db.commit()
         return {"message":"Company updated.","company_id":c.id,"company_name":c.name,"is_active":c.is_active,"plan_id":c.plan_id}
     finally: _restore_scope(db,previous)
