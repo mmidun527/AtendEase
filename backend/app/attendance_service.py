@@ -14,7 +14,8 @@ def now_ist_naive() -> datetime:
 
 def next_punch_for_employee(db: Session, employee_id: int) -> str:
     last = db.query(models.PunchEvent).filter(
-        models.PunchEvent.employee_id == employee_id
+        models.PunchEvent.employee_id == employee_id,
+        models.PunchEvent.is_voided.is_(False),
     ).order_by(models.PunchEvent.occurred_at.desc(), models.PunchEvent.id.desc()).first()
     return "IN" if last is None or last.event_type == "OUT" else "OUT"
 
@@ -96,6 +97,7 @@ def employee_day_summary(db: Session, employee: models.Employee, work_date: date
     end = datetime.combine(work_date + timedelta(days=2), day_start)
     events = db.query(models.PunchEvent).filter(
         models.PunchEvent.employee_id == employee.id,
+        models.PunchEvent.is_voided.is_(False),
         models.PunchEvent.occurred_at >= start,
         models.PunchEvent.occurred_at <= end,
     ).order_by(models.PunchEvent.occurred_at.asc(), models.PunchEvent.id.asc()).all()
