@@ -260,7 +260,8 @@ def test_auto_punch_endpoint_derives_in_then_out_from_server_session():
             api_main.AutoPunchPayload(employee_id=employee.id, confidence=0.93, punch_token=in_token),
             db, admin,
         )
-    assert duplicate_proof.value.status_code == 409
+    assert duplicate_proof.value.status_code == 403
+    assert 'already used' in duplicate_proof.value.detail.lower()
 
     out_token = secrets.token_urlsafe(32)
     db.add(models.FaceRecognitionGrant(
