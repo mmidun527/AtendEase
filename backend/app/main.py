@@ -688,6 +688,8 @@ def register_account(payload: RegistrationPayload, db: Session = Depends(get_db)
                 admin_count = db.query(models.AdminUser).filter(models.AdminUser.company_id == company.id, models.AdminUser.role == "admin", models.AdminUser.is_active.is_(True)).count()
                 if admin_count >= company.max_admins:
                     raise HTTPException(status_code=403, detail=f"Administrator limit reached ({company.max_admins}).")
+        except HTTPException:
+            raise
         except Exception:
             raise HTTPException(status_code=403, detail="Only an authenticated company Admin can add accounts.")
     else:
@@ -753,11 +755,6 @@ def admin_login(payload: AdminLoginPayload, db: Session = Depends(get_db)):
     ).first()
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Incorrect username or password.")
-    company = db.get(models.Company, user.company_id)
-    if company is None or not company.is_active:
-        raise HTTPException(status_code=403, detail="This company workspace is suspended. Contact AttendEase support.")
-    if company.subscription_expires_at and company.subscription_expires_at <= datetime.utcnow():
-        raise HTTPException(status_code=403, detail="This company's subscription has expired. Contact AttendEase support.")
     company = db.get(models.Company, user.company_id)
     if company is None or not company.is_active:
         raise HTTPException(status_code=403, detail="This company workspace is suspended. Contact AttendEase support.")
