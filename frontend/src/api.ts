@@ -203,7 +203,9 @@ export type PunchStatus = {
   full_name: string
   last_event: 'IN' | 'OUT' | null
   last_event_at: string | null
-  next_punch: 'IN' | 'OUT'
+  next_punch: 'IN' | 'OUT' | 'REVIEW'
+  session_status?: 'none' | 'open' | 'stale_pending_review'
+  session_age_hours?: number | null
 }
 
 export type PunchEvent = {
@@ -215,6 +217,7 @@ export type PunchEvent = {
   occurred_at: string
   confidence: number | null
   source: string
+  is_voided?: boolean
 }
 
 export const attendanceApi = {
