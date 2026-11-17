@@ -28,7 +28,7 @@ from .face_service import build_template, recognize, detect_face_count, FaceMode
 from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
 from .schemas import (
     HealthResponse, DepartmentCreate, DepartmentRead,
-    EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate
+    EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate, AutoPunchPayload
 )
 
 APP_VERSION = "0.15.0"
@@ -757,12 +757,6 @@ class AttendanceSettingsPayload(BaseModel):
     face_stability_seconds: int = Field(default=2, ge=1, le=10)
     recognition_consistent_frames: int = Field(default=3, ge=2, le=10)
     face_rearm_seconds: int = Field(default=3, ge=1, le=15)
-
-
-class AutoPunchPayload(BaseModel):
-    employee_id: int
-    confidence: float = Field(ge=0.0, le=1.0)
-    punch_token: str = Field(min_length=20, max_length=200)
 
 
 class SessionResolutionPayload(BaseModel):
