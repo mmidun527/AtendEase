@@ -163,6 +163,7 @@ function FaceTerminal() {
     let stableFrames = 0
     let stableSince = 0
     let config = {face_stability_seconds:2,recognition_consistent_frames:3,face_rearm_seconds:3,punch_cooldown_minutes:2}
+    let configLoaded = false
     const sleep = (ms:number) => new Promise(resolve => window.setTimeout(resolve,ms))
 
     function captureFrame():Promise<Blob|null> {
@@ -205,6 +206,14 @@ function FaceTerminal() {
     async function runLoop() {
       while (active) {
         try {
+          if (!configLoaded) {
+            // Camera startup is independent of API availability. Keep the camera
+            // running and retry tenant settings until the backend becomes reachable.
+            config = await settingsApi.terminalConfig()
+            configLoaded = true
+            setCameraError('')
+            setMessage('Camera active. Please approach the terminal.')
+          }
           const cameraTrack = streamRef.current?.getVideoTracks()[0]
           if (!cameraTrack || cameraTrack.readyState === 'ended') {
             setServiceState('offline')
@@ -377,8 +386,6 @@ function FaceTerminal() {
 
     async function start() {
       try {
-        const terminalConfig = await settingsApi.terminalConfig()
-        config = terminalConfig
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error('This browser does not support camera access. Use Android Chrome over HTTPS.')
         }
