@@ -201,3 +201,21 @@ def test_attendance_terminal_settings_are_company_scoped():
     db.info["company_id"] = b.id
     assert db.query(models.AttendanceSettings).one().max_open_session_hours == 12
     db.close()
+
+
+def test_second_in_without_out_is_flagged_for_review_not_auto_resolved():
+    db = make_db()
+    _, employee, settings = company_employee(db)
+    first_in = add_punch(db, employee, "IN", datetime(2026, 11, 17, 8, 0))
+    current = get_or_reconcile_session(db, employee, settings, datetime(2026, 11, 17, 8, 1))
+    second_in = add_punch(db, employee, "IN", datetime(2026, 11, 17, 9, 0))
+
+    reconciled = get_or_reconcile_session(db, employee, settings, datetime(2026, 11, 17, 9, 1))
+
+    assert reconciled is not None
+    assert reconciled.id == current.id
+    assert reconciled.in_event_id == first_in.id
+    assert reconciled.status == "stale_pending_review"
+    assert reconciled.out_event_id is None
+    assert last_valid_punch(db, employee.id).id == second_in.id
+    db.close()
