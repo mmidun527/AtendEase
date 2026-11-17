@@ -454,7 +454,8 @@ def attendance_status(employee_id: int, db: Session = Depends(get_db), user=Depe
     if employee is None or not employee.is_active:
         raise HTTPException(status_code=404, detail="Active employee not found")
     last = db.query(models.PunchEvent).filter(
-        models.PunchEvent.employee_id == employee_id
+        models.PunchEvent.employee_id == employee_id,
+        models.PunchEvent.is_voided.is_(False),
     ).order_by(models.PunchEvent.occurred_at.desc(), models.PunchEvent.id.desc()).first()
     settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
     from .session_service import get_or_reconcile_session, session_age_hours
@@ -661,6 +662,7 @@ def attendance_events(
         "occurred_at": event.occurred_at.isoformat(sep=" ", timespec="seconds"),
         "confidence": event.confidence,
         "source": event.source,
+        "is_voided": event.is_voided,
     } for event, employee in records]
 
 
@@ -675,6 +677,7 @@ def _monthly_punch_events(db: Session, year: int, month: int):
     ).filter(
         models.PunchEvent.occurred_at >= start,
         models.PunchEvent.occurred_at < end,
+        models.PunchEvent.is_voided.is_(False),
     ).order_by(models.PunchEvent.occurred_at.asc()).all()
     return [{
         "id": event.id,
@@ -966,6 +969,10 @@ def create_testing_punch(
            "event_type": payload.event_type, "occurred_at": stamp.isoformat(sep=" ")})
     db.commit()
     db.refresh(event)
+    from .session_service import get_or_reconcile_session
+    settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    get_or_reconcile_session(db, employee, settings, now_ist_naive())
+    db.commit()
     refresh_daily_record(db, employee, attendance_work_date(db, stamp))
     return {"id": event.id, "employee_id": employee.id, "employee_code": employee.employee_code,
             "full_name": employee.full_name, "event_type": event.event_type,
@@ -991,6 +998,10 @@ def create_testing_punches_bulk(payload: TestingPunchBulkPayload, db: Session = 
     db.add_all(records)
     _audit(db, user.username, "testing.punches_bulk_created", "employee", str(employee.id), "Bulk test vector imported", {"count": len(records)})
     db.commit()
+    from .session_service import get_or_reconcile_session
+    settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    get_or_reconcile_session(db, employee, settings, now_ist_naive())
+    db.commit()
     return {"created_count": len(records), "message": f"Created {len(records)} testing punches."}
 
 
@@ -1005,11 +1016,29 @@ def delete_testing_punch(
     work_date = attendance_work_date(db, event.occurred_at)
     before = {"employee_id": event.employee_id, "event_type": event.event_type,
               "occurred_at": event.occurred_at.isoformat(sep=" ")}
+    related_sessions = db.query(models.AttendanceSession).filter(
+        (models.AttendanceSession.in_event_id == event_id) |
+        (models.AttendanceSession.out_event_id == event_id)
+    ).all()
+    for related in related_sessions:
+        if related.in_event_id == event_id:
+            related.status = "void"
+            related.resolved_by = user.username
+            related.resolved_at = now_ist_naive()
+            related.resolution_reason = "Testing IN punch was deleted from the Testing page."
+        elif related.out_event_id == event_id:
+            related.out_event_id = None
+            related.ended_at = None
+            related.status = "open"
     db.delete(event)
     _audit(db, user.username, "testing.punch_deleted", "punch_event", str(event_id),
            "Temporary testing punch removed", before)
     db.commit()
     if employee:
+        settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+        from .session_service import get_or_reconcile_session
+        get_or_reconcile_session(db, employee, settings, now_ist_naive())
+        db.commit()
         refresh_daily_record(db, employee, work_date)
     return {"message": "Testing punch deleted"}
 
@@ -1148,10 +1177,26 @@ def correct_attendance_event(
     event.event_type = payload.event_type
     event.occurred_at = new_time
     event.source = "admin_correction"
+    linked_sessions = db.query(models.AttendanceSession).filter(
+        (models.AttendanceSession.in_event_id == event.id) |
+        (models.AttendanceSession.out_event_id == event.id)
+    ).all()
+    for linked in linked_sessions:
+        if linked.in_event_id == event.id:
+            linked.started_at = new_time
+        if linked.out_event_id == event.id:
+            linked.ended_at = new_time
     _audit(db, user.username, "attendance.corrected", "punch_event", str(event.id),
            reason, {"before": old, "after": {"event_type": event.event_type,
                                             "occurred_at": event.occurred_at.isoformat(sep=" ")}})
     db.commit()
+    employee = db.get(models.Employee, event.employee_id)
+    if employee:
+        settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+        from .session_service import get_or_reconcile_session
+        get_or_reconcile_session(db, employee, settings, now_ist_naive())
+        db.commit()
+        refresh_daily_record(db, employee, attendance_work_date(db, new_time))
     return {"message": "Punch corrected and audit entry recorded.", "event_id": event.id}
 
 
