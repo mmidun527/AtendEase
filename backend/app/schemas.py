@@ -58,3 +58,9 @@ class AttendanceDayResponse(BaseModel):
     work_date: date
     employees: list[dict]
     totals: dict
+
+
+class AutoPunchPayload(BaseModel):
+    employee_id: int
+    confidence: float = Field(ge=0.0, le=1.0)
+    punch_token: str = Field(min_length=20, max_length=200)
