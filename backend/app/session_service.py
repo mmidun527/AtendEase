@@ -53,13 +53,19 @@ def get_or_reconcile_session(
             session.updated_at = now
             session = None
         elif last and last.event_type == "IN" and last.id != session.in_event_id:
-            # Legacy or testing data may contain a newer IN. Keep a complete
-            # audit trail for the earlier session and attach the latest IN.
-            session.status = "resolved"
-            session.resolved_at = now
-            session.resolution_reason = "Session state reconciled against existing punch history."
-            session.updated_at = now
-            session = None
+            # A second IN without a corresponding OUT is ambiguous. Never
+            # auto-close the first session or silently begin a replacement.
+            if session.status != "stale_pending_review":
+                session.status = "stale_pending_review"
+                session.updated_at = now
+                db.add(models.AuditLog(
+                    actor_username="system",
+                    action="attendance.session_conflict_review_required",
+                    entity_type="attendance_session",
+                    entity_id=str(session.id),
+                    reason="A later IN exists without a matching OUT for the current session.",
+                    details=f'{{"employee_id":{employee.id},"current_in_event_id":{session.in_event_id},"later_in_event_id":{last.id}}}',
+                ))
         elif last is None or last.is_voided:
             session.status = "void"
             session.resolved_at = now
