@@ -73,8 +73,15 @@ def get_current_admin(
         ).first()
         if user is None or user.role != payload.get("role") or user.company_id != int(payload.get("company_id", 0)):
             raise ValueError("revoked")
+        company = db.get(models.Company, user.company_id)
+        if company is None or not company.is_active:
+            raise HTTPException(status_code=403, detail="This company workspace is suspended. Contact AttendEase support.")
+        if company.subscription_expires_at and company.subscription_expires_at <= datetime.utcnow():
+            raise HTTPException(status_code=403, detail="This company's subscription has expired. Contact AttendEase support.")
         db.info["company_id"] = user.company_id
         return user
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=401, detail="Login token is invalid or expired.", headers={"WWW-Authenticate": "Bearer"}) from exc
 

@@ -480,3 +480,46 @@ export const settingsApi = {
       body: JSON.stringify(payload),
     }),
 }
+
+
+// Phase 14 Developer Console API. Developer access uses its own token.
+export type DeveloperCompany = {
+  company_id:number; company_name:string; created_at:string|null; is_active:boolean;
+  plan_id:number|null; plan_name:string; max_employees:number; max_admins:number; storage_limit_mb:number;
+  subscription_expires_at:string|null; employees:number; active_employees:number; admins:number;
+  accounts:number; punch_events:number; storage_bytes:number; storage_mb:number;
+}
+export type DeveloperOverviewData = {
+  company_count:number; active_company_count:number; suspended_company_count:number;
+  account_count:number; employee_count:number; active_employee_count:number;
+  punch_event_count:number; storage_bytes:number; companies:DeveloperCompany[];
+}
+export type SubscriptionPlan = {
+  id:number; name:string; monthly_price:number; annual_price:number; max_employees:number;
+  max_admins:number; storage_limit_mb:number; features:string[]; is_active:boolean;
+}
+const developerRequest = async <T,>(path:string, options?:RequestInit):Promise<T> => {
+  const token=sessionStorage.getItem('attendease_admin_token')||''
+  const headers=new Headers(options?.headers||{})
+  headers.set('Authorization',`Bearer ${token}`)
+  if(options?.body && !(options.body instanceof FormData)) headers.set('Content-Type','application/json')
+  const response=await fetch(apiUrl(path),{...options,headers})
+  const data=await response.json().catch(()=>({}))
+  if(!response.ok) throw new Error(data.detail||`Request failed (${response.status})`)
+  return data as T
+}
+export const developerApi = {
+  login:async(username:string,password:string)=>{
+    const response=await fetch(apiUrl('/api/developer/login'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})})
+    const data=await response.json().catch(()=>({}))
+    if(!response.ok) throw new Error(data.detail||'Developer login failed')
+    return data as {access_token:string;token_type:string;role:string;username:string;expires_in:number}
+  },
+  overview:()=>developerRequest<DeveloperOverviewData>('/api/developer/overview'),
+  updateCompany:(id:number,payload:Record<string,unknown>)=>developerRequest<{message:string}>(`/api/developer/companies/${id}`,{method:'PATCH',body:JSON.stringify(payload)}),
+  plans:()=>developerRequest<SubscriptionPlan[]>('/api/developer/plans'),
+  createPlan:(payload:Omit<SubscriptionPlan,'id'>)=>developerRequest<SubscriptionPlan>('/api/developer/plans',{method:'POST',body:JSON.stringify(payload)}),
+  updatePlan:(id:number,payload:Omit<SubscriptionPlan,'id'>)=>developerRequest<{message:string}>(`/api/developer/plans/${id}`,{method:'PATCH',body:JSON.stringify(payload)}),
+  audit:()=>developerRequest<any[]>('/api/developer/audit?limit=200'),
+  system:()=>developerRequest<any>('/api/developer/system'),
+}
