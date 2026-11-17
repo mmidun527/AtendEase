@@ -164,7 +164,47 @@ function FaceTerminal() {
     let stableSince = 0
     let config = {face_stability_seconds:2,recognition_consistent_frames:3,face_rearm_seconds:3,punch_cooldown_minutes:2}
     let configLoaded = false
+    let previousPreviewPixels: Uint8ClampedArray | null = null
+    let lastPresenceCheckAt = 0
+    let previewCanvas: HTMLCanvasElement | null = null
     const sleep = (ms:number) => new Promise(resolve => window.setTimeout(resolve,ms))
+
+    // Local low-resolution motion gate: no image is uploaded while the view is
+    // idle. Re-check every 5 seconds in case someone approaches very slowly.
+    function shouldCheckPresence(): boolean {
+      const video = videoRef.current
+      if (!video || !video.videoWidth || !video.videoHeight) return false
+      if (!previewCanvas) {
+        previewCanvas = document.createElement('canvas')
+        previewCanvas.width = 96
+        previewCanvas.height = 72
+      }
+      const context = previewCanvas.getContext('2d', {willReadFrequently:true})
+      if (!context) return true
+      context.drawImage(video,0,0,previewCanvas.width,previewCanvas.height)
+      const current = context.getImageData(0,0,previewCanvas.width,previewCanvas.height).data
+      const now = Date.now()
+      if (!previousPreviewPixels) {
+        previousPreviewPixels = new Uint8ClampedArray(current)
+        lastPresenceCheckAt = now
+        return true
+      }
+      let changedPixels = 0
+      const pixels = previewCanvas.width * previewCanvas.height
+      for (let index=0; index<current.length; index+=4) {
+        const difference = Math.abs(current[index]-previousPreviewPixels[index])
+          + Math.abs(current[index+1]-previousPreviewPixels[index+1])
+          + Math.abs(current[index+2]-previousPreviewPixels[index+2])
+        if (difference > 72) changedPixels += 1
+      }
+      previousPreviewPixels = new Uint8ClampedArray(current)
+      const motionRatio = changedPixels / pixels
+      if (motionRatio >= 0.012 || now-lastPresenceCheckAt >= 5000) {
+        lastPresenceCheckAt = now
+        return true
+      }
+      return false
+    }
 
     function captureFrame():Promise<Blob|null> {
       const video = videoRef.current
@@ -239,6 +279,10 @@ function FaceTerminal() {
               setCameraError(detail)
               await sleep(1800)
             }
+            continue
+          }
+          if (lockEmployeeId === null && stableEmployeeId === null && !shouldCheckPresence()) {
+            await sleep(250)
             continue
           }
           const frame = await captureFrame()
