@@ -350,7 +350,7 @@ Current release: **Phase 15 / 0.15.0**.
 - The new company-scoped `attendance_sessions` table tracks IN/OUT session state alongside the existing `punch_events` audit/history records.
 - A first valid IN creates an open session. A valid OUT closes that session.
 - Phase 14 punch history is reconciled into session records the first time an employee's status is checked or their attendance is reviewed.
-- The default maximum open-session duration is 20 hours. When it is exceeded, the session becomes `stale_pending_review` the next time the terminal, attendance-status endpoint, or Admin Session Review reconciles that employee's session. The system never fabricates an OUT timestamp and blocks automatic IN/OUT punches until review.
+- The default maximum open-session duration is 20 hours. A backend monitor reconciles active employees every 60 seconds (configurable with `ATTENDEASE_SESSION_MONITOR_INTERVAL_SECONDS`, minimum 30 seconds), so an over-threshold session becomes `stale_pending_review` without waiting for the employee to return. The Admin review endpoint also reconciles on demand. The system never fabricates an OUT timestamp and blocks automatic IN/OUT punches until review.
 - The Admin **Session review** page shows stale sessions and subsequent punch activity. An Admin can record a missed OUT using its actual corrected timestamp or void an erroneous IN. Both actions require a reason and create audit records; voided punches are retained, not deleted.
 - Voided events are excluded from attendance calculations and monthly summaries.
 
