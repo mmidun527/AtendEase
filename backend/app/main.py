@@ -475,12 +475,14 @@ def attendance_status(employee_id: int, db: Session = Depends(get_db), user=Depe
 
 def _perform_attendance_punch(db: Session, employee_id: int, confidence: float, punch_token: str, source: str, requested_event_type: str | None = None):
     from .session_service import get_or_reconcile_session, last_valid_punch, duplicate_cooldown_remaining_seconds
-    timestamp = now_ist_naive()
     employee = db.query(models.Employee).filter(
         models.Employee.id == employee_id, models.Employee.is_active.is_(True)
     ).with_for_update().first()
     if employee is None:
         raise HTTPException(status_code=404, detail="Active employee not found.")
+    # Capture the authoritative punch time after the employee row lock is
+    # acquired, so concurrent requests are evaluated in their serialized order.
+    timestamp = now_ist_naive()
     if confidence < 0.45:
         raise HTTPException(status_code=403, detail="Face match score is below the minimum punch threshold.")
 
@@ -498,10 +500,20 @@ def _perform_attendance_punch(db: Session, employee_id: int, confidence: float, 
 
     last = last_valid_punch(db, employee.id)
     cooldown_remaining = duplicate_cooldown_remaining_seconds(last, timestamp, settings.punch_cooldown_minutes)
-    if cooldown_remaining > 0:
-        remaining = max(1, ceil(cooldown_remaining / 60))
+    # A minimal 2-second race guard remains active even if the company sets the
+    # configurable cooldown to zero. This prevents two parallel scans from
+    # turning one arrival into an IN followed immediately by an OUT.
+    minimum_race_gap_seconds = 2
+    elapsed_seconds = (timestamp - last.occurred_at).total_seconds() if last else None
+    race_guard_remaining = max(0, ceil(minimum_race_gap_seconds - elapsed_seconds)) if elapsed_seconds is not None else 0
+    remaining_seconds = max(cooldown_remaining, race_guard_remaining)
+    if remaining_seconds > 0:
         db.commit()
-        raise HTTPException(status_code=429, detail=f"Duplicate punch blocked. Please wait approximately {remaining} minute(s).")
+        if remaining_seconds < 60:
+            wait_message = f"approximately {remaining_seconds} second(s)"
+        else:
+            wait_message = f"approximately {ceil(remaining_seconds / 60)} minute(s)"
+        raise HTTPException(status_code=429, detail=f"Duplicate punch blocked. Please wait {wait_message}.")
 
     event_type = "OUT" if current is not None else "IN"
     if current and current.status != "open":
