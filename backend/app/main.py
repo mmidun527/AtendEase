@@ -1,18 +1,22 @@
 import os
 import uuid
+import asyncio
+import logging
 import secrets
 import hashlib
 from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 from datetime import time, datetime, date, timedelta
+from zoneinfo import ZoneInfo
+from math import ceil
 from contextlib import asynccontextmanager
 
 import cv2
 import numpy as np
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text, inspect
+from sqlalchemy import text, inspect, update
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -22,20 +26,63 @@ from .report_service import build_monthly_report
 from .report_export import create_monthly_workbook
 from fastapi.responses import StreamingResponse
 from .attendance_service import now_ist_naive, next_punch_for_employee, employee_day_summary, refresh_daily_record, attendance_work_date
-from .face_service import build_template, recognize, FaceModelUnavailable, FaceProcessingError
+from .face_service import build_template, recognize, detect_face_count, FaceModelUnavailable, FaceProcessingError
 from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
 from .schemas import (
     HealthResponse, DepartmentCreate, DepartmentRead,
-    EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate
+    EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate, AutoPunchPayload
 )
 
-APP_VERSION = "0.14.0"
+APP_VERSION = "0.15.0"
 BASE_DIR = Path(__file__).resolve().parents[1]
 PRIVATE_DATA_DIR = Path(os.getenv("PRIVATE_DATA_DIR", str(BASE_DIR / "private_data")))
 ENROLLMENT_DIR = PRIVATE_DATA_DIR / "face_enrollment"
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_IMAGES_PER_EMPLOYEE = 10
 ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+logger = logging.getLogger("attendease.phase15")
+
+
+def _reconcile_stale_sessions_once():
+    """Reconcile session timers for every active employee across all companies."""
+    from .session_service import get_or_reconcile_session
+    now = now_ist_naive()
+    with SessionLocal() as db:
+        employee_refs = db.query(models.Employee.id, models.Employee.company_id).filter(
+            models.Employee.is_active.is_(True)
+        ).all()
+        for employee_id, company_id in employee_refs:
+            try:
+                db.info["company_id"] = company_id
+                employee = db.query(models.Employee).filter(
+                    models.Employee.id == employee_id,
+                    models.Employee.is_active.is_(True),
+                ).with_for_update().first()
+                if employee is None:
+                    db.rollback()
+                    continue
+                settings = db.query(models.AttendanceSettings).first()
+                if settings is None:
+                    settings = models.AttendanceSettings()
+                get_or_reconcile_session(db, employee, settings, now)
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.exception("Could not reconcile attendance session for employee %s", employee_id)
+        db.info.pop("company_id", None)
+
+
+async def _stale_session_monitor():
+    """Run the stale-session timer without blocking the FastAPI event loop."""
+    interval = max(30, int(os.getenv("ATTENDEASE_SESSION_MONITOR_INTERVAL_SECONDS", "60")))
+    while True:
+        try:
+            await asyncio.to_thread(_reconcile_stale_sessions_once)
+        except Exception:
+            logger.exception("Phase 15 stale-session monitor failed")
+        await asyncio.sleep(interval)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -65,8 +112,28 @@ async def lifespan(app: FastAPI):
                     connection.execute(text(f"ALTER TABLE companies ADD COLUMN {column} {definition}"))
         if "attendance_settings" in tables:
             cols = {c["name"] for c in inspect(engine).get_columns("attendance_settings")}
-            if "attendance_day_start" not in cols:
-                connection.execute(text("ALTER TABLE attendance_settings ADD COLUMN attendance_day_start TIME NOT NULL DEFAULT '00:00:00'"))
+            attendance_additions = {
+                "attendance_day_start": "TIME NOT NULL DEFAULT '00:00:00'",
+                "max_open_session_hours": "INTEGER NOT NULL DEFAULT 20",
+                "punch_cooldown_minutes": "INTEGER NOT NULL DEFAULT 2",
+                "face_stability_seconds": "INTEGER NOT NULL DEFAULT 2",
+                "recognition_consistent_frames": "INTEGER NOT NULL DEFAULT 3",
+                "face_rearm_seconds": "INTEGER NOT NULL DEFAULT 3",
+            }
+            for column, definition in attendance_additions.items():
+                if column not in cols:
+                    connection.execute(text(f"ALTER TABLE attendance_settings ADD COLUMN {column} {definition}"))
+        if "punch_events" in tables:
+            cols = {c["name"] for c in inspect(engine).get_columns("punch_events")}
+            punch_additions = {
+                "is_voided": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "voided_at": "TIMESTAMP NULL",
+                "voided_by": "VARCHAR(80) NULL",
+                "void_reason": "TEXT NULL",
+            }
+            for column, definition in punch_additions.items():
+                if column not in cols:
+                    connection.execute(text(f"ALTER TABLE punch_events ADD COLUMN {column} {definition}"))
         if "admin_users" in tables:
             legacy_name = connection.execute(text("SELECT company_name FROM admin_users WHERE company_name <> '' ORDER BY id LIMIT 1")).scalar()
             if legacy_name:
@@ -100,11 +167,19 @@ async def lifespan(app: FastAPI):
                                  applies_from=time(19, 0), is_default=False),
             ])
             db.commit()
-    yield
+    stale_monitor_task = asyncio.create_task(_stale_session_monitor())
+    try:
+        yield
+    finally:
+        stale_monitor_task.cancel()
+        try:
+            await stale_monitor_task
+        except asyncio.CancelledError:
+            pass
 
 app = FastAPI(
     title="Employee Attendance API",
-    description="Phase 14: developer console, company lifecycle, subscription controls and platform monitoring.",
+    description="Phase 15: touchless face attendance, session review and configurable duplicate prevention.",
     version=APP_VERSION,
     lifespan=lifespan,
 )
@@ -355,14 +430,14 @@ def create_face_template(employee_id: int, db: Session = Depends(get_db), admin=
 
 
 @app.post("/api/face/recognize")
-async def recognize_face(image: UploadFile = File(...), db: Session = Depends(get_db), user=Depends(get_current_admin)):
+async def recognize_face(image: UploadFile = File(...), issue_punch_token: bool = True, db: Session = Depends(get_db), user=Depends(get_current_admin)):
     if image.content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(status_code=415, detail="Upload JPEG, PNG or WEBP.")
     content = await image.read()
     await image.close()
     try:
         result = recognize(db, content)
-        if result.get("matched") and result.get("employee_id") is not None:
+        if result.get("matched") and result.get("employee_id") is not None and issue_punch_token:
             raw_token = secrets.token_urlsafe(32)
             token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
             issued_at = now_ist_naive()
@@ -370,13 +445,37 @@ async def recognize_face(image: UploadFile = File(...), db: Session = Depends(ge
                 token_hash=token_hash,
                 employee_id=result["employee_id"],
                 confidence=result["similarity"],
-                expires_at=issued_at + timedelta(minutes=2),
+                expires_at=issued_at + timedelta(seconds=45),
             ))
             db.commit()
             result["punch_token"] = raw_token
         else:
             result["punch_token"] = None
+        result["status"] = "matched" if result.get("matched") else "unknown_face"
         return result
+    except FaceModelUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except FaceProcessingError as exc:
+        message = str(exc)
+        if "No face detected" in message:
+            return {"matched": False, "status": "no_face", "message": "No face detected.", "punch_token": None}
+        if "Multiple faces detected" in message:
+            return {"matched": False, "status": "multiple_faces", "message": "Multiple faces detected. Please stand separately.", "punch_token": None}
+        if "No active employee face templates" in message or "No compatible face templates" in message:
+            return {"matched": False, "status": "no_templates", "message": "No enrolled employee templates are available.", "punch_token": None}
+        # Frame-level quality/alignment problems are ordinary recognition
+        # misses, not terminal outages. Return them as a non-match.
+        return {"matched": False, "status": "processing_error", "message": message, "punch_token": None}
+
+
+@app.post("/api/face/detect-count")
+async def detect_face_presence(image: UploadFile = File(...), user=Depends(get_current_admin)):
+    if image.content_type not in ALLOWED_CONTENT_TYPES:
+        raise HTTPException(status_code=415, detail="Upload JPEG, PNG or WEBP.")
+    content = await image.read()
+    await image.close()
+    try:
+        return {"face_count": detect_face_count(content)}
     except FaceModelUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except FaceProcessingError as exc:
@@ -410,69 +509,151 @@ def attendance_status(employee_id: int, db: Session = Depends(get_db), user=Depe
     if employee is None or not employee.is_active:
         raise HTTPException(status_code=404, detail="Active employee not found")
     last = db.query(models.PunchEvent).filter(
-        models.PunchEvent.employee_id == employee_id
+        models.PunchEvent.employee_id == employee_id,
+        models.PunchEvent.is_voided.is_(False),
     ).order_by(models.PunchEvent.occurred_at.desc(), models.PunchEvent.id.desc()).first()
+    settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    from .session_service import get_or_reconcile_session, session_age_hours
+    timestamp = now_ist_naive()
+    current_session = get_or_reconcile_session(db, employee, settings, timestamp)
+    db.commit()
+    last = db.query(models.PunchEvent).filter(models.PunchEvent.employee_id == employee_id, models.PunchEvent.is_voided.is_(False)).order_by(models.PunchEvent.occurred_at.desc(), models.PunchEvent.id.desc()).first()
     return {
-        "employee_id": employee.id,
-        "employee_code": employee.employee_code,
-        "full_name": employee.full_name,
-        "last_event": last.event_type if last else None,
+        "employee_id": employee.id, "employee_code": employee.employee_code,
+        "full_name": employee.full_name, "last_event": last.event_type if last else None,
         "last_event_at": last.occurred_at.isoformat(sep=" ", timespec="minutes") if last else None,
-        "next_punch": next_punch_for_employee(db, employee_id),
+        "next_punch": "OUT" if current_session and current_session.status == "open" else ("REVIEW" if current_session and current_session.status == "stale_pending_review" else "IN"),
+        "session_status": current_session.status if current_session else "none",
+        "session_age_hours": session_age_hours(current_session, timestamp) if current_session else None,
     }
 
 
-@app.post("/api/attendance/punch", status_code=201)
-def create_attendance_punch(payload: PunchCreate, db: Session = Depends(get_db), user=Depends(get_current_admin)):
-    employee = db.get(models.Employee, payload.employee_id)
-    if employee is None or not employee.is_active:
-        raise HTTPException(status_code=404, detail="Active employee not found")
+def _perform_attendance_punch(db: Session, employee_id: int, confidence: float, punch_token: str, source: str, requested_event_type: str | None = None):
+    from .session_service import get_or_reconcile_session, last_valid_punch, duplicate_cooldown_remaining_seconds
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == employee_id, models.Employee.is_active.is_(True)
+    ).with_for_update().first()
+    if employee is None:
+        raise HTTPException(status_code=404, detail="Active employee not found.")
+    # Capture the authoritative punch time after the employee row lock is
+    # acquired, so concurrent requests are evaluated in their serialized order.
+    timestamp = now_ist_naive()
+    if confidence < 0.45:
+        raise HTTPException(status_code=403, detail="Face match score is below the minimum punch threshold.")
 
-    if payload.confidence < 0.45:
-        raise HTTPException(status_code=403, detail="Face match score is below the minimum punch threshold")
+    settings = db.query(models.AttendanceSettings).first()
+    if settings is None:
+        settings = models.AttendanceSettings()
+        db.add(settings)
+        db.flush()
 
-    token_hash = hashlib.sha256(payload.punch_token.encode("utf-8")).hexdigest()
+    current = get_or_reconcile_session(db, employee, settings, timestamp)
+    if current and current.status == "stale_pending_review":
+        age = round((timestamp - current.started_at).total_seconds() / 3600, 2)
+        db.commit()
+        raise HTTPException(status_code=409, detail=f"Attendance requires administrator review. This IN session has been open for {age} hours.")
+
+    last = last_valid_punch(db, employee.id)
+    cooldown_remaining = duplicate_cooldown_remaining_seconds(last, timestamp, settings.punch_cooldown_minutes)
+    # A minimal 2-second race guard remains active even if the company sets the
+    # configurable cooldown to zero. This prevents two parallel scans from
+    # turning one arrival into an IN followed immediately by an OUT.
+    minimum_race_gap_seconds = 2
+    elapsed_seconds = (timestamp - last.occurred_at).total_seconds() if last else None
+    race_guard_remaining = max(0, ceil(minimum_race_gap_seconds - elapsed_seconds)) if elapsed_seconds is not None else 0
+    remaining_seconds = max(cooldown_remaining, race_guard_remaining)
+    if remaining_seconds > 0:
+        db.commit()
+        if remaining_seconds < 60:
+            wait_message = f"approximately {remaining_seconds} second(s)"
+        else:
+            wait_message = f"approximately {ceil(remaining_seconds / 60)} minute(s)"
+        raise HTTPException(status_code=429, detail=f"Duplicate punch blocked. Please wait {wait_message}.")
+
+    event_type = "OUT" if current is not None else "IN"
+    if current and current.status != "open":
+        db.commit()
+        raise HTTPException(status_code=409, detail="Attendance session is not eligible for an automatic punch.")
+    if requested_event_type and requested_event_type != event_type:
+        db.commit()
+        raise HTTPException(status_code=409, detail=f"Invalid punch sequence. The next allowed punch is {event_type}.")
+
+    token_hash = hashlib.sha256(punch_token.encode("utf-8")).hexdigest()
     grant = db.query(models.FaceRecognitionGrant).filter(
         models.FaceRecognitionGrant.token_hash == token_hash,
         models.FaceRecognitionGrant.employee_id == employee.id,
     ).first()
-    timestamp = now_ist_naive()
     if grant is None or grant.consumed_at is not None or grant.expires_at < timestamp:
-        raise HTTPException(status_code=403, detail="Recognition proof is missing, expired or already used")
-    if abs(float(grant.confidence) - float(payload.confidence)) > 0.0001:
-        raise HTTPException(status_code=403, detail="Recognition score does not match the verified scan")
+        db.rollback()
+        raise HTTPException(status_code=403, detail="Recognition proof is missing, expired or already used.")
+    if abs(float(grant.confidence) - float(confidence)) > 0.0001:
+        db.rollback()
+        raise HTTPException(status_code=403, detail="Recognition score does not match the verified scan.")
 
-    expected = next_punch_for_employee(db, employee.id)
-    if payload.event_type != expected:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Invalid punch sequence. The next allowed punch is {expected}."
+    # Atomic compare-and-set: only one request can consume a one-time grant.
+    consumed = db.execute(
+        update(models.FaceRecognitionGrant)
+        .where(
+            models.FaceRecognitionGrant.id == grant.id,
+            models.FaceRecognitionGrant.consumed_at.is_(None),
+            models.FaceRecognitionGrant.expires_at >= timestamp,
         )
+        .values(consumed_at=timestamp)
+    )
+    if consumed.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This recognition proof has already been used.")
 
-    grant.consumed_at = timestamp
     event = models.PunchEvent(
-        employee_id=employee.id,
-        event_type=payload.event_type,
-        occurred_at=timestamp,
-        source=payload.source,
-        confidence=payload.confidence,
+        employee_id=employee.id, event_type=event_type, occurred_at=timestamp,
+        source=source, confidence=confidence,
     )
     db.add(event)
-    db.commit()
-    db.refresh(event)
+    db.flush()
 
+    if event_type == "IN":
+        db.add(models.AttendanceSession(
+            employee_id=employee.id, in_event_id=event.id,
+            started_at=timestamp, status="open", updated_at=timestamp,
+        ))
+    else:
+        current.out_event_id = event.id
+        current.ended_at = timestamp
+        current.status = "closed"
+        current.updated_at = timestamp
+
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Attendance changed during this scan. Please allow the terminal to retry.") from exc
+
+    db.refresh(event)
     summary = refresh_daily_record(db, employee, attendance_work_date(db, timestamp))
     return {
-        "message": f"{payload.event_type} punch recorded",
-        "event_id": event.id,
-        "employee_id": employee.id,
-        "employee_code": employee.employee_code,
-        "full_name": employee.full_name,
-        "event_type": event.event_type,
+        "message": f"{event_type} punch recorded", "event_id": event.id,
+        "employee_id": employee.id, "employee_code": employee.employee_code,
+        "full_name": employee.full_name, "event_type": event_type,
         "occurred_at": timestamp.isoformat(sep=" ", timespec="seconds"),
-        "next_punch": next_punch_for_employee(db, employee.id),
-        "today_summary": summary,
+        "next_punch": "OUT" if event_type == "IN" else "IN", "today_summary": summary,
     }
+
+
+@app.post("/api/attendance/auto-punch", status_code=201)
+def create_automatic_attendance_punch(payload: AutoPunchPayload, db: Session = Depends(get_db), user=Depends(get_current_admin)):
+    """Derive IN/OUT from persistent session state; the browser cannot choose the event type."""
+    return _perform_attendance_punch(
+        db, payload.employee_id, payload.confidence, payload.punch_token, "auto_face"
+    )
+
+
+@app.post("/api/attendance/punch", status_code=201)
+def create_attendance_punch(payload: PunchCreate, db: Session = Depends(get_db), user=Depends(get_current_admin)):
+    """Backward-compatible manual punch endpoint with Phase 15 backend state validation."""
+    return _perform_attendance_punch(
+        db, payload.employee_id, payload.confidence, payload.punch_token,
+        payload.source, payload.event_type,
+    )
 
 
 @app.get("/api/attendance/day")
@@ -546,6 +727,7 @@ def attendance_events(
         "occurred_at": event.occurred_at.isoformat(sep=" ", timespec="seconds"),
         "confidence": event.confidence,
         "source": event.source,
+        "is_voided": event.is_voided,
     } for event, employee in records]
 
 
@@ -570,6 +752,7 @@ def _monthly_punch_events(db: Session, year: int, month: int):
         "occurred_at": event.occurred_at.isoformat(sep=" ", timespec="seconds"),
         "confidence": event.confidence,
         "source": event.source,
+        "is_voided": event.is_voided,
     } for event, employee in records]
 
 
@@ -636,6 +819,17 @@ class AttendanceSettingsPayload(BaseModel):
     ot_minimum_minutes: int = Field(ge=0, le=600)
     ot_half_hour_threshold: int = Field(ge=0, le=59)
     attendance_day_start: time = time(0, 0)
+    max_open_session_hours: int = Field(default=20, ge=1, le=72)
+    punch_cooldown_minutes: int = Field(default=2, ge=0, le=60)
+    face_stability_seconds: int = Field(default=2, ge=1, le=10)
+    recognition_consistent_frames: int = Field(default=3, ge=2, le=10)
+    face_rearm_seconds: int = Field(default=3, ge=1, le=15)
+
+
+class SessionResolutionPayload(BaseModel):
+    action: str = Field(pattern=r"^(record_out|void_in)$")
+    occurred_at: _datetime | None = None
+    reason: str = Field(min_length=5, max_length=1000)
 
 
 class AdminLoginPayload(BaseModel):
@@ -731,7 +925,10 @@ def read_attendance_settings(db: Session = Depends(get_db), user=Depends(require
     return {"standard_required_hours": cfg.standard_required_hours, "night_required_hours": cfg.night_required_hours,
             "night_window_start": cfg.night_window_start.strftime("%H:%M"), "night_window_end": cfg.night_window_end.strftime("%H:%M"),
             "night_window_enabled": cfg.night_window_enabled, "ot_minimum_minutes": cfg.ot_minimum_minutes,
-            "ot_half_hour_threshold": cfg.ot_half_hour_threshold, "attendance_day_start": cfg.attendance_day_start.strftime("%H:%M")}
+            "ot_half_hour_threshold": cfg.ot_half_hour_threshold, "attendance_day_start": cfg.attendance_day_start.strftime("%H:%M"),
+            "max_open_session_hours": cfg.max_open_session_hours, "punch_cooldown_minutes": cfg.punch_cooldown_minutes,
+            "face_stability_seconds": cfg.face_stability_seconds, "recognition_consistent_frames": cfg.recognition_consistent_frames,
+            "face_rearm_seconds": cfg.face_rearm_seconds}
 
 
 @app.put("/api/admin/settings")
@@ -745,6 +942,17 @@ def update_attendance_settings(payload: AttendanceSettingsPayload, db: Session =
            "Attendance and overtime rules updated", payload.model_dump(mode="json"))
     db.commit()
     return read_attendance_settings(db, user)
+
+
+@app.get("/api/terminal/config")
+def terminal_config(db: Session = Depends(get_db), user=Depends(get_current_admin)):
+    cfg = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    return {
+        "face_stability_seconds": cfg.face_stability_seconds,
+        "recognition_consistent_frames": cfg.recognition_consistent_frames,
+        "face_rearm_seconds": cfg.face_rearm_seconds,
+        "punch_cooldown_minutes": cfg.punch_cooldown_minutes,
+    }
 
 
 @app.post("/api/auth/login")
@@ -820,6 +1028,10 @@ def create_testing_punch(
            "event_type": payload.event_type, "occurred_at": stamp.isoformat(sep=" ")})
     db.commit()
     db.refresh(event)
+    from .session_service import get_or_reconcile_session
+    settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    get_or_reconcile_session(db, employee, settings, now_ist_naive())
+    db.commit()
     refresh_daily_record(db, employee, attendance_work_date(db, stamp))
     return {"id": event.id, "employee_id": employee.id, "employee_code": employee.employee_code,
             "full_name": employee.full_name, "event_type": event.event_type,
@@ -845,6 +1057,10 @@ def create_testing_punches_bulk(payload: TestingPunchBulkPayload, db: Session = 
     db.add_all(records)
     _audit(db, user.username, "testing.punches_bulk_created", "employee", str(employee.id), "Bulk test vector imported", {"count": len(records)})
     db.commit()
+    from .session_service import get_or_reconcile_session
+    settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    get_or_reconcile_session(db, employee, settings, now_ist_naive())
+    db.commit()
     return {"created_count": len(records), "message": f"Created {len(records)} testing punches."}
 
 
@@ -859,11 +1075,29 @@ def delete_testing_punch(
     work_date = attendance_work_date(db, event.occurred_at)
     before = {"employee_id": event.employee_id, "event_type": event.event_type,
               "occurred_at": event.occurred_at.isoformat(sep=" ")}
+    related_sessions = db.query(models.AttendanceSession).filter(
+        (models.AttendanceSession.in_event_id == event_id) |
+        (models.AttendanceSession.out_event_id == event_id)
+    ).all()
+    for related in related_sessions:
+        if related.in_event_id == event_id:
+            related.status = "void"
+            related.resolved_by = user.username
+            related.resolved_at = now_ist_naive()
+            related.resolution_reason = "Testing IN punch was deleted from the Testing page."
+        elif related.out_event_id == event_id:
+            related.out_event_id = None
+            related.ended_at = None
+            related.status = "open"
     db.delete(event)
     _audit(db, user.username, "testing.punch_deleted", "punch_event", str(event_id),
            "Temporary testing punch removed", before)
     db.commit()
     if employee:
+        settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+        from .session_service import get_or_reconcile_session
+        get_or_reconcile_session(db, employee, settings, now_ist_naive())
+        db.commit()
         refresh_daily_record(db, employee, work_date)
     return {"message": "Testing punch deleted"}
 
@@ -883,6 +1117,107 @@ def list_audit_logs(
     } for x in rows]
 
 
+@app.get("/api/admin/attendance/sessions/review")
+def list_stale_attendance_sessions(db: Session = Depends(get_db), user=Depends(require_admin)):
+    from .session_service import get_or_reconcile_session, session_age_hours
+    now = now_ist_naive()
+    settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    employees = db.query(models.Employee).filter(models.Employee.is_active.is_(True)).all()
+    for employee in employees:
+        get_or_reconcile_session(db, employee, settings, now)
+    db.commit()
+
+    rows = db.query(models.AttendanceSession, models.Employee).join(
+        models.Employee, models.Employee.id == models.AttendanceSession.employee_id
+    ).filter(models.AttendanceSession.status == "stale_pending_review").order_by(
+        models.AttendanceSession.started_at.asc()
+    ).all()
+    result = []
+    for session, employee in rows:
+        later = db.query(models.PunchEvent).filter(
+            models.PunchEvent.employee_id == employee.id,
+            models.PunchEvent.is_voided.is_(False),
+            models.PunchEvent.occurred_at > session.started_at,
+        ).order_by(models.PunchEvent.occurred_at.asc()).limit(20).all()
+        result.append({
+            "id": session.id,
+            "employee_id": employee.id,
+            "employee_code": employee.employee_code,
+            "full_name": employee.full_name,
+            "in_event_id": session.in_event_id,
+            "started_at": session.started_at.isoformat(sep=" ", timespec="seconds"),
+            "age_hours": session_age_hours(session, now),
+            "status": session.status,
+            "recent_activity": [{
+                "id": event.id, "event_type": event.event_type,
+                "occurred_at": event.occurred_at.isoformat(sep=" ", timespec="seconds"),
+                "source": event.source,
+            } for event in later],
+        })
+    return {"count": len(result), "sessions": result, "threshold_hours": settings.max_open_session_hours}
+
+
+@app.post("/api/admin/attendance/sessions/{session_id}/resolve")
+def resolve_stale_attendance_session(
+    session_id: int, payload: SessionResolutionPayload,
+    db: Session = Depends(get_db), user=Depends(require_admin)
+):
+    session = db.query(models.AttendanceSession).filter(
+        models.AttendanceSession.id == session_id
+    ).with_for_update().first()
+    if session is None or session.status != "stale_pending_review":
+        raise HTTPException(status_code=404, detail="Stale attendance session not found.")
+    employee = db.get(models.Employee, session.employee_id)
+    in_event = db.get(models.PunchEvent, session.in_event_id)
+    if employee is None or in_event is None:
+        raise HTTPException(status_code=409, detail="Session records are incomplete. Contact support.")
+    reason = payload.reason.strip()
+    if len(reason) < 5:
+        raise HTTPException(status_code=422, detail="A meaningful resolution reason is required.")
+    now = now_ist_naive()
+
+    if payload.action == "record_out":
+        if payload.occurred_at is None:
+            raise HTTPException(status_code=422, detail="Provide the corrected OUT date and time.")
+        corrected_at = payload.occurred_at
+        if corrected_at.tzinfo is not None:
+            corrected_at = corrected_at.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+        if corrected_at < session.started_at:
+            raise HTTPException(status_code=422, detail="OUT time cannot be earlier than the original IN.")
+        if corrected_at > now:
+            raise HTTPException(status_code=422, detail="Corrected OUT time cannot be in the future.")
+        out_event = models.PunchEvent(
+            employee_id=employee.id, event_type="OUT", occurred_at=corrected_at,
+            source="admin_correction", confidence=None,
+        )
+        db.add(out_event)
+        db.flush()
+        session.out_event_id = out_event.id
+        session.ended_at = corrected_at
+        resolution = {"action": "record_out", "out_event_id": out_event.id, "occurred_at": corrected_at.isoformat(sep=" ")}
+    else:
+        in_event.is_voided = True
+        in_event.voided_at = now
+        in_event.voided_by = user.username
+        in_event.void_reason = reason
+        session.out_event_id = None
+        session.ended_at = None
+        resolution = {"action": "void_in", "in_event_id": in_event.id}
+
+    session.status = "resolved" if payload.action == "record_out" else "void"
+    session.resolved_by = user.username
+    session.resolved_at = now
+    session.resolution_reason = reason
+    session.updated_at = now
+    _audit(db, user.username, "attendance.stale_session_resolved", "attendance_session",
+           str(session.id), reason, resolution)
+    db.commit()
+    refresh_daily_record(db, employee, attendance_work_date(db, in_event.occurred_at))
+    if session.ended_at is not None:
+        refresh_daily_record(db, employee, attendance_work_date(db, session.ended_at))
+    return {"message": "Attendance session reviewed and resolved.", "session_id": session.id, "status": session.status}
+
+
 @app.patch("/api/admin/attendance/events/{event_id}")
 def correct_attendance_event(
     event_id: int, payload: AttendanceCorrectionPayload,
@@ -891,20 +1226,47 @@ def correct_attendance_event(
     event = db.get(models.PunchEvent, event_id)
     if event is None:
         raise HTTPException(status_code=404, detail="Punch event not found.")
+    if event.is_voided:
+        raise HTTPException(status_code=409, detail="A voided punch is retained for audit and cannot be edited.")
     reason = payload.reason.strip()
     if len(reason) < 5:
         raise HTTPException(status_code=422, detail="A meaningful correction reason is required.")
     old = {"event_type": event.event_type, "occurred_at": event.occurred_at.isoformat(sep=" ")}
+    old_work_date = attendance_work_date(db, event.occurred_at)
     new_time = payload.occurred_at
     if new_time.tzinfo is not None:
-        new_time = new_time.astimezone().replace(tzinfo=None)
+        new_time = new_time.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+    linked_sessions = db.query(models.AttendanceSession).filter(
+        (models.AttendanceSession.in_event_id == event.id) |
+        (models.AttendanceSession.out_event_id == event.id)
+    ).all()
+    if linked_sessions and payload.event_type != event.event_type:
+        raise HTTPException(
+            status_code=409,
+            detail="This punch is linked to a managed attendance session. Use Session Review to resolve or void the session rather than changing its IN/OUT type."
+        )
     event.event_type = payload.event_type
     event.occurred_at = new_time
     event.source = "admin_correction"
+    for linked in linked_sessions:
+        if linked.in_event_id == event.id:
+            linked.started_at = new_time
+        if linked.out_event_id == event.id:
+            linked.ended_at = new_time
     _audit(db, user.username, "attendance.corrected", "punch_event", str(event.id),
            reason, {"before": old, "after": {"event_type": event.event_type,
                                             "occurred_at": event.occurred_at.isoformat(sep=" ")}})
     db.commit()
+    employee = db.get(models.Employee, event.employee_id)
+    if employee:
+        settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+        from .session_service import get_or_reconcile_session
+        get_or_reconcile_session(db, employee, settings, now_ist_naive())
+        db.commit()
+        refresh_daily_record(db, employee, old_work_date)
+        new_work_date = attendance_work_date(db, new_time)
+        if new_work_date != old_work_date:
+            refresh_daily_record(db, employee, new_work_date)
     return {"message": "Punch corrected and audit entry recorded.", "event_id": event.id}
 
 

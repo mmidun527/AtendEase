@@ -116,6 +116,8 @@ export type RecognitionResult = {
   threshold: number
   model_version: string
   punch_token: string | null
+  status?: 'matched' | 'unknown_face' | 'no_face' | 'multiple_faces' | 'no_templates' | 'processing_error'
+  message?: string
 }
 
 export const faceApi = {
@@ -130,17 +132,21 @@ export const faceApi = {
       { method: 'POST' }
     ),
 
-  recognize: (blob: Blob) => {
+  recognize: (blob: Blob, issuePunchToken = true) => {
     const form = new FormData()
     form.append('image', blob, 'face-snapshot.jpg')
-
     return request<RecognitionResult>(
-      '/api/face/recognize',
-      {
-        method: 'POST',
-        body: form,
-      }
+      `/api/face/recognize?issue_punch_token=${issuePunchToken}`,
+      { method: 'POST', body: form }
     )
+  },
+
+  detectFaceCount: (blob: Blob) => {
+    const form = new FormData()
+    form.append('image', blob, 'presence-frame.jpg')
+    return request<{ face_count: number }>('/api/face/detect-count', {
+      method: 'POST', body: form,
+    })
   },
 }
 
@@ -197,7 +203,9 @@ export type PunchStatus = {
   full_name: string
   last_event: 'IN' | 'OUT' | null
   last_event_at: string | null
-  next_punch: 'IN' | 'OUT'
+  next_punch: 'IN' | 'OUT' | 'REVIEW'
+  session_status?: 'none' | 'open' | 'stale_pending_review'
+  session_age_hours?: number | null
 }
 
 export type PunchEvent = {
@@ -209,6 +217,7 @@ export type PunchEvent = {
   occurred_at: string
   confidence: number | null
   source: string
+  is_voided?: boolean
 }
 
 export const attendanceApi = {
@@ -233,6 +242,14 @@ export const attendanceApi = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+    }),
+
+  autoPunch: (payload: { employee_id:number; confidence:number; punch_token:string }) =>
+    request<{
+      message:string; event_id:number; employee_id:number; employee_code:string;
+      full_name:string; event_type:'IN'|'OUT'; occurred_at:string; next_punch:'IN'|'OUT';
+    }>('/api/attendance/auto-punch', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
     }),
 
   day: (date: string) =>
@@ -392,6 +409,19 @@ export const adminApi = {
   audit: () =>
     request<AuditEntry[]>('/api/admin/audit?limit=200'),
 
+  staleSessions: () => request<{
+    count:number; threshold_hours:number; sessions: {
+      id:number; employee_id:number; employee_code:string; full_name:string;
+      in_event_id:number; started_at:string; age_hours:number; status:string;
+      recent_activity:{id:number;event_type:'IN'|'OUT';occurred_at:string;source:string}[];
+    }[];
+  }>('/api/admin/attendance/sessions/review'),
+
+  resolveStaleSession: (id:number,payload:{action:'record_out'|'void_in';occurred_at?:string;reason:string}) =>
+    request<{message:string;session_id:number;status:string}>(`/api/admin/attendance/sessions/${id}/resolve`, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+    }),
+
   calendar: (year: number, month: number) =>
     request<CalendarEntry[]>(
       `/api/admin/calendar?year=${year}&month=${month}`
@@ -443,6 +473,18 @@ export type AttendanceSettings = {
   ot_minimum_minutes: number
   ot_half_hour_threshold: number
   attendance_day_start: string
+  max_open_session_hours: number
+  punch_cooldown_minutes: number
+  face_stability_seconds: number
+  recognition_consistent_frames: number
+  face_rearm_seconds: number
+}
+
+export type TerminalConfig = {
+  face_stability_seconds:number
+  recognition_consistent_frames:number
+  face_rearm_seconds:number
+  punch_cooldown_minutes:number
 }
 
 export const authApi = {
@@ -470,15 +512,11 @@ export const authApi = {
 }
 
 export const settingsApi = {
-  get: () =>
-    request<AttendanceSettings>('/api/admin/settings'),
-
-  save: (payload: AttendanceSettings) =>
-    request<AttendanceSettings>('/api/admin/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
+  get: () => request<AttendanceSettings>('/api/admin/settings'),
+  save: (payload: AttendanceSettings) => request<AttendanceSettings>('/api/admin/settings', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  }),
+  terminalConfig: () => request<TerminalConfig>('/api/terminal/config'),
 }
 
 

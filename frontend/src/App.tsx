@@ -8,7 +8,7 @@ import {
 import { api, faceApi, attendanceApi, type Department, type Employee, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan } from './api'
 
 type Health = { status: string; database: string; app_version: string }
-type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing'
+type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
 
 const nav = [
   { label: 'Overview' as Page, icon: Activity },
@@ -18,6 +18,7 @@ const nav = [
   { label: 'Monthly reports' as Page, icon: FileSpreadsheet },
   { label: 'Departments' as Page, icon: Building2 },
   { label: 'Settings' as Page, icon: Settings },
+  { label: 'Session review' as Page, icon: AlertCircle },
   { label: 'Testing' as Page, icon: Activity },
 ]
 
@@ -126,7 +127,7 @@ function AttendancePage() {
     <div className="panel attendance-panel events-panel">
       <div className="panel-heading"><div><h2>Punch log</h2><p>Server-recorded events for {selectedDate}</p></div><span className="event-count">{events.length} events</span></div>
       <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Time</th><th>Employee</th><th>Event</th><th>Match score</th><th>Source</th><th>Admin</th></tr></thead><tbody>
-        {events.map(event=><tr key={event.id}><td>{event.occurred_at.slice(11,19)}</td><td><strong>{event.full_name}</strong><small>{event.employee_code}</small></td><td><span className={`punch-pill ${event.event_type.toLowerCase()}`}>{event.event_type}</span></td><td>{event.confidence===null?'—':`${(event.confidence*100).toFixed(1)}%`}</td><td>{event.source}</td><td><button className="text-action" onClick={async()=>{
+        {events.map(event=><tr key={event.id}><td>{event.occurred_at.slice(11,19)}</td><td><strong>{event.full_name}</strong><small>{event.employee_code}</small></td><td><span className={`punch-pill ${event.is_voided?'out':event.event_type.toLowerCase()}`}>{event.is_voided?`VOIDED ${event.event_type}`:event.event_type}</span></td><td>{event.confidence===null?'—':`${(event.confidence*100).toFixed(1)}%`}</td><td>{event.source}</td><td>{event.is_voided?'—':<button className="text-action" onClick={async()=>{
           const local=event.occurred_at.replace(' ','T').slice(0,16)
           const nextType=window.prompt('Correct event type (IN or OUT):',event.event_type)
           if(nextType!=='IN'&&nextType!=='OUT')return
@@ -136,7 +137,7 @@ function AttendancePage() {
           if(!reason||reason.trim().length<5){window.alert('Please provide a meaningful reason (at least 5 characters).');return}
           try{await adminApi.correctEvent(event.id,{event_type:nextType,occurred_at:nextTime+':00',reason});setNotice('Punch corrected.');await load()}
           catch(e){setError(e instanceof Error?e.message:'Correction failed')}
-        }}>Correct</button></td></tr>)}
+        }}>Correct</button>}</td></tr>)}
         {events.length===0&&<tr><td colSpan={6} className="empty-cell">No punches recorded for this date.</td></tr>}
       </tbody></table></div>
     </div>
@@ -148,68 +149,364 @@ function FaceTerminal() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream|null>(null)
   const [cameraError,setCameraError] = useState('')
-  const [busy,setBusy] = useState(false)
-  const [result,setResult] = useState<RecognitionResult|null>(null)
-  const [punchStatus,setPunchStatus] = useState<PunchStatus|null>(null)
-  const [punchBusy,setPunchBusy] = useState(false)
-  const [punchMessage,setPunchMessage] = useState('')
+  const [serviceState,setServiceState] = useState<'starting'|'ready'|'recognizing'|'locked'|'offline'>('starting')
+  const [message,setMessage] = useState('Starting camera and loading terminal settings…')
+  const [employee,setEmployee] = useState<{name:string;code:string}|null>(null)
+  const [lastPunch,setLastPunch] = useState<{type:'IN'|'OUT';time:string}|null>(null)
+
   useEffect(() => {
-    let active=true
-    navigator.mediaDevices?.getUserMedia({video:{facingMode:'user'},audio:false})
-      .then(stream=>{if(!active){stream.getTracks().forEach(t=>t.stop());return} streamRef.current=stream; if(videoRef.current)videoRef.current.srcObject=stream})
-      .catch(()=>setCameraError('Camera access failed. Android requires HTTPS and camera permission.'))
-    return ()=>{active=false;streamRef.current?.getTracks().forEach(t=>t.stop())}
-  },[])
-  async function scan() {
-    const video=videoRef.current
-    if(!video || !video.videoWidth){setCameraError('Camera is not ready.');return}
-    setBusy(true);setResult(null);setCameraError('')
-    const canvas=document.createElement('canvas');canvas.width=video.videoWidth;canvas.height=video.videoHeight
-    const ctx=canvas.getContext('2d');if(!ctx){setBusy(false);return}ctx.drawImage(video,0,0)
-    canvas.toBlob(async blob=>{
-      if(!blob){setBusy(false);setCameraError('Could not capture image.');return}
-      try{
-        const recognized=await faceApi.recognize(blob)
-        setResult(recognized)
-        if(recognized.matched && recognized.employee_id!==null) {
-          setPunchStatus(await attendanceApi.status(recognized.employee_id))
-        } else setPunchStatus(null)
+    let active = true
+    let wakeLock: any = null
+    let lockEmployeeId: number | null = null
+    let absenceSince: number | null = null
+    let stableEmployeeId: number | null = null
+    let stableFrames = 0
+    let stableSince = 0
+    let config = {face_stability_seconds:2,recognition_consistent_frames:3,face_rearm_seconds:3,punch_cooldown_minutes:2}
+    let configLoaded = false
+    let previousPreviewPixels: Uint8ClampedArray | null = null
+    let lastPresenceCheckAt = 0
+    let previewCanvas: HTMLCanvasElement | null = null
+    const sleep = (ms:number) => new Promise(resolve => window.setTimeout(resolve,ms))
+
+    // Local low-resolution motion gate: no image is uploaded while the view is
+    // idle. Re-check every 5 seconds in case someone approaches very slowly.
+    function shouldCheckPresence(): boolean {
+      const video = videoRef.current
+      if (!video || !video.videoWidth || !video.videoHeight) return false
+      if (!previewCanvas) {
+        previewCanvas = document.createElement('canvas')
+        previewCanvas.width = 96
+        previewCanvas.height = 72
       }
-      catch(e){setCameraError(e instanceof Error?e.message:'Recognition failed');setPunchStatus(null)}
-      finally{setBusy(false)}
-    },'image/jpeg',0.9)
-  }
-  async function recordPunch() {
-    if(!result?.matched || result.employee_id===null || !punchStatus) return
-    setPunchBusy(true);setPunchMessage('')
-    try {
-      const response=await attendanceApi.punch({
-        employee_id:result.employee_id,
-        event_type:punchStatus.next_punch,
-        confidence:result.similarity,
-        punch_token:result.punch_token ?? '',
-        source:'mobile_camera',
-      })
-      setPunchMessage(`${response.message} at ${response.occurred_at}`)
-      setPunchStatus(await attendanceApi.status(result.employee_id))
-    } catch(e) {
-      setPunchMessage(e instanceof Error?e.message:'Could not record punch')
-    } finally {setPunchBusy(false)}
-  }
+      const context = previewCanvas.getContext('2d', {willReadFrequently:true})
+      if (!context) return true
+      context.drawImage(video,0,0,previewCanvas.width,previewCanvas.height)
+      const current = context.getImageData(0,0,previewCanvas.width,previewCanvas.height).data
+      const now = Date.now()
+      if (!previousPreviewPixels) {
+        previousPreviewPixels = new Uint8ClampedArray(current)
+        lastPresenceCheckAt = now
+        return true
+      }
+      let changedPixels = 0
+      const pixels = previewCanvas.width * previewCanvas.height
+      for (let index=0; index<current.length; index+=4) {
+        const difference = Math.abs(current[index]-previousPreviewPixels[index])
+          + Math.abs(current[index+1]-previousPreviewPixels[index+1])
+          + Math.abs(current[index+2]-previousPreviewPixels[index+2])
+        if (difference > 72) changedPixels += 1
+      }
+      previousPreviewPixels = new Uint8ClampedArray(current)
+      const motionRatio = changedPixels / pixels
+      if (motionRatio >= 0.012 || now-lastPresenceCheckAt >= 5000) {
+        lastPresenceCheckAt = now
+        return true
+      }
+      return false
+    }
+
+    function captureFrame():Promise<Blob|null> {
+      const video = videoRef.current
+      if (!video || !video.videoWidth || !video.videoHeight) return Promise.resolve(null)
+      const width = Math.min(640,video.videoWidth)
+      const height = Math.max(160,Math.round(video.videoHeight * width / video.videoWidth))
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const context = canvas.getContext('2d')
+      if (!context) return Promise.resolve(null)
+      context.drawImage(video,0,0,width,height)
+      return new Promise(resolve => canvas.toBlob(blob => resolve(blob),'image/jpeg',0.78))
+    }
+
+    function speak(text:string) {
+      try {
+        if ('speechSynthesis' in window) {
+          window.speechSynthesis.cancel()
+          const utterance = new SpeechSynthesisUtterance(text)
+          utterance.lang = 'en-IN'
+          utterance.rate = 0.95
+          window.speechSynthesis.speak(utterance)
+        }
+      } catch {
+        // On-screen confirmation remains available if browser speech is blocked.
+      }
+    }
+
+    async function requestWakeLock() {
+      try {
+        const nav = navigator as any
+        if (active && nav.wakeLock?.request) wakeLock = await nav.wakeLock.request('screen')
+      } catch {
+        // Device or browser may not support the Screen Wake Lock API.
+      }
+    }
+
+    async function runLoop() {
+      while (active) {
+        try {
+          const cameraTrack = streamRef.current?.getVideoTracks()[0]
+          if (!cameraTrack || cameraTrack.readyState === 'ended') {
+            setServiceState('offline')
+            setMessage('Camera disconnected. Attempting to reconnect…')
+            try {
+              streamRef.current?.getTracks().forEach(track=>track.stop())
+              const replacement = await navigator.mediaDevices.getUserMedia({
+                video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false,
+              })
+              if (!active) {
+                replacement.getTracks().forEach(track=>track.stop())
+                return
+              }
+              streamRef.current = replacement
+              if (videoRef.current) {
+                videoRef.current.srcObject = replacement
+                await videoRef.current.play().catch(()=>{})
+              }
+              setServiceState('ready')
+              setMessage('Camera reconnected. Please approach the terminal.')
+            } catch (cameraReconnectError) {
+              const detail = cameraReconnectError instanceof Error ? cameraReconnectError.message : 'Camera permission or device is unavailable.'
+              setCameraError(detail)
+              await sleep(1800)
+            }
+            continue
+          }
+          if (!configLoaded) {
+            // Camera startup is independent of API availability. Keep the camera
+            // running and retry tenant settings until the backend becomes reachable.
+            config = await settingsApi.terminalConfig()
+            configLoaded = true
+            setCameraError('')
+            setMessage('Camera active. Please approach the terminal.')
+          }
+          if (lockEmployeeId === null && stableEmployeeId === null && !shouldCheckPresence()) {
+            await sleep(250)
+            continue
+          }
+          const frame = await captureFrame()
+          if (!frame) {
+            setServiceState('starting')
+            setMessage('Waiting for the camera image…')
+            await sleep(500)
+            continue
+          }
+
+          if (lockEmployeeId !== null) {
+            const presence = await faceApi.detectFaceCount(frame)
+            if (presence.face_count === 0) {
+              if (absenceSince === null) absenceSince = Date.now()
+              const emptyFor = Date.now() - absenceSince
+              if (emptyFor >= config.face_rearm_seconds * 1000) {
+                lockEmployeeId = null
+                absenceSince = null
+                stableEmployeeId = null
+                stableFrames = 0
+                stableSince = 0
+                setEmployee(null)
+                setLastPunch(null)
+                setServiceState('ready')
+                setMessage('Ready. Please approach the camera.')
+              } else {
+                setServiceState('locked')
+                setMessage('Punch recorded. Please leave the camera area.')
+              }
+            } else {
+              absenceSince = null
+              setServiceState('locked')
+              setMessage('Punch recorded. Waiting for the camera area to become clear.')
+            }
+            await sleep(650)
+            continue
+          }
+
+          // Run the lighter YuNet presence detector first. Full SFace matching
+          // is requested only when exactly one face is present.
+          const presence = await faceApi.detectFaceCount(frame)
+          if (presence.face_count === 0) {
+            stableEmployeeId = null
+            stableFrames = 0
+            stableSince = 0
+            setEmployee(null)
+            setServiceState('ready')
+            setMessage('Ready. Please approach the camera.')
+            await sleep(750)
+            continue
+          }
+          if (presence.face_count > 1) {
+            stableEmployeeId = null
+            stableFrames = 0
+            stableSince = 0
+            setEmployee(null)
+            setLastPunch(null)
+            setServiceState('ready')
+            setMessage('Multiple faces detected. Please stand separately.')
+            await sleep(750)
+            continue
+          }
+
+          const candidate = await faceApi.recognize(frame,false)
+          if (!candidate.matched || candidate.employee_id === null) {
+            stableEmployeeId = null
+            stableFrames = 0
+            stableSince = 0
+            setEmployee(null)
+            setLastPunch(null)
+            setServiceState('ready')
+            setMessage(candidate.status === 'no_face'
+              ? 'Face moved out of the recognition area. Please face the camera.'
+              : candidate.status === 'processing_error'
+                ? (candidate.message || 'Face image quality is insufficient. Please face the camera clearly.')
+                : candidate.status === 'no_templates'
+                  ? 'No employee face templates are enrolled yet.'
+                  : 'Face not recognized. Please face the camera clearly.')
+            await sleep(750)
+            continue
+          }
+
+          const detectedAt = Date.now()
+          if (stableEmployeeId !== candidate.employee_id) {
+            stableEmployeeId = candidate.employee_id
+            stableFrames = 1
+            stableSince = detectedAt
+          } else {
+            stableFrames += 1
+          }
+          setEmployee({name:candidate.full_name || 'Employee',code:candidate.employee_code || ''})
+          setServiceState('recognizing')
+          setMessage(`Verifying ${candidate.full_name || 'employee'}…`)
+
+          const stableLongEnough = detectedAt - stableSince >= config.face_stability_seconds * 1000
+          const enoughFrames = stableFrames >= config.recognition_consistent_frames
+          if (stableLongEnough && enoughFrames) {
+            const finalFrame = await captureFrame()
+            if (!finalFrame) {
+              await sleep(500)
+              continue
+            }
+            const verified = await faceApi.recognize(finalFrame,true)
+            if (!verified.matched || verified.employee_id !== stableEmployeeId || !verified.punch_token) {
+              stableEmployeeId = null
+              stableFrames = 0
+              stableSince = 0
+              setServiceState('ready')
+              setMessage('Identity changed during verification. Please face the camera again.')
+              await sleep(650)
+              continue
+            }
+
+            try {
+              const result = await attendanceApi.autoPunch({
+                employee_id:verified.employee_id!,
+                confidence:verified.similarity,
+                punch_token:verified.punch_token,
+              })
+              lockEmployeeId = verified.employee_id
+              absenceSince = null
+              setLastPunch({type:result.event_type,time:result.occurred_at})
+              setEmployee({name:result.full_name,code:result.employee_code})
+              setServiceState('locked')
+              setMessage(`${result.full_name}: ${result.event_type} successfully recorded.`)
+              speak(`${result.event_type} successfully recorded`)
+            } catch (error) {
+              lockEmployeeId = verified.employee_id
+              absenceSince = null
+              const detail = error instanceof Error ? error.message : 'Attendance could not be recorded.'
+              setServiceState('locked')
+              setMessage(detail)
+              if (detail.toLowerCase().includes('review')) speak('Attendance requires administrator review')
+              else if (detail.toLowerCase().includes('duplicate') || detail.toLowerCase().includes('wait')) speak('Please wait before punching again')
+            }
+            stableEmployeeId = null
+            stableFrames = 0
+            stableSince = 0
+          }
+          await sleep(650)
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : 'Terminal service is unavailable.'
+          setServiceState('offline')
+          setMessage(`Terminal connection problem: ${detail}`)
+          await sleep(1800)
+        }
+      }
+    }
+
+    async function start() {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error('This browser does not support camera access. Use Android Chrome over HTTPS.')
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},
+          audio:false,
+        })
+        if (!active) {
+          stream.getTracks().forEach(track=>track.stop())
+          return
+        }
+        streamRef.current = stream
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream
+          await videoRef.current.play().catch(()=>{})
+        }
+        await requestWakeLock()
+        setCameraError('')
+        setServiceState('ready')
+        setMessage('Camera active. Please approach the terminal.')
+        void runLoop()
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'Camera initialization failed.'
+        setCameraError(detail)
+        setServiceState('offline')
+        setMessage(detail)
+      }
+    }
+
+    const visibilityHandler = () => {
+      if (document.visibilityState === 'visible') void requestWakeLock()
+      else {
+        try { wakeLock?.release?.(); wakeLock = null } catch {}
+      }
+    }
+    document.addEventListener('visibilitychange',visibilityHandler)
+    void start()
+    return () => {
+      active = false
+      document.removeEventListener('visibilitychange',visibilityHandler)
+      try { wakeLock?.release?.() } catch {}
+      streamRef.current?.getTracks().forEach(track=>track.stop())
+      streamRef.current = null
+      try { window.speechSynthesis?.cancel() } catch {}
+    }
+  },[])
+
+  const stateLabel = serviceState === 'ready' ? 'READY'
+    : serviceState === 'recognizing' ? 'VERIFYING'
+    : serviceState === 'locked' ? 'PUNCH / REARM'
+    : serviceState === 'offline' ? 'OFFLINE' : 'STARTING'
+
   return <section>
-    <div className="page-heading"><div><div className="eyebrow">BIOMETRIC TERMINAL</div><h1>Face recognition</h1><p>Identify an enrolled employee and explicitly record the next IN/OUT punch.</p></div><span className="phase-pill">Phase 14</span></div>
+    <div className="page-heading"><div><div className="eyebrow">TOUCHLESS BIOMETRIC TERMINAL</div><h1>Automatic attendance</h1><p>Approach the camera. Recognition, session validation and IN/OUT recording happen automatically.</p></div><span className={`phase-pill ${serviceState==='offline'?'terminal-offline':''}`}>Phase 15</span></div>
     <div className="terminal-layout">
       <div className="panel terminal-camera">
-        <div className="camera-frame terminal-video"><video ref={videoRef} autoPlay playsInline muted/><div className="camera-overlay"><ScanFace size={58}/><span>Look towards the camera</span></div></div>
-        {cameraError && <div className="inline-error">{cameraError}</div>}
-        <button className="primary-btn scan-button" disabled={busy} onClick={scan}>{busy?'Recognizing...':<><ScanFace size={17}/> Scan employee</>}</button>
-      </div>
-      <div className="panel result-panel"><div className="panel-heading"><div><h2>Recognition result</h2><p>YuNet detection · SFace matching</p></div></div>
-        {result?.matched ? <div className="recognition-success"><div className="recognition-avatar"><UserRound size={28}/></div><span className="match-label">MATCH FOUND</span><h2>{result.full_name}</h2><p>{result.employee_code}</p><div className="score-line"><span>Similarity</span><strong>{(result.similarity*100).toFixed(1)}%</strong></div><div className="score-track"><i style={{width:`${Math.min(100,Math.max(0,result.similarity*100))}%`}}/></div>
-          {punchStatus && <div className="punch-action"><div className="punch-status">Next action: <strong>{punchStatus.next_punch}</strong>{punchStatus.last_event_at && <small>Last punch: {punchStatus.last_event} · {punchStatus.last_event_at}</small>}</div><button className="primary-btn punch-button" disabled={punchBusy} onClick={recordPunch}>{punchBusy?'Recording...':`Mark ${punchStatus.next_punch}`}</button>{punchMessage&&<p className="punch-message">{punchMessage}</p>}</div>}
+        <div className="camera-frame terminal-video">
+          <video ref={videoRef} autoPlay playsInline muted/>
+          <div className="camera-overlay"><ScanFace size={58}/><span>Look towards the camera</span></div>
         </div>
-        : <div className="recognition-empty"><div className="empty-scan"><ScanFace size={34}/></div><strong>{result?'Unknown employee':'Waiting for scan'}</strong><p>{result?'No enrolled employee exceeded the matching threshold.':'Press Scan employee when someone is in front of the camera.'}</p>{result&&<small>Best score {(result.similarity*100).toFixed(1)}% · Threshold {(result.threshold*100).toFixed(0)}%</small>}</div>}
-        <div className="system-foot"><ShieldCheck size={16}/> Recognition only. Attendance IN/OUT is part of Phase 14.</div>
+        <div className={`terminal-state terminal-state-${serviceState}`}><span className="terminal-state-dot"/><strong>{stateLabel}</strong><span>{message}</span></div>
+        {cameraError&&<div className="inline-error">{cameraError}</div>}
+        <p className="attendance-disclaimer">Keep this page open in the foreground and keep the phone powered. Browser camera operation can pause when Android sleeps the screen or suspends the tab.</p>
+      </div>
+      <div className="panel result-panel">
+        <div className="panel-heading"><div><h2>Terminal status</h2><p>YuNet face detection · SFace identity matching</p></div></div>
+        {employee ? <div className="recognition-success">
+          <div className="recognition-avatar"><UserRound size={28}/></div>
+          <span className="match-label">EMPLOYEE RECOGNIZED</span>
+          <h2>{employee.name}</h2><p>{employee.code}</p>
+          {lastPunch&&<div className="punch-action"><div className="punch-status">Last successful punch: <strong>{lastPunch.type}</strong><small>{lastPunch.time}</small></div></div>}
+        </div> : <div className="recognition-empty"><div className="empty-scan"><ScanFace size={34}/></div><strong>{serviceState==='offline'?'Terminal unavailable':'Waiting for employee'}</strong><p>{message}</p></div>}
+        <div className="system-foot"><ShieldCheck size={16}/> The server selects IN or OUT from the employee's session. No touch action is required. Voice feedback is best-effort and depends on browser audio permissions.</div>
       </div>
     </div>
   </section>
@@ -316,7 +613,7 @@ function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
     catch(e){setError(e instanceof Error?e.message:'Could not update plan')}
   }
   return <div className="dev-shell">
-    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Developer console · Phase 14</small></div>{tabs.map(t=><button key={t} className={`dev-nav ${tab===t?'active':''}`} onClick={()=>setTab(t)}>{t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
+    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Developer console · Phase 15</small></div>{tabs.map(t=><button key={t} className={`dev-nav ${tab===t?'active':''}`} onClick={()=>setTab(t)}>{t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
     <main className="dev-main">
       <header className="dev-top"><span>Platform administration / {tab}</span><button className="secondary-btn" onClick={loadAll} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
       <div className="dev-title"><div className="eyebrow">ATTENDEASE PLATFORM OPERATIONS</div><h1>{tab==='Overview'?'Developer dashboard':tab}</h1><p>Manage tenant workspaces, subscriptions, usage and platform health.</p></div>
@@ -330,9 +627,53 @@ function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
       </form></div><div className="dev-panel"><h2>Subscription plans</h2><div className="dev-table"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Annual</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>{plans.map(p=><tr key={p.id}><td><strong>{p.name}</strong></td><td>₹{p.monthly_price.toLocaleString('en-IN')}</td><td>₹{p.annual_price.toLocaleString('en-IN')}</td><td>{p.max_employees}</td><td>{p.max_admins}</td><td>{p.storage_limit_mb} MB</td><td><span className={`dev-pill ${p.is_active?'':'off'}`}>{p.is_active?'Active':'Disabled'}</span></td><td><button className="secondary-btn" onClick={()=>togglePlan(p)}>{p.is_active?'Disable':'Enable'}</button></td></tr>)}</tbody></table></div></div></>}
       {tab==='Audit'&&<div className="dev-panel"><h2>Developer audit log</h2><p className="dev-muted">Authentication outcomes and developer changes to company and plan configuration.</p><div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>{audit.map(x=><tr key={x.id}><td>{new Date(x.created_at).toLocaleString()}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td><small>{x.details||'—'}</small></td></tr>)}</tbody></table></div>{!audit.length&&<p className="dev-muted">No developer audit events yet.</p>}</div>}
       {tab==='System'&&<div className="dev-grid"><div className="dev-panel"><h2>Service health</h2>{[['API',system?.api],['Database',system?.database],['Version',system?.app_version],['Database engine',system?.database_dialect],['Python',system?.python_version],['Private storage path',system?.private_storage_path_exists?'Available':'Missing'],['YuNet model',system?.face_models?.yunet?'Available':'Missing'],['SFace model',system?.face_models?.sface?'Available':'Missing']].map(([k,v])=><div className="system-line" key={String(k)}><span>{k}</span><strong>{v??'—'}</strong></div>)}</div><div className="dev-panel"><h2>Disk usage</h2><p className="dev-muted">Filesystem metrics for private data volume or app directory.</p><strong>{system?.disk?.free_bytes?bytes(system.disk.free_bytes)+' free':'—'}</strong><div className="dev-pre">{system?.disk?JSON.stringify(system.disk,null,2):'No disk data available'}</div></div></div>}
-      <div className="dev-footer">AttendEase · Developer console · Phase 14</div>
+      <div className="dev-footer">AttendEase · Developer console · Phase 15</div>
     </main>
   </div>
+}
+
+function SessionReviewPage() {
+  const [rows,setRows]=useState<Awaited<ReturnType<typeof adminApi.staleSessions>>['sessions']>([])
+  const [threshold,setThreshold]=useState(20)
+  const [loading,setLoading]=useState(false)
+  const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
+  async function load(){
+    setLoading(true);setError('')
+    try{const result=await adminApi.staleSessions();setRows(result.sessions);setThreshold(result.threshold_hours)}
+    catch(e){setError(e instanceof Error?e.message:'Could not load stale sessions')}
+    finally{setLoading(false)}
+  }
+  useEffect(()=>{load()},[])
+  async function recordOut(row:typeof rows[number]){
+    const now=new Date()
+    const localNow=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}T${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`
+    const stamp=window.prompt('Correct OUT time (YYYY-MM-DDTHH:mm):',localNow)
+    if(!stamp)return
+    const reason=window.prompt('Reason for correcting the missed OUT (required):')
+    if(!reason||reason.trim().length<5){setError('Please provide a meaningful reason of at least 5 characters.');return}
+    try{await adminApi.resolveStaleSession(row.id,{action:'record_out',occurred_at:stamp+':00',reason:reason.trim()});setNotice('Missing OUT recorded. Session resolved.');await load()}
+    catch(e){setError(e instanceof Error?e.message:'Could not resolve session')}
+  }
+  async function voidIn(row:typeof rows[number]){
+    if(!window.confirm(`Void the original IN punch for ${row.full_name}? The original record will be preserved with a void marker.`))return
+    const reason=window.prompt('Reason for voiding this IN punch (required):')
+    if(!reason||reason.trim().length<5){setError('Please provide a meaningful reason of at least 5 characters.');return}
+    try{await adminApi.resolveStaleSession(row.id,{action:'void_in',reason:reason.trim()});setNotice('Erroneous IN marked void. Session resolved.');await load()}
+    catch(e){setError(e instanceof Error?e.message:'Could not void session')}
+  }
+  return <section>
+    <div className="page-heading"><div><div className="eyebrow">ATTENDANCE EXCEPTIONS</div><h1>Session review</h1><p>Review open sessions older than {threshold} hours. The system never invents a missing OUT timestamp.</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
+    {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
+    <div className="attendance-stats"><div className="attendance-stat"><span>Sessions requiring review</span><strong>{rows.length}</strong></div><div className="attendance-stat"><span>Stale threshold</span><strong>{threshold}h</strong></div></div>
+    <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Unresolved open sessions</h2><p>Resolve a missing OUT with its actual time, or void an erroneous IN. Both actions require an audit reason.</p></div></div>
+      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Employee</th><th>Original IN</th><th>Open for</th><th>Subsequent activity</th><th>Actions</th></tr></thead><tbody>
+        {rows.map(row=><tr key={row.id}><td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td><td>{row.started_at}</td><td><span className="attendance-status absent">{row.age_hours.toFixed(1)} hours</span></td><td>{row.recent_activity.length?row.recent_activity.map(x=><small key={x.id}>{x.event_type} · {x.occurred_at} · {x.source}</small>):'No later punch events'}</td><td><div className="dev-actions"><button className="small-btn" onClick={()=>recordOut(row)}>Record missing OUT</button><button className="text-btn" onClick={()=>voidIn(row)}>Void IN</button></div></td></tr>)}
+        {!rows.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading stale sessions…':'No sessions currently require review.'}</td></tr>}
+      </tbody></table></div>
+    </div>
+    <p className="attendance-disclaimer">Review actions preserve the audit trail. Recording OUT creates an administrator-correction event with the entered timestamp. Voiding IN marks the original event as void; it does not delete it.</p>
+  </section>
 }
 
 function AdminSettingsPage() {
@@ -385,6 +726,11 @@ function AdminSettingsPage() {
         <label>Minimum extra minutes for OT<input type="number" min="0" max="600" value={rules.ot_minimum_minutes} onChange={e=>setRules({...rules,ot_minimum_minutes:Number(e.target.value)})}/></label>
         <label>Half-hour OT threshold (minutes)<input type="number" min="0" max="59" value={rules.ot_half_hour_threshold} onChange={e=>setRules({...rules,ot_half_hour_threshold:Number(e.target.value)})}/></label>
         <label>Attendance day starts at<input type="time" value={rules.attendance_day_start} onChange={e=>setRules({...rules,attendance_day_start:e.target.value})}/><small>Punches before this time belong to the previous attendance date.</small></label>
+        <label>Open session review threshold (hours)<input type="number" min="1" max="72" value={rules.max_open_session_hours} onChange={e=>setRules({...rules,max_open_session_hours:Number(e.target.value)})}/><small>Default 20 hours. Older open sessions require Admin review.</small></label>
+        <label>Minimum gap between punches (minutes)<input type="number" min="0" max="60" value={rules.punch_cooldown_minutes} onChange={e=>setRules({...rules,punch_cooldown_minutes:Number(e.target.value)})}/><small>Default 2 minutes, applied per employee.</small></label>
+        <label>Face stability confirmation (seconds)<input type="number" min="1" max="10" value={rules.face_stability_seconds} onChange={e=>setRules({...rules,face_stability_seconds:Number(e.target.value)})}/></label>
+        <label>Consecutive consistent recognition frames<input type="number" min="2" max="10" value={rules.recognition_consistent_frames} onChange={e=>setRules({...rules,recognition_consistent_frames:Number(e.target.value)})}/></label>
+        <label>Face disappearance before re-arm (seconds)<input type="number" min="1" max="15" value={rules.face_rearm_seconds} onChange={e=>setRules({...rules,face_rearm_seconds:Number(e.target.value)})}/><small>Terminal waits until the camera area is empty before another scan cycle.</small></label>
         <label className="check-label"><input type="checkbox" checked={rules.night_window_enabled} onChange={e=>setRules({...rules,night_window_enabled:e.target.checked})}/> Enable night-window qualification</label>
         <button className="primary-btn">Save rules</button>
       </form>}{ruleNotice&&<div className="report-notice">{ruleNotice}</div>}
@@ -437,7 +783,7 @@ function TestingPage({employees}:{employees:Employee[]}) {
   async function importVector(){setBusy(true);setError('');setNotice('');try{const rows=vector.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map((line,i)=>{const [stamp,type]=line.split(',').map(v=>v.trim());if(!stamp||!['IN','OUT'].includes((type||'').toUpperCase()))throw new Error(`Line ${i+1}: use YYYY-MM-DD HH:MM,IN or OUT`);return {occurred_at:stamp.replace(' ','T')+(stamp.length===16?':00':''),event_type:type.toUpperCase() as 'IN'|'OUT'}});const result=await adminApi.bulkTestingPunches({employee_id:Number(employeeId),rows});setNotice(result.message);await load()}catch(e){setError(e instanceof Error?e.message:'Could not import vector')}finally{setBusy(false)}}
   async function remove(id:number){if(!window.confirm('Delete this testing punch?'))return;try{await adminApi.deleteTestingPunch(id);setNotice('Testing punch deleted.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not delete test punch')}}
   return <section>
-    <div className="page-heading"><div><div className="eyebrow">TEMPORARY ADMIN TOOL</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div><span className="phase-pill">Phase 14</span></div>
+    <div className="page-heading"><div><div className="eyebrow">TEMPORARY ADMIN TOOL</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div><span className="phase-pill">Phase 15</span></div>
     {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
     <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Create test punch</h2><p>Select any employee, date, time and event type. This does not require face recognition.</p></div></div>
       <form className="calendar-form" onSubmit={create}>
@@ -504,7 +850,7 @@ function App() {
 
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
-  if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management · Phase 14</footer></main></div>
+  if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management · Phase 15</footer></main></div>
 
   async function saveEmployee(payload: { employee_code: string; full_name: string; department_id: number | null }) {
     setLoading(true)
@@ -571,7 +917,7 @@ function App() {
       </div>}
 
       {page === 'Overview' && <section>
-        <div className="welcome"><div><div className="eyebrow">ATTENDANCE MANAGEMENT</div><h1>Workspace overview</h1><p>Manage employees and prepare the attendance system.</p></div><div className="date-chip"><CalendarDays size={17}/> Phase 14 · Attendance punching</div></div>
+        <div className="welcome"><div><div className="eyebrow">ATTENDANCE MANAGEMENT</div><h1>Workspace overview</h1><p>Manage employees and prepare the attendance system.</p></div><div className="date-chip"><CalendarDays size={17}/> Phase 15 · Attendance punching</div></div>
         <div className="stats-grid">
           <Stat icon={<Users size={20}/>} label="Active employees" value={String(activeCount)} note="Registered employees" tone="blue"/>
           <Stat icon={<Building2 size={20}/>} label="Departments" value={String(departments.length)} note="Active departments" tone="green"/>
@@ -589,7 +935,7 @@ function App() {
             <SystemLine label="Backend API" value={health?.status === 'ok' ? 'Healthy' : 'Disconnected'} ok={health?.status === 'ok'}/>
             <SystemLine label="Database" value={health?.database ?? 'Waiting'} ok={health?.database === 'connected'}/>
             <SystemLine label="Face recognition" value="YuNet + SFace" />
-            <SystemLine label="Attendance punching" value="Phase 14" />
+            <SystemLine label="Attendance punching" value="Phase 15" />
             <div className="system-foot"><ShieldCheck size={16}/> Enrollment images are stored privately and are not yet used for recognition.</div>
           </div>
         </div>
@@ -622,9 +968,10 @@ function App() {
       {page === 'Attendance' && <AttendancePage />}
       {page === 'Monthly reports' && <MonthlyReportsPage />}
       {page === 'Settings' && <AdminSettingsPage />}
+      {page === 'Session review' && <SessionReviewPage />}
       {page === 'Testing' && <TestingPage employees={employees.filter(e=>e.is_active)} />}
 
-      <footer>AttendEase · Employee Attendance Management · Phase 14</footer>
+      <footer>AttendEase · Employee Attendance Management · Phase 15</footer>
     </main>
 
     {employeeModal && <EmployeeModal departments={departments} loading={loading} onClose={() => setEmployeeModal(false)} onSave={saveEmployee}/>}

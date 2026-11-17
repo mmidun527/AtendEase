@@ -49,6 +49,16 @@ def decode_image(content: bytes):
         raise FaceProcessingError("Image must be at least 160 x 160 pixels.")
     return image
 
+def detect_face_count(content: bytes) -> int:
+    """Return the number of faces in a frame without identifying or storing anyone."""
+    detector, _ = load_face_models()
+    image = decode_image(content)
+    height, width = image.shape[:2]
+    detector.setInputSize((width, height))
+    _, faces = detector.detect(image)
+    return 0 if faces is None else int(len(faces))
+
+
 def embedding_for_image(image, detector, recognizer):
     h, w = image.shape[:2]
     detector.setInputSize((w, h))

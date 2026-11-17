@@ -1,10 +1,10 @@
-name: Phase 14 validation
+name: Phase 15 validation
 
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [phase-14-developer-console]
+    branches: [phase-15-touchless-attendance]
 
 jobs:
   backend:

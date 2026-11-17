@@ -1,7 +1,7 @@
 from datetime import datetime, date, time
 from sqlalchemy import (
     String, Integer, Date, DateTime, Time, ForeignKey, Text,
-    Boolean, UniqueConstraint, Index, Float
+    Boolean, UniqueConstraint, Index, Float, text
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship, declared_attr, Session as OrmSession, with_loader_criteria
 from sqlalchemy import event
@@ -104,7 +104,35 @@ class PunchEvent(TenantMixin, Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     source: Mapped[str] = mapped_column(String(30), default="mobile_camera", nullable=False)
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    is_voided: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    voided_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    void_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+class AttendanceSession(TenantMixin, Base):
+    __tablename__ = "attendance_sessions"
+    __table_args__ = (
+        Index(
+            "uq_attendance_active_session_employee",
+            "company_id", "employee_id", unique=True,
+            postgresql_where=text("status IN ('open', 'stale_pending_review')"),
+            sqlite_where=text("status IN ('open', 'stale_pending_review')"),
+        ),
+        Index("ix_attendance_session_employee_status", "employee_id", "status"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
+    in_event_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    out_event_id: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="open", nullable=False, index=True)
+    resolved_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    resolution_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 class DailyAttendance(TenantMixin, Base):
     __tablename__ = "daily_attendance"
@@ -174,9 +202,14 @@ class AttendanceSettings(TenantMixin, Base):
     ot_minimum_minutes: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
     ot_half_hour_threshold: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
     attendance_day_start: Mapped[time] = mapped_column(Time, default=time(0, 0), nullable=False)
+    max_open_session_hours: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
+    punch_cooldown_minutes: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
+    face_stability_seconds: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
+    recognition_consistent_frames: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    face_rearm_seconds: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
 
 
-_TENANT_MODELS = [Department, Employee, ShiftRule, FaceTemplate, FaceEnrollmentImage, PunchEvent, DailyAttendance, AdminUser, AuditLog, FaceRecognitionGrant, AttendanceCalendarDay, AttendanceSettings]
+_TENANT_MODELS = [Department, Employee, ShiftRule, FaceTemplate, FaceEnrollmentImage, PunchEvent, AttendanceSession, DailyAttendance, AdminUser, AuditLog, FaceRecognitionGrant, AttendanceCalendarDay, AttendanceSettings]
 
 @event.listens_for(OrmSession, "do_orm_execute")
 def _apply_company_scope(execute_state):
