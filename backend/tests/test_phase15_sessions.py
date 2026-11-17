@@ -221,7 +221,7 @@ def test_second_in_without_out_is_flagged_for_review_not_auto_resolved():
     db.close()
 
 
-def test_auto_punch_endpoint_derives_in_then_out_from_server_session():
+def test_auto_punch_endpoint_derives_in_then_out_from_server_session(monkeypatch):
     import hashlib
     import secrets
     from types import SimpleNamespace
@@ -251,30 +251,34 @@ def test_auto_punch_endpoint_derives_in_then_out_from_server_session():
     assert first["next_punch"] == "OUT"
     session = db.query(models.AttendanceSession).filter_by(employee_id=employee.id, status="open").one()
 
-    # Disable the configured gap only for this test so the same proof is
-    # rejected by the one-time grant compare-and-set, not the cooldown.
+    # Set the company cooldown to zero for this test, then advance the
+    # app clock beyond the immutable two-second concurrency guard to verify
+    # that the already-consumed one-time proof is still rejected.
     settings.punch_cooldown_minutes = 0
     db.commit()
-    with pytest.raises(HTTPException) as duplicate_proof:
-        api_main.create_automatic_attendance_punch(
-            api_main.AutoPunchPayload(employee_id=employee.id, confidence=0.93, punch_token=in_token),
+    test_now = now + timedelta(seconds=3)
+    with monkeypatch.context() as patch:
+        patch.setattr(api_main, "now_ist_naive", lambda: test_now)
+        with pytest.raises(HTTPException) as duplicate_proof:
+            api_main.create_automatic_attendance_punch(
+                api_main.AutoPunchPayload(employee_id=employee.id, confidence=0.93, punch_token=in_token),
+                db, admin,
+            )
+        assert duplicate_proof.value.status_code == 403
+        assert 'already used' in duplicate_proof.value.detail.lower()
+
+        out_token = secrets.token_urlsafe(32)
+        db.add(models.FaceRecognitionGrant(
+            token_hash=hashlib.sha256(out_token.encode()).hexdigest(),
+            employee_id=employee.id,
+            confidence=0.94,
+            expires_at=test_now + timedelta(minutes=2),
+        ))
+        db.commit()
+        second = api_main.create_automatic_attendance_punch(
+            api_main.AutoPunchPayload(employee_id=employee.id, confidence=0.94, punch_token=out_token),
             db, admin,
         )
-    assert duplicate_proof.value.status_code == 403
-    assert 'already used' in duplicate_proof.value.detail.lower()
-
-    out_token = secrets.token_urlsafe(32)
-    db.add(models.FaceRecognitionGrant(
-        token_hash=hashlib.sha256(out_token.encode()).hexdigest(),
-        employee_id=employee.id,
-        confidence=0.94,
-        expires_at=now_ist_naive() + timedelta(minutes=2),
-    ))
-    db.commit()
-    second = api_main.create_automatic_attendance_punch(
-        api_main.AutoPunchPayload(employee_id=employee.id, confidence=0.94, punch_token=out_token),
-        db, admin,
-    )
     assert second["event_type"] == "OUT"
     assert second["next_punch"] == "IN"
     db.refresh(session)
