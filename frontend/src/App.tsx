@@ -964,6 +964,11 @@ function App() {
   const [employeeModal, setEmployeeModal] = useState(false)
   const [departmentModal, setDepartmentModal] = useState(false)
   const [cameraEmployee, setCameraEmployee] = useState<Employee | null>(null)
+  const [editingEmployee,setEditingEmployee]=useState<Employee|null>(null)
+  const [editEmployeeName,setEditEmployeeName]=useState('')
+  const [editEmployeeDepartment,setEditEmployeeDepartment]=useState('')
+  const [savingEmployeeEdit,setSavingEmployeeEdit]=useState(false)
+  const [confirmEmployee,setConfirmEmployee]=useState<Employee|null>(null)
   const [loading, setLoading] = useState(false)
 
   async function refresh() {
@@ -1021,15 +1026,41 @@ function App() {
   }
 
   async function toggleActive(employee: Employee) {
-    const action = employee.is_active ? 'deactivate' : 'reactivate'
-    if (!window.confirm(`${action[0].toUpperCase()}${action.slice(1)} ${employee.full_name}?`)) return
+    setConfirmEmployee(employee)
+  }
+  async function confirmToggleActive() {
+    if(!confirmEmployee)return
+    const employee=confirmEmployee
+    const action=employee.is_active?'deactivate':'reactivate'
     try {
-      await api.updateEmployee(employee.id, { is_active: !employee.is_active })
+      await api.updateEmployee(employee.id,{is_active:!employee.is_active})
+      setConfirmEmployee(null)
       setNotice(`Employee ${action}d.`)
       await refresh()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Update failed')
+    } catch(err) {
+      setError(err instanceof Error?err.message:'Update failed')
     }
+  }
+  function openEmployeeEdit(employee:Employee){
+    setEditingEmployee(employee)
+    setEditEmployeeName(employee.full_name)
+    setEditEmployeeDepartment(employee.department_id===null?'':String(employee.department_id))
+  }
+  async function saveEmployeeEdit(e:FormEvent){
+    e.preventDefault()
+    if(!editingEmployee)return
+    if(!editEmployeeName.trim()){setError('Employee name is required.');return}
+    setSavingEmployeeEdit(true)
+    try{
+      await api.updateEmployee(editingEmployee.id,{
+        full_name:editEmployeeName.trim(),
+        department_id:editEmployeeDepartment?Number(editEmployeeDepartment):null,
+      })
+      setEditingEmployee(null)
+      setNotice('Employee details updated.')
+      await refresh()
+    }catch(err){setError(err instanceof Error?err.message:'Could not update employee')}
+    finally{setSavingEmployeeEdit(false)}
   }
 
   return <div className="app-shell">
@@ -1094,7 +1125,7 @@ function App() {
             <td>{departments.find(d => d.id === employee.department_id)?.name ?? '—'}</td>
             <td><span className={employee.enrollment_image_count ? 'tag-green' : 'tag-amber'}>{employee.enrollment_image_count} / 10 images</span></td>
             <td><span className={employee.is_active ? 'status-badge active' : 'status-badge inactive'}>{employee.is_active ? 'Active' : 'Inactive'}</span></td>
-            <td><div className="actions"><button className="small-btn" onClick={async()=>{const name=window.prompt('Employee name:',employee.full_name);if(name===null)return;const currentDepartment=departments.find(d=>d.id===employee.department_id);const departmentName=window.prompt('Department name (leave blank for none):',currentDepartment?.name||'');if(departmentName===null)return;const department=departments.find(d=>d.name.toLowerCase()===departmentName.trim().toLowerCase());if(departmentName.trim()&&!department){setError('Department not found. Create it first in Departments.');return}try{await api.updateEmployee(employee.id,{full_name:name,department_id:department?.id??null});setNotice('Employee details updated.');await refresh()}catch(err){setError(err instanceof Error?err.message:'Could not update employee')}}}>Edit details</button><button className="small-btn" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)}><Camera size={14}/> Capture face</button><button className="text-btn" onClick={() => toggleActive(employee)}>{employee.is_active ? 'Deactivate' : 'Reactivate'}</button></div></td>
+            <td><div className="actions"><button className="small-btn" onClick={()=>openEmployeeEdit(employee)}>Edit details</button><button className="small-btn" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)}><Camera size={14}/> Capture face</button><button className="text-btn" onClick={() => toggleActive(employee)}>{employee.is_active ? 'Deactivate' : 'Reactivate'}</button></div></td>
           </tr>)}
           {filtered.length === 0 && <tr><td colSpan={5} className="empty-cell">No employees found. Add the first employee to get started.</td></tr>}
         </tbody></table></div>
@@ -1121,6 +1152,17 @@ function App() {
     {employeeModal && <EmployeeModal departments={departments} loading={loading} onClose={() => setEmployeeModal(false)} onSave={saveEmployee}/>}
     {departmentModal && <DepartmentModal loading={loading} onClose={() => setDepartmentModal(false)} onSave={saveDepartment}/>}
     {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => setCameraEmployee(null)} onComplete={async () => { setCameraEmployee(null); setNotice('Face template created successfully. Employee is ready for recognition.'); await refresh() }}/>}
+    {editingEmployee&&<Modal title="Edit employee" subtitle={`${editingEmployee.employee_code} · Update employee details`} onClose={()=>!savingEmployeeEdit&&setEditingEmployee(null)}>
+      <form className="dialog-form" onSubmit={saveEmployeeEdit}>
+        <label>Employee name<input value={editEmployeeName} onChange={e=>setEditEmployeeName(e.target.value)} required maxLength={160}/></label>
+        <label>Department<select value={editEmployeeDepartment} onChange={e=>setEditEmployeeDepartment(e.target.value)}><option value="">Unassigned</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setEditingEmployee(null)} disabled={savingEmployeeEdit}>Cancel</button><button className="primary-btn" disabled={savingEmployeeEdit}>{savingEmployeeEdit?'Saving…':'Save employee'}</button></div>
+      </form>
+    </Modal>}
+    {confirmEmployee&&<Modal title={confirmEmployee.is_active?'Deactivate employee?':'Reactivate employee?'} subtitle={confirmEmployee.full_name} onClose={()=>setConfirmEmployee(null)}>
+      <p className="dialog-copy">{confirmEmployee.is_active?'The employee will no longer be eligible for automatic attendance recognition. Existing attendance history will be retained.':'The employee will be allowed to use the attendance terminal again.'}</p>
+      <div className="form-actions"><button className="secondary-btn" onClick={()=>setConfirmEmployee(null)}>Cancel</button><button className="primary-btn" onClick={confirmToggleActive}>{confirmEmployee.is_active?'Deactivate employee':'Reactivate employee'}</button></div>
+    </Modal>}
   </div>
 }
 
