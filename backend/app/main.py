@@ -30,7 +30,7 @@ from .face_service import build_template, recognize, detect_face_count, FaceMode
 from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
 from .schemas import (
     HealthResponse, DepartmentCreate, DepartmentRead,
-    EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate, AutoPunchPayload, PendingPunchResolutionPayload
+    EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate, AutoPunchPayload, PendingPunchResolutionPayload, PendingPunchResolutionPayload
 )
 
 APP_VERSION = "0.16.0"
@@ -1176,6 +1176,156 @@ def list_audit_logs(
         "reason": x.reason, "details": x.details,
         "created_at": x.created_at.isoformat(sep=" ", timespec="seconds"),
     } for x in rows]
+
+
+@app.get("/api/admin/attendance/pending-punches")
+def list_pending_attendance_punches(db: Session = Depends(get_db), user=Depends(require_admin)):
+    rows = db.query(
+        models.PendingAttendancePunch, models.Employee, models.AttendanceSession
+    ).join(
+        models.Employee, models.Employee.id == models.PendingAttendancePunch.employee_id
+    ).join(
+        models.AttendanceSession, models.AttendanceSession.id == models.PendingAttendancePunch.session_id
+    ).filter(
+        models.PendingAttendancePunch.status == "pending_admin_review"
+    ).order_by(models.PendingAttendancePunch.captured_at.asc()).all()
+    return {
+        "count": len(rows),
+        "pending_punches": [{
+            "id": pending.id,
+            "employee_id": employee.id,
+            "employee_code": employee.employee_code,
+            "full_name": employee.full_name,
+            "captured_at": pending.captured_at.isoformat(sep=" ", timespec="seconds"),
+            "confidence": pending.confidence,
+            "source": pending.source,
+            "session_id": session.id,
+            "session_started_at": session.started_at.isoformat(sep=" ", timespec="seconds"),
+            "session_age_hours": round((pending.captured_at - session.started_at).total_seconds() / 3600, 2),
+        } for pending, employee, session in rows],
+    }
+
+
+@app.post("/api/admin/attendance/pending-punches/{pending_punch_id}/resolve")
+def resolve_pending_attendance_punch(
+    pending_punch_id: int, payload: PendingPunchResolutionPayload,
+    db: Session = Depends(get_db), user=Depends(require_admin)
+):
+    pending = db.query(models.PendingAttendancePunch).filter(
+        models.PendingAttendancePunch.id == pending_punch_id
+    ).with_for_update().first()
+    if pending is None or pending.status != "pending_admin_review":
+        raise HTTPException(status_code=404, detail="Pending punch was not found or has already been resolved.")
+    session = db.query(models.AttendanceSession).filter(
+        models.AttendanceSession.id == pending.session_id
+    ).with_for_update().first()
+    employee = db.get(models.Employee, pending.employee_id)
+    in_event = db.get(models.PunchEvent, session.in_event_id) if session else None
+    if session is None or employee is None or in_event is None or session.status != "stale_pending_review":
+        raise HTTPException(status_code=409, detail="The stale session associated with this pending punch is no longer available.")
+
+    reason = payload.reason.strip()
+    if len(reason) < 5:
+        raise HTTPException(status_code=422, detail="A meaningful approval reason is required.")
+    now = now_ist_naive()
+    captured_at = pending.captured_at
+    previous_out = None
+    new_in = None
+
+    if payload.action == "close_previous_and_start_new":
+        if payload.previous_out_at is None:
+            raise HTTPException(status_code=422, detail="Enter the actual missing OUT date and time.")
+        previous_out = payload.previous_out_at
+        if previous_out.tzinfo is not None:
+            previous_out = previous_out.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+        if previous_out < session.started_at:
+            raise HTTPException(status_code=422, detail="The missing OUT cannot be earlier than the original IN.")
+        if previous_out >= captured_at:
+            raise HTTPException(status_code=422, detail="The previous session's OUT must be earlier than the captured next-day punch.")
+
+        correction_out = models.PunchEvent(
+            employee_id=employee.id, event_type="OUT", occurred_at=previous_out,
+            source="admin_pending_approval", confidence=None,
+        )
+        db.add(correction_out)
+        db.flush()
+        session.out_event_id = correction_out.id
+        session.ended_at = previous_out
+        session.status = "resolved"
+        session.resolved_by = user.username
+        session.resolved_at = now
+        session.resolution_reason = reason
+        session.updated_at = now
+        # Flush the old session's resolved state before creating the next
+        # open session to satisfy the one-active-session partial unique index.
+        db.flush()
+
+        new_in = models.PunchEvent(
+            employee_id=employee.id, event_type="IN", occurred_at=captured_at,
+            source="admin_approved_pending_in", confidence=pending.confidence,
+        )
+        db.add(new_in)
+        db.flush()
+        db.add(models.AttendanceSession(
+            employee_id=employee.id, in_event_id=new_in.id,
+            started_at=captured_at, status="open", updated_at=now,
+        ))
+        pending.previous_out_event_id = correction_out.id
+        pending.new_in_event_id = new_in.id
+        pending.resolved_action = payload.action
+        resolution_details = {
+            "action": payload.action,
+            "previous_out_event_id": correction_out.id,
+            "previous_out_at": previous_out.isoformat(sep=" "),
+            "new_in_event_id": new_in.id,
+            "new_in_at": captured_at.isoformat(sep=" "),
+        }
+    else:
+        captured_out = models.PunchEvent(
+            employee_id=employee.id, event_type="OUT", occurred_at=captured_at,
+            source="admin_approved_pending_out", confidence=pending.confidence,
+        )
+        db.add(captured_out)
+        db.flush()
+        session.out_event_id = captured_out.id
+        session.ended_at = captured_at
+        session.status = "resolved"
+        session.resolved_by = user.username
+        session.resolved_at = now
+        session.resolution_reason = reason
+        session.updated_at = now
+        pending.previous_out_event_id = captured_out.id
+        pending.resolved_action = payload.action
+        resolution_details = {
+            "action": payload.action,
+            "out_event_id": captured_out.id,
+            "out_at": captured_at.isoformat(sep=" "),
+        }
+
+    pending.status = "resolved"
+    pending.resolved_by = user.username
+    pending.resolved_at = now
+    pending.resolution_reason = reason
+    _audit(
+        db, user.username, "attendance.pending_punch_resolved",
+        "pending_attendance_punch", str(pending.id), reason, resolution_details,
+    )
+    db.commit()
+
+    work_dates = {attendance_work_date(db, session.started_at), attendance_work_date(db, session.ended_at)}
+    if new_in is not None:
+        work_dates.add(attendance_work_date(db, new_in.occurred_at))
+    for work_date in work_dates:
+        refresh_daily_record(db, employee, work_date)
+
+    return {
+        "message": "Pending punch approved.",
+        "pending_punch_id": pending.id,
+        "action": pending.resolved_action,
+        "captured_at": captured_at.isoformat(sep=" ", timespec="seconds"),
+        "previous_out_at": previous_out.isoformat(sep=" ", timespec="seconds") if previous_out else captured_at.isoformat(sep=" ", timespec="seconds"),
+        "new_in_at": new_in.occurred_at.isoformat(sep=" ", timespec="seconds") if new_in else None,
+    }
 
 
 @app.get("/api/admin/attendance/sessions/review")
