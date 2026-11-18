@@ -404,11 +404,23 @@ function FaceTerminal() {
               })
               lockEmployeeId = verified.employee_id
               absenceSince = null
-              setLastPunch({type:result.event_type,time:result.occurred_at})
               setEmployee({name:result.full_name,code:result.employee_code})
               setServiceState('locked')
-              setMessage(`${result.full_name}: ${result.event_type} successfully recorded.`)
-              speak(`${result.event_type} successfully recorded`)
+              if(result.status === 'pending_admin_review') {
+                setLastPunch(null)
+                const capturedAt = result.observed_at || ''
+                setMessage(`Punch captured at ${capturedAt}. Waiting for administrator approval.`)
+                speak('Your punch was captured and sent for administrator approval')
+              } else {
+                if(result.event_type && result.occurred_at) {
+                  setLastPunch({type:result.event_type,time:result.occurred_at})
+                  setMessage(`${result.full_name}: ${result.event_type} successfully recorded.`)
+                  speak(`${result.event_type} successfully recorded`)
+                } else {
+                  setLastPunch(null)
+                  setMessage(result.message || 'Attendance punch recorded.')
+                }
+              }
             } catch (error) {
               lockEmployeeId = verified.employee_id
               absenceSince = null
