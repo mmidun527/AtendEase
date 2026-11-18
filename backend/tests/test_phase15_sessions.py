@@ -319,7 +319,7 @@ def test_auto_punch_stale_session_persists_scan_for_admin_approval():
     session = db.query(models.AttendanceSession).filter_by(in_event_id=in_event.id).one()
     assert result["status"] == "pending_admin_review"
     assert pending.id == result["pending_punch_id"]
-    assert pending.captured_at.isoformat(sep=" ", timespec="seconds") == result["observed_at"]
+    assert pending.captured_at.isoformat(sep=" ") == result["observed_at"]
     assert session.status == "stale_pending_review"
     assert session.out_event_id is None
     assert db.query(models.PunchEvent).filter(models.PunchEvent.employee_id == employee.id).count() == 1
