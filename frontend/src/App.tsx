@@ -645,46 +645,154 @@ function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
 }
 
 function SessionReviewPage() {
-  const [rows,setRows]=useState<Awaited<ReturnType<typeof adminApi.staleSessions>>['sessions']>([])
+  type PendingRow = Awaited<ReturnType<typeof adminApi.pendingPunches>>['pending_punches'][number]
+  type StaleRow = Awaited<ReturnType<typeof adminApi.staleSessions>>['sessions'][number]
+  const [pendingRows,setPendingRows]=useState<PendingRow[]>([])
+  const [staleRows,setStaleRows]=useState<StaleRow[]>([])
   const [threshold,setThreshold]=useState(20)
   const [loading,setLoading]=useState(false)
+  const [saving,setSaving]=useState(false)
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
+  const [pendingDialog,setPendingDialog]=useState<{row:PendingRow;action:'close_previous_and_start_new'|'use_pending_as_previous_out'}|null>(null)
+  const [previousOutAt,setPreviousOutAt]=useState('')
+  const [pendingReason,setPendingReason]=useState('')
+  const [staleDialog,setStaleDialog]=useState<{row:StaleRow;action:'record_out'|'void_in'}|null>(null)
+  const [staleOutAt,setStaleOutAt]=useState('')
+  const [staleReason,setStaleReason]=useState('')
+  const [confirmVoid,setConfirmVoid]=useState(false)
+
   async function load(){
     setLoading(true);setError('')
-    try{const result=await adminApi.staleSessions();setRows(result.sessions);setThreshold(result.threshold_hours)}
-    catch(e){setError(e instanceof Error?e.message:'Could not load stale sessions')}
+    try{
+      const [pending,stale]=await Promise.all([adminApi.pendingPunches(),adminApi.staleSessions()])
+      setPendingRows(pending.pending_punches)
+      setStaleRows(stale.sessions)
+      setThreshold(stale.threshold_hours)
+    }catch(e){setError(e instanceof Error?e.message:'Could not load attendance review')}
     finally{setLoading(false)}
   }
   useEffect(()=>{load()},[])
-  async function recordOut(row:typeof rows[number]){
-    const now=new Date()
-    const localNow=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}T${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`
-    const stamp=window.prompt('Correct OUT time (YYYY-MM-DDTHH:mm):',localNow)
-    if(!stamp)return
-    const reason=window.prompt('Reason for correcting the missed OUT (required):')
-    if(!reason||reason.trim().length<5){setError('Please provide a meaningful reason of at least 5 characters.');return}
-    try{await adminApi.resolveStaleSession(row.id,{action:'record_out',occurred_at:stamp+':00',reason:reason.trim()});setNotice('Missing OUT recorded. Session resolved.');await load()}
-    catch(e){setError(e instanceof Error?e.message:'Could not resolve session')}
+
+  function openPending(row:PendingRow,action:'close_previous_and_start_new'|'use_pending_as_previous_out'){
+    setPreviousOutAt('')
+    setPendingReason('')
+    setPendingDialog({row,action})
   }
-  async function voidIn(row:typeof rows[number]){
-    if(!window.confirm(`Void the original IN punch for ${row.full_name}? The original record will be preserved with a void marker.`))return
-    const reason=window.prompt('Reason for voiding this IN punch (required):')
-    if(!reason||reason.trim().length<5){setError('Please provide a meaningful reason of at least 5 characters.');return}
-    try{await adminApi.resolveStaleSession(row.id,{action:'void_in',reason:reason.trim()});setNotice('Erroneous IN marked void. Session resolved.');await load()}
-    catch(e){setError(e instanceof Error?e.message:'Could not void session')}
+  async function submitPending(e:FormEvent){
+    e.preventDefault()
+    if(!pendingDialog)return
+    if(!pendingReason.trim()||pendingReason.trim().length<5){setError('Enter an approval reason of at least 5 characters.');return}
+    if(pendingDialog.action==='close_previous_and_start_new'&&!previousOutAt){setError('Enter the actual previous session OUT time.');return}
+    setSaving(true);setError('')
+    try{
+      await adminApi.resolvePendingPunch(pendingDialog.row.id,{
+        action:pendingDialog.action,
+        previous_out_at:pendingDialog.action==='close_previous_and_start_new'?previousOutAt+':00':undefined,
+        reason:pendingReason.trim(),
+      })
+      setPendingDialog(null)
+      setNotice(pendingDialog.action==='close_previous_and_start_new'
+        ? 'Previous session closed. Captured punch has been recorded as the next IN.'
+        : 'Captured punch has been recorded as the previous session OUT.')
+      await load()
+    }catch(e){setError(e instanceof Error?e.message:'Could not approve pending punch')}
+    finally{setSaving(false)}
   }
-  return <section>
-    <div className="page-heading"><div><div className="eyebrow">ATTENDANCE EXCEPTIONS</div><h1>Session review</h1><p>Review open sessions older than {threshold} hours. The system never invents a missing OUT timestamp.</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
-    {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
-    <div className="attendance-stats"><div className="attendance-stat"><span>Sessions requiring review</span><strong>{rows.length}</strong></div><div className="attendance-stat"><span>Stale threshold</span><strong>{threshold}h</strong></div></div>
-    <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Unresolved open sessions</h2><p>Resolve a missing OUT with its actual time, or void an erroneous IN. Both actions require an audit reason.</p></div></div>
-      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Employee</th><th>Original IN</th><th>Open for</th><th>Subsequent activity</th><th>Actions</th></tr></thead><tbody>
-        {rows.map(row=><tr key={row.id}><td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td><td>{row.started_at}</td><td><span className="attendance-status absent">{row.age_hours.toFixed(1)} hours</span></td><td>{row.recent_activity.length?row.recent_activity.map(x=><small key={x.id}>{x.event_type} · {x.occurred_at} · {x.source}</small>):'No later punch events'}</td><td><div className="dev-actions"><button className="small-btn" onClick={()=>recordOut(row)}>Record missing OUT</button><button className="text-btn" onClick={()=>voidIn(row)}>Void IN</button></div></td></tr>)}
-        {!rows.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading stale sessions…':'No sessions currently require review.'}</td></tr>}
+
+  function openStale(row:StaleRow,action:'record_out'|'void_in'){
+    setStaleOutAt('')
+    setStaleReason('')
+    setConfirmVoid(false)
+    setStaleDialog({row,action})
+  }
+  async function submitStale(e:FormEvent){
+    e.preventDefault()
+    if(!staleDialog)return
+    if(!staleReason.trim()||staleReason.trim().length<5){setError('Enter a review reason of at least 5 characters.');return}
+    if(staleDialog.action==='record_out'&&!staleOutAt){setError('Enter the actual missing OUT time.');return}
+    if(staleDialog.action==='void_in'&&!confirmVoid){setError('Confirm that this IN punch is incorrect before voiding it.');return}
+    setSaving(true);setError('')
+    try{
+      await adminApi.resolveStaleSession(staleDialog.row.id,{
+        action:staleDialog.action,
+        occurred_at:staleDialog.action==='record_out'?staleOutAt+':00':undefined,
+        reason:staleReason.trim(),
+      })
+      setStaleDialog(null)
+      setNotice(staleDialog.action==='record_out'?'Missing OUT recorded.':'Original IN marked void.')
+      await load()
+    }catch(e){setError(e instanceof Error?e.message:'Could not resolve session')}
+    finally{setSaving(false)}
+  }
+
+  const staleWithoutPending=staleRows.filter(row=>!pendingRows.some(p=>p.session_id===row.id))
+  return <section className="page-stack">
+    <div className="page-heading"><div><div className="eyebrow">ATTENDANCE EXCEPTIONS</div><h1>Pending punch review</h1><p>Approve late punches using the actual recorded scan time. Choose how the captured time should be applied to the attendance sessions.</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
+    {error&&<div className="notice error-notice"><AlertCircle size={16}/><span>{error}</span></div>}
+    {notice&&<div className="notice success-notice"><CheckCircle2 size={16}/><span>{notice}</span></div>}
+    <div className="stats-grid">
+      <Stat icon={<AlertCircle size={20}/>} label="Pending punch approvals" value={String(pendingRows.length)} note="New scans waiting for Admin" tone="amber"/>
+      <Stat icon={<Clock3 size={20}/>} label="Stale sessions" value={String(staleRows.length)} note={`Review threshold: ${threshold} hours`} tone="violet"/>
+    </div>
+    <div className="panel attendance-panel">
+      <div className="panel-heading"><div><h2>New punches awaiting approval</h2><p>Each captured scan stores its original timestamp. It is not added to attendance totals until you approve it.</p></div><span className="event-count">{pendingRows.length} pending</span></div>
+      <div className="table-wrap"><table className="attendance-table review-table"><thead><tr><th>Employee</th><th>Original IN</th><th>Scan captured at</th><th>Open session age</th><th>Actions</th></tr></thead><tbody>
+        {pendingRows.map(row=><tr key={row.id}>
+          <td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td>
+          <td>{row.session_started_at}</td><td><strong>{row.captured_at}</strong><small>Recognition: {(row.confidence*100).toFixed(1)}%</small></td>
+          <td><span className="attendance-status absent">{row.session_age_hours.toFixed(1)} hours</span></td>
+          <td><div className="review-actions">
+            <button className="primary-btn" onClick={()=>openPending(row,'close_previous_and_start_new')}>Enter missed OUT + start new day</button>
+            <button className="secondary-btn" onClick={()=>openPending(row,'use_pending_as_previous_out')}>Use captured time as previous OUT</button>
+          </div></td>
+        </tr>)}
+        {!pendingRows.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading pending punches…':'No new punches are waiting for approval.'}</td></tr>}
       </tbody></table></div>
     </div>
-    <p className="attendance-disclaimer">Review actions preserve the audit trail. Recording OUT creates an administrator-correction event with the entered timestamp. Voiding IN marks the original event as void; it does not delete it.</p>
+    <div className="panel attendance-panel">
+      <div className="panel-heading"><div><h2>Stale sessions without a pending scan</h2><p>These sessions crossed the review threshold but do not yet have a new captured punch to classify.</p></div><span className="event-count">{staleWithoutPending.length} sessions</span></div>
+      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Employee</th><th>Original IN</th><th>Open for</th><th>Recent activity</th><th>Actions</th></tr></thead><tbody>
+        {staleWithoutPending.map(row=><tr key={row.id}>
+          <td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td><td>{row.started_at}</td><td><span className="attendance-status absent">{row.age_hours.toFixed(1)} hours</span></td>
+          <td>{row.recent_activity.length?row.recent_activity.map(x=><small key={x.id}>{x.event_type} · {x.occurred_at} · {x.source}</small>):'No later punch events'}</td>
+          <td><div className="review-actions"><button className="secondary-btn" onClick={()=>openStale(row,'record_out')}>Record missing OUT</button><button className="text-btn danger" onClick={()=>openStale(row,'void_in')}>Void IN</button></div></td>
+        </tr>)}
+        {!staleWithoutPending.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading stale sessions…':'No unreviewed stale sessions.'}</td></tr>}
+      </tbody></table></div>
+    </div>
+    <p className="attendance-disclaimer">Phase 16 approvals never guess an OUT time. Every decision requires a reason and is written to the company audit trail.</p>
+
+    {pendingDialog&&<Modal
+      title={pendingDialog.action==='close_previous_and_start_new'?'Close previous session and start new day':'Use captured scan as previous OUT'}
+      subtitle={`${pendingDialog.row.full_name} · ${pendingDialog.row.employee_code}`}
+      onClose={()=>!saving&&setPendingDialog(null)}
+    >
+      <form className="dialog-form" onSubmit={submitPending}>
+        <div className="dialog-info"><span>Original IN</span><strong>{pendingDialog.row.session_started_at}</strong></div>
+        <div className="dialog-info"><span>New scan captured (locked by server)</span><strong>{pendingDialog.row.captured_at}</strong></div>
+        {pendingDialog.action==='close_previous_and_start_new'
+          ? <label>Actual missing OUT date and time<input type="datetime-local" required value={previousOutAt} onChange={e=>setPreviousOutAt(e.target.value)}/><small>The captured scan will automatically become the next day's IN at its original timestamp.</small></label>
+          : <div className="notice warning-notice"><Clock3 size={16}/><span>The captured scan time itself will be recorded as the previous session's OUT. No new IN will be created.</span></div>}
+        <label>Approval reason<textarea rows={3} minLength={5} required value={pendingReason} onChange={e=>setPendingReason(e.target.value)} placeholder="Record the employee's explanation and your approval reason."/></label>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setPendingDialog(null)} disabled={saving}>Cancel</button><button className="primary-btn" disabled={saving}>{saving?'Saving approval…':'Approve and apply'}</button></div>
+      </form>
+    </Modal>}
+
+    {staleDialog&&<Modal
+      title={staleDialog.action==='record_out'?'Record missed OUT':'Void erroneous IN'}
+      subtitle={`${staleDialog.row.full_name} · ${staleDialog.row.employee_code}`}
+      onClose={()=>!saving&&setStaleDialog(null)}
+    >
+      <form className="dialog-form" onSubmit={submitStale}>
+        <div className="dialog-info"><span>Original IN</span><strong>{staleDialog.row.started_at}</strong></div>
+        {staleDialog.action==='record_out'
+          ? <label>Actual OUT date and time<input type="datetime-local" required value={staleOutAt} onChange={e=>setStaleOutAt(e.target.value)}/></label>
+          : <label className="check-field"><input type="checkbox" checked={confirmVoid} onChange={e=>setConfirmVoid(e.target.checked)}/> I confirm this original IN punch is erroneous.</label>}
+        <label>Reason<textarea rows={3} required minLength={5} value={staleReason} onChange={e=>setStaleReason(e.target.value)} placeholder="Required audit reason"/></label>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setStaleDialog(null)} disabled={saving}>Cancel</button><button className="primary-btn" disabled={saving}>{saving?'Saving…':'Save review decision'}</button></div>
+      </form>
+    </Modal>}
   </section>
 }
 
