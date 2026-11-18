@@ -246,8 +246,10 @@ export const attendanceApi = {
 
   autoPunch: (payload: { employee_id:number; confidence:number; punch_token:string }) =>
     request<{
-      message:string; event_id:number; employee_id:number; employee_code:string;
-      full_name:string; event_type:'IN'|'OUT'; occurred_at:string; next_punch:'IN'|'OUT';
+      status?:'pending_admin_review'|'recorded';
+      message:string; event_id?:number; employee_id:number; employee_code:string;
+      full_name:string; event_type?:'IN'|'OUT'; occurred_at:string; observed_at?:string;
+      pending_punch_id?:number; next_punch?:'IN'|'OUT';
     }>('/api/attendance/auto-punch', {
       method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
     }),
@@ -408,6 +410,24 @@ export const adminApi = {
 
   audit: () =>
     request<AuditEntry[]>('/api/admin/audit?limit=200'),
+
+  pendingPunches: () => request<{
+    count:number; pending_punches:{
+      id:number;employee_id:number;employee_code:string;full_name:string;
+      captured_at:string;confidence:number;source:string;session_id:number;
+      session_started_at:string;session_age_hours:number;
+    }[];
+  }>('/api/admin/attendance/pending-punches'),
+
+  resolvePendingPunch: (id:number,payload:{
+    action:'close_previous_and_start_new'|'use_pending_as_previous_out';
+    previous_out_at?:string;reason:string;
+  }) => request<{
+    message:string;pending_punch_id:number;action:string;captured_at:string;
+    previous_out_at:string;new_in_at:string|null;
+  }>(`/api/admin/attendance/pending-punches/${id}/resolve`,{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),
+  }),
 
   staleSessions: () => request<{
     count:number; threshold_hours:number; sessions: {
