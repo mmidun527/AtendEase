@@ -204,10 +204,10 @@ def test_second_scan_cannot_create_a_second_pending_approval():
     first = capture_stale_punch(db, employee, first_token)
 
     second_token = add_grant(db, employee)
-    with pytest.raises(HTTPException) as error:
-        capture_stale_punch(db, employee, second_token)
+    second = capture_stale_punch(db, employee, second_token)
 
-    assert error.value.status_code == 409
+    assert second["status"] == "pending_admin_review"
+    assert second["pending_punch_id"] == first["pending_punch_id"]
     assert db.query(models.PendingAttendancePunch).filter_by(status="pending_admin_review").count() == 1
     db.close()
 
