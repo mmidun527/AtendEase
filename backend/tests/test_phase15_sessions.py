@@ -287,16 +287,15 @@ def test_auto_punch_endpoint_derives_in_then_out_from_server_session(monkeypatch
     db.close()
 
 
-def test_auto_punch_refuses_stale_session_and_does_not_create_out():
+def test_auto_punch_stale_session_persists_scan_for_admin_approval():
     import hashlib
     import secrets
     from types import SimpleNamespace
-    from fastapi import HTTPException
     from app import main as api_main
+    from app.attendance_service import now_ist_naive
 
     db = make_db()
     _, employee, _ = company_employee(db)
-    from app.attendance_service import now_ist_naive
     old_in = now_ist_naive() - timedelta(hours=21)
     in_event = add_punch(db, employee, "IN", old_in)
     db.add(models.AttendanceSession(
@@ -312,13 +311,15 @@ def test_auto_punch_refuses_stale_session_and_does_not_create_out():
     ))
     db.commit()
 
-    with pytest.raises(HTTPException) as stale:
-        api_main.create_automatic_attendance_punch(
-            api_main.AutoPunchPayload(employee_id=employee.id, confidence=0.9, punch_token=token),
-            db, SimpleNamespace(username="test-admin"),
-        )
-    assert stale.value.status_code == 409
+    result = api_main.create_automatic_attendance_punch(
+        api_main.AutoPunchPayload(employee_id=employee.id, confidence=0.9, punch_token=token),
+        db, SimpleNamespace(username="test-admin"),
+    )
+    pending = db.query(models.PendingAttendancePunch).one()
     session = db.query(models.AttendanceSession).filter_by(in_event_id=in_event.id).one()
+    assert result["status"] == "pending_admin_review"
+    assert pending.id == result["pending_punch_id"]
+    assert pending.captured_at.isoformat(sep=" ", timespec="seconds") == result["observed_at"]
     assert session.status == "stale_pending_review"
     assert session.out_event_id is None
     assert db.query(models.PunchEvent).filter(models.PunchEvent.employee_id == employee.id).count() == 1
