@@ -604,6 +604,10 @@ function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
   const [maxEmployees,setMaxEmployees]=useState('25')
   const [maxAdmins,setMaxAdmins]=useState('2')
   const [storage,setStorage]=useState('250')
+  const [companyDialog,setCompanyDialog]=useState<{company:DeveloperCompany;kind:'rename'|'expiry'}|null>(null)
+  const [companyDialogValue,setCompanyDialogValue]=useState('')
+  const [companyConfirm,setCompanyConfirm]=useState<DeveloperCompany|null>(null)
+  const [savingCompany,setSavingCompany]=useState(false)
   const tabs:('Overview'|'Companies'|'Plans'|'Audit'|'System')[]=['Overview','Companies','Plans','Audit','System']
   async function loadAll(){
     setLoading(true);setError('')
@@ -614,28 +618,49 @@ function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
   const companies=(data?.companies||[]).filter(c=>(c.company_name+' '+c.company_id).toLowerCase().includes(search.toLowerCase()))
   const bytes=(n:number)=>n<1048576?`${(n/1024).toFixed(1)} KB`:`${(n/1048576).toFixed(1)} MB`
   async function status(c:DeveloperCompany){
-    const active=!c.is_active
-    if(!window.confirm(`${active?'Activate':'Suspend'} ${c.company_name}? ${active?'Company access will be restored.':'Company accounts will be blocked at login and API authentication.'}`))return
-    try{await developerApi.updateCompany(c.company_id,{is_active:active});setNotice(`Company ${active?'activated':'suspended'}.`);await loadAll()}
-    catch(e){setError(e instanceof Error?e.message:'Could not update company')}
+    setCompanyConfirm(c)
   }
-  async function rename(c:DeveloperCompany){
-    const name=window.prompt('Company name:',c.company_name)
-    if(name===null||!name.trim()||name.trim()===c.company_name)return
-    try{await developerApi.updateCompany(c.company_id,{name:name.trim()});setNotice('Company name updated.');await loadAll()}
-    catch(e){setError(e instanceof Error?e.message:'Could not rename company')}
+  async function confirmCompanyStatus(){
+    if(!companyConfirm)return
+    const c=companyConfirm
+    const active=!c.is_active
+    try{
+      await developerApi.updateCompany(c.company_id,{is_active:active})
+      setCompanyConfirm(null)
+      setNotice(`Company ${active?'activated':'suspended'}.`)
+      await loadAll()
+    }catch(e){setError(e instanceof Error?e.message:'Could not update company')}
+  }
+  function rename(c:DeveloperCompany){
+    setCompanyDialog({company:c,kind:'rename'})
+    setCompanyDialogValue(c.company_name)
   }
   async function assignPlan(c:DeveloperCompany,value:string){
     try{await developerApi.updateCompany(c.company_id,{plan_id:value?Number(value):null});setNotice('Subscription limits updated.');await loadAll()}
     catch(e){setError(e instanceof Error?e.message:'Could not assign plan')}
   }
-  async function setExpiry(c:DeveloperCompany){
+  function setExpiry(c:DeveloperCompany){
     const current=c.subscription_expires_at?new Date(c.subscription_expires_at).toISOString().slice(0,10):''
-    const value=window.prompt('Subscription expiry date (YYYY-MM-DD). Leave blank for no expiry:',current)
-    if(value===null)return
-    if(value.trim()&&!/^\\d{4}-\\d{2}-\\d{2}$/.test(value.trim())){setError('Enter expiry as YYYY-MM-DD or leave blank.');return}
-    try{await developerApi.updateCompany(c.company_id,{subscription_expires_at:value.trim()?value.trim()+'T23:59:59':null});setNotice('Subscription expiry updated.');await loadAll()}
-    catch(e){setError(e instanceof Error?e.message:'Could not update subscription expiry')}
+    setCompanyDialog({company:c,kind:'expiry'})
+    setCompanyDialogValue(current)
+  }
+  async function saveCompanyDialog(e:FormEvent){
+    e.preventDefault()
+    if(!companyDialog)return
+    const {company,kind}=companyDialog
+    if(kind==='rename'&&!companyDialogValue.trim()){setError('Company name is required.');return}
+    if(kind==='expiry'&&companyDialogValue&&!/^\\d{4}-\\d{2}-\\d{2}$/.test(companyDialogValue)){setError('Enter the date as YYYY-MM-DD.');return}
+    setSavingCompany(true);setError('')
+    try{
+      const payload=kind==='rename'
+        ? {name:companyDialogValue.trim()}
+        : {subscription_expires_at:companyDialogValue?companyDialogValue+'T23:59:59':null}
+      await developerApi.updateCompany(company.company_id,payload)
+      setCompanyDialog(null)
+      setNotice(kind==='rename'?'Company name updated.':'Subscription expiry updated.')
+      await loadAll()
+    }catch(e){setError(e instanceof Error?e.message:'Could not update company')}
+    finally{setSavingCompany(false)}
   }
   async function savePlan(e:FormEvent){
     e.preventDefault();setError('');setNotice('')
@@ -663,8 +688,26 @@ function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
       </form></div><div className="dev-panel"><h2>Subscription plans</h2><div className="dev-table"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Annual</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>{plans.map(p=><tr key={p.id}><td><strong>{p.name}</strong></td><td>₹{p.monthly_price.toLocaleString('en-IN')}</td><td>₹{p.annual_price.toLocaleString('en-IN')}</td><td>{p.max_employees}</td><td>{p.max_admins}</td><td>{p.storage_limit_mb} MB</td><td><span className={`dev-pill ${p.is_active?'':'off'}`}>{p.is_active?'Active':'Disabled'}</span></td><td><button className="secondary-btn" onClick={()=>togglePlan(p)}>{p.is_active?'Disable':'Enable'}</button></td></tr>)}</tbody></table></div></div></>}
       {tab==='Audit'&&<div className="dev-panel"><h2>Developer audit log</h2><p className="dev-muted">Authentication outcomes and developer changes to company and plan configuration.</p><div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>{audit.map(x=><tr key={x.id}><td>{new Date(x.created_at).toLocaleString()}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td><small>{x.details||'—'}</small></td></tr>)}</tbody></table></div>{!audit.length&&<p className="dev-muted">No developer audit events yet.</p>}</div>}
       {tab==='System'&&<div className="dev-grid"><div className="dev-panel"><h2>Service health</h2>{[['API',system?.api],['Database',system?.database],['Version',system?.app_version],['Database engine',system?.database_dialect],['Python',system?.python_version],['Private storage path',system?.private_storage_path_exists?'Available':'Missing'],['YuNet model',system?.face_models?.yunet?'Available':'Missing'],['SFace model',system?.face_models?.sface?'Available':'Missing']].map(([k,v])=><div className="system-line" key={String(k)}><span>{k}</span><strong>{v??'—'}</strong></div>)}</div><div className="dev-panel"><h2>Disk usage</h2><p className="dev-muted">Filesystem metrics for private data volume or app directory.</p><strong>{system?.disk?.free_bytes?bytes(system.disk.free_bytes)+' free':'—'}</strong><div className="dev-pre">{system?.disk?JSON.stringify(system.disk,null,2):'No disk data available'}</div></div></div>}
-      <div className="dev-footer">AttendEase · Developer console · Phase 15</div>
+      <div className="dev-footer">AttendEase · Developer console · Phase 16</div>
     </main>
+    {companyDialog&&<Modal title={companyDialog.kind==='rename'?'Rename company':'Set subscription expiry'} subtitle={companyDialog.company.company_name} onClose={()=>!savingCompany&&setCompanyDialog(null)}>
+      <form className="dialog-form" onSubmit={saveCompanyDialog}>
+        <label>{companyDialog.kind==='rename'?'Company name':'Expiry date'}
+          <input
+            type={companyDialog.kind==='rename'?'text':'date'}
+            value={companyDialogValue}
+            onChange={e=>setCompanyDialogValue(e.target.value)}
+            required={companyDialog.kind==='rename'}
+          />
+        </label>
+        {companyDialog.kind==='expiry'&&<p className="field-hint">Leave the date empty to remove the expiry. Otherwise, access remains valid through the selected local date.</p>}
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setCompanyDialog(null)} disabled={savingCompany}>Cancel</button><button className="primary-btn" disabled={savingCompany}>{savingCompany?'Saving…':'Save changes'}</button></div>
+      </form>
+    </Modal>}
+    {companyConfirm&&<Modal title={companyConfirm.is_active?'Suspend company?':'Activate company?'} subtitle={companyConfirm.company_name} onClose={()=>setCompanyConfirm(null)}>
+      <p className="dialog-copy">{companyConfirm.is_active?'All company users will be blocked from signing in until the workspace is reactivated. Existing attendance history will be retained.':'Company users will be allowed to sign in again, subject to subscription expiry and limits.'}</p>
+      <div className="form-actions"><button className="secondary-btn" onClick={()=>setCompanyConfirm(null)}>Cancel</button><button className="primary-btn danger-btn" onClick={confirmCompanyStatus}>{companyConfirm.is_active?'Suspend workspace':'Activate workspace'}</button></div>
+    </Modal>}
   </div>
 }
 
