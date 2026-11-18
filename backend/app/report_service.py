@@ -37,7 +37,7 @@ def build_monthly_report(db: Session, year: int, month: int):
             "incomplete_days": sum(1 for x in day_rows if x["open_session"]),
             "total_worked_minutes": sum(x["total_minutes"] for x in day_rows),
             "total_worked_hours": round(sum(x["total_minutes"] for x in day_rows) / 60, 2),
-            "total_extra_minutes": sum(x["extra_minutes"] for x in day_rows),
+            "total_extra_minutes": sum(max(0, x["extra_minutes"]) for x in day_rows),
             "total_ot_hours": round(sum(x["ot_hours"] for x in day_rows), 2),
         })
     return {

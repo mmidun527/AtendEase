@@ -97,6 +97,10 @@ function AttendancePage() {
   const [loading,setLoading]=useState(false)
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
+  const [editingEvent,setEditingEvent]=useState<PunchEvent|null>(null)
+  const [editEventTime,setEditEventTime]=useState('')
+  const [editReason,setEditReason]=useState('')
+  const [savingCorrection,setSavingCorrection]=useState(false)
   async function load() {
     setLoading(true);setError('')
     try {
@@ -106,6 +110,27 @@ function AttendancePage() {
     finally {setLoading(false)}
   }
   useEffect(()=>{load()},[selectedDate])
+  function openCorrection(event:PunchEvent){
+    setEditingEvent(event)
+    setEditEventTime(event.occurred_at.replace(' ','T').slice(0,16))
+    setEditReason('')
+    setError('')
+  }
+  async function saveCorrection(e:FormEvent){
+    e.preventDefault()
+    if(!editingEvent)return
+    if(!editEventTime||editReason.trim().length<5){setError('Enter the corrected time and a reason of at least 5 characters.');return}
+    setSavingCorrection(true);setError('')
+    try{
+      await adminApi.correctEvent(editingEvent.id,{
+        event_type:editingEvent.event_type,
+        occurred_at:editEventTime+':00',
+        reason:editReason.trim(),
+      })
+      setEditingEvent(null);setNotice('Punch time corrected and audit entry recorded.');await load()
+    }catch(e){setError(e instanceof Error?e.message:'Correction failed')}
+    finally{setSavingCorrection(false)}
+  }
   const mins=(n:number)=>`${Math.floor(n/60)}h ${String(n%60).padStart(2,'0')}m`
   return <section>
     <div className="page-heading"><div><div className="eyebrow">TIME & ATTENDANCE</div><h1>Daily attendance</h1><p>Employee punches, completed hours and preliminary overtime calculation.</p></div><input className="date-input" type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)}/></div>
@@ -127,21 +152,20 @@ function AttendancePage() {
     <div className="panel attendance-panel events-panel">
       <div className="panel-heading"><div><h2>Punch log</h2><p>Server-recorded events for {selectedDate}</p></div><span className="event-count">{events.length} events</span></div>
       <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Time</th><th>Employee</th><th>Event</th><th>Match score</th><th>Source</th><th>Admin</th></tr></thead><tbody>
-        {events.map(event=><tr key={event.id}><td>{event.occurred_at.slice(11,19)}</td><td><strong>{event.full_name}</strong><small>{event.employee_code}</small></td><td><span className={`punch-pill ${event.is_voided?'out':event.event_type.toLowerCase()}`}>{event.is_voided?`VOIDED ${event.event_type}`:event.event_type}</span></td><td>{event.confidence===null?'—':`${(event.confidence*100).toFixed(1)}%`}</td><td>{event.source}</td><td>{event.is_voided?'—':<button className="text-action" onClick={async()=>{
-          const local=event.occurred_at.replace(' ','T').slice(0,16)
-          const nextType=window.prompt('Correct event type (IN or OUT):',event.event_type)
-          if(nextType!=='IN'&&nextType!=='OUT')return
-          const nextTime=window.prompt('Correct local date/time (YYYY-MM-DDTHH:mm):',local)
-          if(!nextTime)return
-          const reason=window.prompt('Required reason for correction:')
-          if(!reason||reason.trim().length<5){window.alert('Please provide a meaningful reason (at least 5 characters).');return}
-          try{await adminApi.correctEvent(event.id,{event_type:nextType,occurred_at:nextTime+':00',reason});setNotice('Punch corrected.');await load()}
-          catch(e){setError(e instanceof Error?e.message:'Correction failed')}
-        }}>Correct</button>}</td></tr>)}
+        {events.map(event=><tr key={event.id}><td>{event.occurred_at.slice(11,19)}</td><td><strong>{event.full_name}</strong><small>{event.employee_code}</small></td><td><span className={`punch-pill ${event.is_voided?'out':event.event_type.toLowerCase()}`}>{event.is_voided?`VOIDED ${event.event_type}`:event.event_type}</span></td><td>{event.confidence===null?'—':`${(event.confidence*100).toFixed(1)}%`}</td><td>{event.source}</td><td>{event.is_voided?'—':<button className="text-action" onClick={()=>openCorrection(event)}>Edit time</button>}</td></tr>)}
         {events.length===0&&<tr><td colSpan={6} className="empty-cell">No punches recorded for this date.</td></tr>}
       </tbody></table></div>
     </div>
-    <p className="attendance-disclaimer">Calculation note: overtime currently means completed paired IN/OUT minutes above the required shift hours. The exact configured overtime formula and exception rules must be validated before payroll use.</p>
+    <p className="attendance-disclaimer">Open sessions show zero extra minutes until the OUT punch is confirmed. Closed sessions show signed extra minutes. Monthly Summary counts only positive daily extra minutes.</p>
+    {editingEvent&&<Modal title="Correct punch time" subtitle={`${editingEvent.full_name} · ${editingEvent.event_type} · ${editingEvent.employee_code}`} onClose={()=>!savingCorrection&&setEditingEvent(null)}>
+      <form className="dialog-form" onSubmit={saveCorrection}>
+        <div className="dialog-info"><span>Original timestamp</span><strong>{editingEvent.occurred_at}</strong></div>
+        <label>Correct local date and time<input type="datetime-local" value={editEventTime} onChange={e=>setEditEventTime(e.target.value)} required/></label>
+        <label>Reason<textarea value={editReason} onChange={e=>setEditReason(e.target.value)} minLength={5} rows={3} required placeholder="Explain why this timestamp needs correction."/></label>
+        <p className="field-hint">The IN/OUT type is retained to protect the attendance session link. Use Pending Punch Review for stale-session decisions.</p>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setEditingEvent(null)} disabled={savingCorrection}>Cancel</button><button className="primary-btn" disabled={savingCorrection}>{savingCorrection?'Saving…':'Save correction'}</button></div>
+      </form>
+    </Modal>}
   </section>
 }
 
@@ -404,11 +428,23 @@ function FaceTerminal() {
               })
               lockEmployeeId = verified.employee_id
               absenceSince = null
-              setLastPunch({type:result.event_type,time:result.occurred_at})
               setEmployee({name:result.full_name,code:result.employee_code})
               setServiceState('locked')
-              setMessage(`${result.full_name}: ${result.event_type} successfully recorded.`)
-              speak(`${result.event_type} successfully recorded`)
+              if(result.status === 'pending_admin_review') {
+                setLastPunch(null)
+                const capturedAt = result.observed_at || ''
+                setMessage(`Punch captured at ${capturedAt}. Waiting for administrator approval.`)
+                speak('Your punch was captured and sent for administrator approval')
+              } else {
+                if(result.event_type && result.occurred_at) {
+                  setLastPunch({type:result.event_type,time:result.occurred_at})
+                  setMessage(`${result.full_name}: ${result.event_type} successfully recorded.`)
+                  speak(`${result.event_type} successfully recorded`)
+                } else {
+                  setLastPunch(null)
+                  setMessage(result.message || 'Attendance punch recorded.')
+                }
+              }
             } catch (error) {
               lockEmployeeId = verified.employee_id
               absenceSince = null
@@ -487,7 +523,7 @@ function FaceTerminal() {
     : serviceState === 'offline' ? 'OFFLINE' : 'STARTING'
 
   return <section>
-    <div className="page-heading"><div><div className="eyebrow">TOUCHLESS BIOMETRIC TERMINAL</div><h1>Automatic attendance</h1><p>Approach the camera. Recognition, session validation and IN/OUT recording happen automatically.</p></div><span className={`phase-pill ${serviceState==='offline'?'terminal-offline':''}`}>Phase 15</span></div>
+    <div className="page-heading"><div><div className="eyebrow">TOUCHLESS BIOMETRIC TERMINAL</div><h1>Automatic attendance</h1><p>Approach the camera. Recognition, session validation and IN/OUT recording happen automatically.</p></div><span className={`phase-pill ${serviceState==='offline'?'terminal-offline':''}`}>Phase 16</span></div>
     <div className="terminal-layout">
       <div className="panel terminal-camera">
         <div className="camera-frame terminal-video">
@@ -568,6 +604,10 @@ function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
   const [maxEmployees,setMaxEmployees]=useState('25')
   const [maxAdmins,setMaxAdmins]=useState('2')
   const [storage,setStorage]=useState('250')
+  const [companyDialog,setCompanyDialog]=useState<{company:DeveloperCompany;kind:'rename'|'expiry'}|null>(null)
+  const [companyDialogValue,setCompanyDialogValue]=useState('')
+  const [companyConfirm,setCompanyConfirm]=useState<DeveloperCompany|null>(null)
+  const [savingCompany,setSavingCompany]=useState(false)
   const tabs:('Overview'|'Companies'|'Plans'|'Audit'|'System')[]=['Overview','Companies','Plans','Audit','System']
   async function loadAll(){
     setLoading(true);setError('')
@@ -578,28 +618,49 @@ function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
   const companies=(data?.companies||[]).filter(c=>(c.company_name+' '+c.company_id).toLowerCase().includes(search.toLowerCase()))
   const bytes=(n:number)=>n<1048576?`${(n/1024).toFixed(1)} KB`:`${(n/1048576).toFixed(1)} MB`
   async function status(c:DeveloperCompany){
-    const active=!c.is_active
-    if(!window.confirm(`${active?'Activate':'Suspend'} ${c.company_name}? ${active?'Company access will be restored.':'Company accounts will be blocked at login and API authentication.'}`))return
-    try{await developerApi.updateCompany(c.company_id,{is_active:active});setNotice(`Company ${active?'activated':'suspended'}.`);await loadAll()}
-    catch(e){setError(e instanceof Error?e.message:'Could not update company')}
+    setCompanyConfirm(c)
   }
-  async function rename(c:DeveloperCompany){
-    const name=window.prompt('Company name:',c.company_name)
-    if(name===null||!name.trim()||name.trim()===c.company_name)return
-    try{await developerApi.updateCompany(c.company_id,{name:name.trim()});setNotice('Company name updated.');await loadAll()}
-    catch(e){setError(e instanceof Error?e.message:'Could not rename company')}
+  async function confirmCompanyStatus(){
+    if(!companyConfirm)return
+    const c=companyConfirm
+    const active=!c.is_active
+    try{
+      await developerApi.updateCompany(c.company_id,{is_active:active})
+      setCompanyConfirm(null)
+      setNotice(`Company ${active?'activated':'suspended'}.`)
+      await loadAll()
+    }catch(e){setError(e instanceof Error?e.message:'Could not update company')}
+  }
+  function rename(c:DeveloperCompany){
+    setCompanyDialog({company:c,kind:'rename'})
+    setCompanyDialogValue(c.company_name)
   }
   async function assignPlan(c:DeveloperCompany,value:string){
     try{await developerApi.updateCompany(c.company_id,{plan_id:value?Number(value):null});setNotice('Subscription limits updated.');await loadAll()}
     catch(e){setError(e instanceof Error?e.message:'Could not assign plan')}
   }
-  async function setExpiry(c:DeveloperCompany){
+  function setExpiry(c:DeveloperCompany){
     const current=c.subscription_expires_at?new Date(c.subscription_expires_at).toISOString().slice(0,10):''
-    const value=window.prompt('Subscription expiry date (YYYY-MM-DD). Leave blank for no expiry:',current)
-    if(value===null)return
-    if(value.trim()&&!/^\\d{4}-\\d{2}-\\d{2}$/.test(value.trim())){setError('Enter expiry as YYYY-MM-DD or leave blank.');return}
-    try{await developerApi.updateCompany(c.company_id,{subscription_expires_at:value.trim()?value.trim()+'T23:59:59':null});setNotice('Subscription expiry updated.');await loadAll()}
-    catch(e){setError(e instanceof Error?e.message:'Could not update subscription expiry')}
+    setCompanyDialog({company:c,kind:'expiry'})
+    setCompanyDialogValue(current)
+  }
+  async function saveCompanyDialog(e:FormEvent){
+    e.preventDefault()
+    if(!companyDialog)return
+    const {company,kind}=companyDialog
+    if(kind==='rename'&&!companyDialogValue.trim()){setError('Company name is required.');return}
+    if(kind==='expiry'&&companyDialogValue&&!/^\\d{4}-\\d{2}-\\d{2}$/.test(companyDialogValue)){setError('Enter the date as YYYY-MM-DD.');return}
+    setSavingCompany(true);setError('')
+    try{
+      const payload=kind==='rename'
+        ? {name:companyDialogValue.trim()}
+        : {subscription_expires_at:companyDialogValue?companyDialogValue+'T23:59:59':null}
+      await developerApi.updateCompany(company.company_id,payload)
+      setCompanyDialog(null)
+      setNotice(kind==='rename'?'Company name updated.':'Subscription expiry updated.')
+      await loadAll()
+    }catch(e){setError(e instanceof Error?e.message:'Could not update company')}
+    finally{setSavingCompany(false)}
   }
   async function savePlan(e:FormEvent){
     e.preventDefault();setError('');setNotice('')
@@ -613,7 +674,7 @@ function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
     catch(e){setError(e instanceof Error?e.message:'Could not update plan')}
   }
   return <div className="dev-shell">
-    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Developer console · Phase 15</small></div>{tabs.map(t=><button key={t} className={`dev-nav ${tab===t?'active':''}`} onClick={()=>setTab(t)}>{t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
+    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Developer console · Phase 16</small></div>{tabs.map(t=><button key={t} className={`dev-nav ${tab===t?'active':''}`} onClick={()=>setTab(t)}>{t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
     <main className="dev-main">
       <header className="dev-top"><span>Platform administration / {tab}</span><button className="secondary-btn" onClick={loadAll} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
       <div className="dev-title"><div className="eyebrow">ATTENDEASE PLATFORM OPERATIONS</div><h1>{tab==='Overview'?'Developer dashboard':tab}</h1><p>Manage tenant workspaces, subscriptions, usage and platform health.</p></div>
@@ -627,52 +688,178 @@ function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
       </form></div><div className="dev-panel"><h2>Subscription plans</h2><div className="dev-table"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Annual</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>{plans.map(p=><tr key={p.id}><td><strong>{p.name}</strong></td><td>₹{p.monthly_price.toLocaleString('en-IN')}</td><td>₹{p.annual_price.toLocaleString('en-IN')}</td><td>{p.max_employees}</td><td>{p.max_admins}</td><td>{p.storage_limit_mb} MB</td><td><span className={`dev-pill ${p.is_active?'':'off'}`}>{p.is_active?'Active':'Disabled'}</span></td><td><button className="secondary-btn" onClick={()=>togglePlan(p)}>{p.is_active?'Disable':'Enable'}</button></td></tr>)}</tbody></table></div></div></>}
       {tab==='Audit'&&<div className="dev-panel"><h2>Developer audit log</h2><p className="dev-muted">Authentication outcomes and developer changes to company and plan configuration.</p><div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>{audit.map(x=><tr key={x.id}><td>{new Date(x.created_at).toLocaleString()}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td><small>{x.details||'—'}</small></td></tr>)}</tbody></table></div>{!audit.length&&<p className="dev-muted">No developer audit events yet.</p>}</div>}
       {tab==='System'&&<div className="dev-grid"><div className="dev-panel"><h2>Service health</h2>{[['API',system?.api],['Database',system?.database],['Version',system?.app_version],['Database engine',system?.database_dialect],['Python',system?.python_version],['Private storage path',system?.private_storage_path_exists?'Available':'Missing'],['YuNet model',system?.face_models?.yunet?'Available':'Missing'],['SFace model',system?.face_models?.sface?'Available':'Missing']].map(([k,v])=><div className="system-line" key={String(k)}><span>{k}</span><strong>{v??'—'}</strong></div>)}</div><div className="dev-panel"><h2>Disk usage</h2><p className="dev-muted">Filesystem metrics for private data volume or app directory.</p><strong>{system?.disk?.free_bytes?bytes(system.disk.free_bytes)+' free':'—'}</strong><div className="dev-pre">{system?.disk?JSON.stringify(system.disk,null,2):'No disk data available'}</div></div></div>}
-      <div className="dev-footer">AttendEase · Developer console · Phase 15</div>
+      <div className="dev-footer">AttendEase · Developer console · Phase 16</div>
     </main>
+    {companyDialog&&<Modal title={companyDialog.kind==='rename'?'Rename company':'Set subscription expiry'} subtitle={companyDialog.company.company_name} onClose={()=>!savingCompany&&setCompanyDialog(null)}>
+      <form className="dialog-form" onSubmit={saveCompanyDialog}>
+        <label>{companyDialog.kind==='rename'?'Company name':'Expiry date'}
+          <input
+            type={companyDialog.kind==='rename'?'text':'date'}
+            value={companyDialogValue}
+            onChange={e=>setCompanyDialogValue(e.target.value)}
+            required={companyDialog.kind==='rename'}
+          />
+        </label>
+        {companyDialog.kind==='expiry'&&<p className="field-hint">Leave the date empty to remove the expiry. Otherwise, access remains valid through the selected local date.</p>}
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setCompanyDialog(null)} disabled={savingCompany}>Cancel</button><button className="primary-btn" disabled={savingCompany}>{savingCompany?'Saving…':'Save changes'}</button></div>
+      </form>
+    </Modal>}
+    {companyConfirm&&<Modal title={companyConfirm.is_active?'Suspend company?':'Activate company?'} subtitle={companyConfirm.company_name} onClose={()=>setCompanyConfirm(null)}>
+      <p className="dialog-copy">{companyConfirm.is_active?'All company users will be blocked from signing in until the workspace is reactivated. Existing attendance history will be retained.':'Company users will be allowed to sign in again, subject to subscription expiry and limits.'}</p>
+      <div className="form-actions"><button className="secondary-btn" onClick={()=>setCompanyConfirm(null)}>Cancel</button><button className="primary-btn danger-btn" onClick={confirmCompanyStatus}>{companyConfirm.is_active?'Suspend workspace':'Activate workspace'}</button></div>
+    </Modal>}
   </div>
 }
 
 function SessionReviewPage() {
-  const [rows,setRows]=useState<Awaited<ReturnType<typeof adminApi.staleSessions>>['sessions']>([])
+  type PendingRow = Awaited<ReturnType<typeof adminApi.pendingPunches>>['pending_punches'][number]
+  type StaleRow = Awaited<ReturnType<typeof adminApi.staleSessions>>['sessions'][number]
+  const [pendingRows,setPendingRows]=useState<PendingRow[]>([])
+  const [staleRows,setStaleRows]=useState<StaleRow[]>([])
   const [threshold,setThreshold]=useState(20)
   const [loading,setLoading]=useState(false)
+  const [saving,setSaving]=useState(false)
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
+  const [pendingDialog,setPendingDialog]=useState<{row:PendingRow;action:'close_previous_and_start_new'|'use_pending_as_previous_out'}|null>(null)
+  const [previousOutAt,setPreviousOutAt]=useState('')
+  const [pendingReason,setPendingReason]=useState('')
+  const [staleDialog,setStaleDialog]=useState<{row:StaleRow;action:'record_out'|'void_in'}|null>(null)
+  const [staleOutAt,setStaleOutAt]=useState('')
+  const [staleReason,setStaleReason]=useState('')
+  const [confirmVoid,setConfirmVoid]=useState(false)
+
   async function load(){
     setLoading(true);setError('')
-    try{const result=await adminApi.staleSessions();setRows(result.sessions);setThreshold(result.threshold_hours)}
-    catch(e){setError(e instanceof Error?e.message:'Could not load stale sessions')}
+    try{
+      const [pending,stale]=await Promise.all([adminApi.pendingPunches(),adminApi.staleSessions()])
+      setPendingRows(pending.pending_punches)
+      setStaleRows(stale.sessions)
+      setThreshold(stale.threshold_hours)
+    }catch(e){setError(e instanceof Error?e.message:'Could not load attendance review')}
     finally{setLoading(false)}
   }
   useEffect(()=>{load()},[])
-  async function recordOut(row:typeof rows[number]){
-    const now=new Date()
-    const localNow=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}T${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`
-    const stamp=window.prompt('Correct OUT time (YYYY-MM-DDTHH:mm):',localNow)
-    if(!stamp)return
-    const reason=window.prompt('Reason for correcting the missed OUT (required):')
-    if(!reason||reason.trim().length<5){setError('Please provide a meaningful reason of at least 5 characters.');return}
-    try{await adminApi.resolveStaleSession(row.id,{action:'record_out',occurred_at:stamp+':00',reason:reason.trim()});setNotice('Missing OUT recorded. Session resolved.');await load()}
-    catch(e){setError(e instanceof Error?e.message:'Could not resolve session')}
+
+  function openPending(row:PendingRow,action:'close_previous_and_start_new'|'use_pending_as_previous_out'){
+    setPreviousOutAt('')
+    setPendingReason('')
+    setPendingDialog({row,action})
   }
-  async function voidIn(row:typeof rows[number]){
-    if(!window.confirm(`Void the original IN punch for ${row.full_name}? The original record will be preserved with a void marker.`))return
-    const reason=window.prompt('Reason for voiding this IN punch (required):')
-    if(!reason||reason.trim().length<5){setError('Please provide a meaningful reason of at least 5 characters.');return}
-    try{await adminApi.resolveStaleSession(row.id,{action:'void_in',reason:reason.trim()});setNotice('Erroneous IN marked void. Session resolved.');await load()}
-    catch(e){setError(e instanceof Error?e.message:'Could not void session')}
+  async function submitPending(e:FormEvent){
+    e.preventDefault()
+    if(!pendingDialog)return
+    if(!pendingReason.trim()||pendingReason.trim().length<5){setError('Enter an approval reason of at least 5 characters.');return}
+    if(pendingDialog.action==='close_previous_and_start_new'&&!previousOutAt){setError('Enter the actual previous session OUT time.');return}
+    setSaving(true);setError('')
+    try{
+      await adminApi.resolvePendingPunch(pendingDialog.row.id,{
+        action:pendingDialog.action,
+        previous_out_at:pendingDialog.action==='close_previous_and_start_new'?previousOutAt+':00':undefined,
+        reason:pendingReason.trim(),
+      })
+      setPendingDialog(null)
+      setNotice(pendingDialog.action==='close_previous_and_start_new'
+        ? 'Previous session closed. Captured punch has been recorded as the next IN.'
+        : 'Captured punch has been recorded as the previous session OUT.')
+      await load()
+    }catch(e){setError(e instanceof Error?e.message:'Could not approve pending punch')}
+    finally{setSaving(false)}
   }
-  return <section>
-    <div className="page-heading"><div><div className="eyebrow">ATTENDANCE EXCEPTIONS</div><h1>Session review</h1><p>Review open sessions older than {threshold} hours. The system never invents a missing OUT timestamp.</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
-    {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
-    <div className="attendance-stats"><div className="attendance-stat"><span>Sessions requiring review</span><strong>{rows.length}</strong></div><div className="attendance-stat"><span>Stale threshold</span><strong>{threshold}h</strong></div></div>
-    <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Unresolved open sessions</h2><p>Resolve a missing OUT with its actual time, or void an erroneous IN. Both actions require an audit reason.</p></div></div>
-      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Employee</th><th>Original IN</th><th>Open for</th><th>Subsequent activity</th><th>Actions</th></tr></thead><tbody>
-        {rows.map(row=><tr key={row.id}><td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td><td>{row.started_at}</td><td><span className="attendance-status absent">{row.age_hours.toFixed(1)} hours</span></td><td>{row.recent_activity.length?row.recent_activity.map(x=><small key={x.id}>{x.event_type} · {x.occurred_at} · {x.source}</small>):'No later punch events'}</td><td><div className="dev-actions"><button className="small-btn" onClick={()=>recordOut(row)}>Record missing OUT</button><button className="text-btn" onClick={()=>voidIn(row)}>Void IN</button></div></td></tr>)}
-        {!rows.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading stale sessions…':'No sessions currently require review.'}</td></tr>}
+
+  function openStale(row:StaleRow,action:'record_out'|'void_in'){
+    setStaleOutAt('')
+    setStaleReason('')
+    setConfirmVoid(false)
+    setStaleDialog({row,action})
+  }
+  async function submitStale(e:FormEvent){
+    e.preventDefault()
+    if(!staleDialog)return
+    if(!staleReason.trim()||staleReason.trim().length<5){setError('Enter a review reason of at least 5 characters.');return}
+    if(staleDialog.action==='record_out'&&!staleOutAt){setError('Enter the actual missing OUT time.');return}
+    if(staleDialog.action==='void_in'&&!confirmVoid){setError('Confirm that this IN punch is incorrect before voiding it.');return}
+    setSaving(true);setError('')
+    try{
+      await adminApi.resolveStaleSession(staleDialog.row.id,{
+        action:staleDialog.action,
+        occurred_at:staleDialog.action==='record_out'?staleOutAt+':00':undefined,
+        reason:staleReason.trim(),
+      })
+      setStaleDialog(null)
+      setNotice(staleDialog.action==='record_out'?'Missing OUT recorded.':'Original IN marked void.')
+      await load()
+    }catch(e){setError(e instanceof Error?e.message:'Could not resolve session')}
+    finally{setSaving(false)}
+  }
+
+  const staleWithoutPending=staleRows.filter(row=>!pendingRows.some(p=>p.session_id===row.id))
+  return <section className="page-stack">
+    <div className="page-heading"><div><div className="eyebrow">ATTENDANCE EXCEPTIONS</div><h1>Pending punch review</h1><p>Approve late punches using the actual recorded scan time. Choose how the captured time should be applied to the attendance sessions.</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
+    {error&&<div className="notice error-notice"><AlertCircle size={16}/><span>{error}</span></div>}
+    {notice&&<div className="notice success-notice"><CheckCircle2 size={16}/><span>{notice}</span></div>}
+    <div className="stats-grid">
+      <Stat icon={<AlertCircle size={20}/>} label="Pending punch approvals" value={String(pendingRows.length)} note="New scans waiting for Admin" tone="amber"/>
+      <Stat icon={<Clock3 size={20}/>} label="Stale sessions" value={String(staleRows.length)} note={`Review threshold: ${threshold} hours`} tone="violet"/>
+    </div>
+    <div className="panel attendance-panel">
+      <div className="panel-heading"><div><h2>New punches awaiting approval</h2><p>Each captured scan stores its original timestamp. It is not added to attendance totals until you approve it.</p></div><span className="event-count">{pendingRows.length} pending</span></div>
+      <div className="table-wrap"><table className="attendance-table review-table"><thead><tr><th>Employee</th><th>Original IN</th><th>Scan captured at</th><th>Open session age</th><th>Actions</th></tr></thead><tbody>
+        {pendingRows.map(row=><tr key={row.id}>
+          <td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td>
+          <td>{row.session_started_at}</td><td><strong>{row.captured_at}</strong><small>Recognition: {(row.confidence*100).toFixed(1)}%</small></td>
+          <td><span className="attendance-status absent">{row.session_age_hours.toFixed(1)} hours</span></td>
+          <td><div className="review-actions">
+            <button className="primary-btn" onClick={()=>openPending(row,'close_previous_and_start_new')}>Enter missed OUT + start new day</button>
+            <button className="secondary-btn" onClick={()=>openPending(row,'use_pending_as_previous_out')}>Use captured time as previous OUT</button>
+          </div></td>
+        </tr>)}
+        {!pendingRows.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading pending punches…':'No new punches are waiting for approval.'}</td></tr>}
       </tbody></table></div>
     </div>
-    <p className="attendance-disclaimer">Review actions preserve the audit trail. Recording OUT creates an administrator-correction event with the entered timestamp. Voiding IN marks the original event as void; it does not delete it.</p>
+    <div className="panel attendance-panel">
+      <div className="panel-heading"><div><h2>Stale sessions without a pending scan</h2><p>These sessions crossed the review threshold but do not yet have a new captured punch to classify.</p></div><span className="event-count">{staleWithoutPending.length} sessions</span></div>
+      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Employee</th><th>Original IN</th><th>Open for</th><th>Recent activity</th><th>Actions</th></tr></thead><tbody>
+        {staleWithoutPending.map(row=><tr key={row.id}>
+          <td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td><td>{row.started_at}</td><td><span className="attendance-status absent">{row.age_hours.toFixed(1)} hours</span></td>
+          <td>{row.recent_activity.length?row.recent_activity.map(x=><small key={x.id}>{x.event_type} · {x.occurred_at} · {x.source}</small>):'No later punch events'}</td>
+          <td><div className="review-actions"><button className="secondary-btn" onClick={()=>openStale(row,'record_out')}>Record missing OUT</button><button className="text-btn danger" onClick={()=>openStale(row,'void_in')}>Void IN</button></div></td>
+        </tr>)}
+        {!staleWithoutPending.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading stale sessions…':'No unreviewed stale sessions.'}</td></tr>}
+      </tbody></table></div>
+    </div>
+    <p className="attendance-disclaimer">Phase 16 approvals never guess an OUT time. Every decision requires a reason and is written to the company audit trail.</p>
+
+    {pendingDialog&&<Modal
+      title={pendingDialog.action==='close_previous_and_start_new'?'Close previous session and start new day':'Use captured scan as previous OUT'}
+      subtitle={`${pendingDialog.row.full_name} · ${pendingDialog.row.employee_code}`}
+      onClose={()=>!saving&&setPendingDialog(null)}
+    >
+      <form className="dialog-form" onSubmit={submitPending}>
+        <div className="dialog-info"><span>Original IN</span><strong>{pendingDialog.row.session_started_at}</strong></div>
+        <div className="dialog-info"><span>New scan captured (locked by server)</span><strong>{pendingDialog.row.captured_at}</strong></div>
+        {pendingDialog.action==='close_previous_and_start_new'
+          ? <label>Actual missing OUT date and time<input type="datetime-local" required value={previousOutAt} onChange={e=>setPreviousOutAt(e.target.value)}/><small>The captured scan will automatically become the next day's IN at its original timestamp.</small></label>
+          : <div className="notice warning-notice"><Clock3 size={16}/><span>The captured scan time itself will be recorded as the previous session's OUT. No new IN will be created.</span></div>}
+        <label>Approval reason<textarea rows={3} minLength={5} required value={pendingReason} onChange={e=>setPendingReason(e.target.value)} placeholder="Record the employee's explanation and your approval reason."/></label>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setPendingDialog(null)} disabled={saving}>Cancel</button><button className="primary-btn" disabled={saving}>{saving?'Saving approval…':'Approve and apply'}</button></div>
+      </form>
+    </Modal>}
+
+    {staleDialog&&<Modal
+      title={staleDialog.action==='record_out'?'Record missed OUT':'Void erroneous IN'}
+      subtitle={`${staleDialog.row.full_name} · ${staleDialog.row.employee_code}`}
+      onClose={()=>!saving&&setStaleDialog(null)}
+    >
+      <form className="dialog-form" onSubmit={submitStale}>
+        <div className="dialog-info"><span>Original IN</span><strong>{staleDialog.row.started_at}</strong></div>
+        {staleDialog.action==='record_out'
+          ? <label>Actual OUT date and time<input type="datetime-local" required value={staleOutAt} onChange={e=>setStaleOutAt(e.target.value)}/></label>
+          : <label className="check-field"><input type="checkbox" checked={confirmVoid} onChange={e=>setConfirmVoid(e.target.checked)}/> I confirm this original IN punch is erroneous.</label>}
+        <label>Reason<textarea rows={3} required minLength={5} value={staleReason} onChange={e=>setStaleReason(e.target.value)} placeholder="Required audit reason"/></label>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setStaleDialog(null)} disabled={saving}>Cancel</button><button className="primary-btn" disabled={saving}>{saving?'Saving…':'Save review decision'}</button></div>
+      </form>
+    </Modal>}
   </section>
 }
 
@@ -694,6 +881,7 @@ function AdminSettingsPage() {
   const [newPassword,setNewPassword]=useState('')
   const [newRole,setNewRole]=useState<'admin'|'terminal'>('terminal')
   const [accountNotice,setAccountNotice]=useState('')
+  const [removeCalendarEntry,setRemoveCalendarEntry]=useState<CalendarEntry|null>(null)
   const [year,monthNum]=month.split('-').map(Number)
   async function load() {
     setLoading(true);setError('')
@@ -708,8 +896,12 @@ function AdminSettingsPage() {
     catch(e){setError(e instanceof Error?e.message:'Could not save date')}
   }
   async function removeDay(id:number) {
-    if(!window.confirm('Remove this calendar entry?'))return
-    try{await adminApi.deleteCalendar(id);await load()}
+    const entry=days.find(x=>x.id===id)
+    if(entry)setRemoveCalendarEntry(entry)
+  }
+  async function confirmRemoveDay(){
+    if(!removeCalendarEntry)return
+    try{await adminApi.deleteCalendar(removeCalendarEntry.id);setRemoveCalendarEntry(null);setNotice('Calendar entry removed.');await load()}
     catch(e){setError(e instanceof Error?e.message:'Could not remove date')}
   }
   async function saveRules(e:FormEvent){e.preventDefault();if(!rules)return;setError('');setRuleNotice('');try{const saved=await settingsApi.save(rules);setRules(saved);setRuleNotice('Attendance and overtime settings saved.')}catch(e){setError(e instanceof Error?e.message:'Could not save rules')}}
@@ -759,6 +951,10 @@ function AdminSettingsPage() {
         {!audit.length&&<tr><td colSpan={5} className="empty-cell">No audit entries yet.</td></tr>}
       </tbody></table></div>
     </div>
+    {removeCalendarEntry&&<Modal title="Remove calendar entry?" subtitle={`${removeCalendarEntry.calendar_date} · ${removeCalendarEntry.title}`} onClose={()=>setRemoveCalendarEntry(null)}>
+      <p className="dialog-copy">This entry will be removed from the company attendance calendar. Historical punch records will not be deleted.</p>
+      <div className="form-actions"><button className="secondary-btn" onClick={()=>setRemoveCalendarEntry(null)}>Cancel</button><button className="primary-btn danger-btn" onClick={confirmRemoveDay}>Remove entry</button></div>
+    </Modal>}
   </section>
 }
 
@@ -775,15 +971,17 @@ function TestingPage({employees}:{employees:Employee[]}) {
   const [error,setError] = useState('')
   const [notice,setNotice] = useState('')
   const [busy,setBusy] = useState(false)
+  const [deleteCandidate,setDeleteCandidate] = useState<import('./api').TestingPunch|null>(null)
   const [vector,setVector] = useState('2026-11-02 17:00,IN\n2026-11-02 21:00,OUT\n2026-11-02 21:30,IN\n2026-11-03 09:00,OUT\n2026-11-04 00:30,IN\n2026-11-04 08:00,OUT\n2026-11-05 01:30,IN\n2026-11-05 08:30,OUT\n2026-11-05 23:00,IN\n2026-11-06 09:00,OUT\n2026-11-07 00:30,IN\n2026-11-07 09:30,OUT\n2026-11-09 08:30,IN\n2026-11-09 13:30,OUT\n2026-11-09 14:00,IN\n2026-11-09 18:00,OUT\n2026-11-10 09:00,IN\n2026-11-10 15:00,OUT')
   const [year,monthNum] = month.split('-').map(Number)
   async function load(){try{setRows(await adminApi.testingPunches(year,monthNum));setError('')}catch(e){setError(e instanceof Error?e.message:'Could not load test punches')}}
   useEffect(()=>{load()},[month])
   async function create(e:FormEvent){e.preventDefault();setBusy(true);setError('');setNotice('');try{await adminApi.createTestingPunch({employee_id:Number(employeeId),event_type:eventType,occurred_at:`${punchDate}T${punchTime}:00`});setNotice('Testing punch created.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not create punch')}finally{setBusy(false)}}
   async function importVector(){setBusy(true);setError('');setNotice('');try{const rows=vector.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map((line,i)=>{const [stamp,type]=line.split(',').map(v=>v.trim());if(!stamp||!['IN','OUT'].includes((type||'').toUpperCase()))throw new Error(`Line ${i+1}: use YYYY-MM-DD HH:MM,IN or OUT`);return {occurred_at:stamp.replace(' ','T')+(stamp.length===16?':00':''),event_type:type.toUpperCase() as 'IN'|'OUT'}});const result=await adminApi.bulkTestingPunches({employee_id:Number(employeeId),rows});setNotice(result.message);await load()}catch(e){setError(e instanceof Error?e.message:'Could not import vector')}finally{setBusy(false)}}
-  async function remove(id:number){if(!window.confirm('Delete this testing punch?'))return;try{await adminApi.deleteTestingPunch(id);setNotice('Testing punch deleted.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not delete test punch')}}
+  async function remove(id:number){const row=rows.find(x=>x.id===id);if(row)setDeleteCandidate(row)}
+  async function confirmRemove(){if(!deleteCandidate)return;try{await adminApi.deleteTestingPunch(deleteCandidate.id);setDeleteCandidate(null);setNotice('Testing punch deleted.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not delete test punch')}}
   return <section>
-    <div className="page-heading"><div><div className="eyebrow">TEMPORARY ADMIN TOOL</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div><span className="phase-pill">Phase 15</span></div>
+    <div className="page-heading"><div><div className="eyebrow">TEMPORARY ADMIN TOOL</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div><span className="phase-pill">Phase 16</span></div>
     {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
     <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Create test punch</h2><p>Select any employee, date, time and event type. This does not require face recognition.</p></div></div>
       <form className="calendar-form" onSubmit={create}>
@@ -802,6 +1000,11 @@ function TestingPage({employees}:{employees:Employee[]}) {
       </tbody></table></div>
     </div>
     <p className="attendance-disclaimer">Testing punches affect attendance summaries and exports just like other punch events. They are marked with source “testing” and can be deleted here. Do not use this page for live employee attendance.</p>
+    {deleteCandidate&&<Modal title="Delete testing punch?" subtitle={`${deleteCandidate.employee_code} · ${deleteCandidate.full_name}`} onClose={()=>setDeleteCandidate(null)}>
+      <div className="dialog-info"><span>Event</span><strong>{deleteCandidate.event_type} · {deleteCandidate.occurred_at}</strong></div>
+      <p className="dialog-copy">This removes only the temporary test punch. Real camera attendance events are not affected.</p>
+      <div className="form-actions"><button className="secondary-btn" onClick={()=>setDeleteCandidate(null)}>Cancel</button><button className="primary-btn danger-btn" onClick={confirmRemove}>Delete test punch</button></div>
+    </Modal>}
   </section>
 }
 
@@ -820,6 +1023,11 @@ function App() {
   const [employeeModal, setEmployeeModal] = useState(false)
   const [departmentModal, setDepartmentModal] = useState(false)
   const [cameraEmployee, setCameraEmployee] = useState<Employee | null>(null)
+  const [editingEmployee,setEditingEmployee]=useState<Employee|null>(null)
+  const [editEmployeeName,setEditEmployeeName]=useState('')
+  const [editEmployeeDepartment,setEditEmployeeDepartment]=useState('')
+  const [savingEmployeeEdit,setSavingEmployeeEdit]=useState(false)
+  const [confirmEmployee,setConfirmEmployee]=useState<Employee|null>(null)
   const [loading, setLoading] = useState(false)
 
   async function refresh() {
@@ -850,7 +1058,7 @@ function App() {
 
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
-  if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management · Phase 15</footer></main></div>
+  if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management · Phase 16</footer></main></div>
 
   async function saveEmployee(payload: { employee_code: string; full_name: string; department_id: number | null }) {
     setLoading(true)
@@ -877,15 +1085,41 @@ function App() {
   }
 
   async function toggleActive(employee: Employee) {
-    const action = employee.is_active ? 'deactivate' : 'reactivate'
-    if (!window.confirm(`${action[0].toUpperCase()}${action.slice(1)} ${employee.full_name}?`)) return
+    setConfirmEmployee(employee)
+  }
+  async function confirmToggleActive() {
+    if(!confirmEmployee)return
+    const employee=confirmEmployee
+    const action=employee.is_active?'deactivate':'reactivate'
     try {
-      await api.updateEmployee(employee.id, { is_active: !employee.is_active })
+      await api.updateEmployee(employee.id,{is_active:!employee.is_active})
+      setConfirmEmployee(null)
       setNotice(`Employee ${action}d.`)
       await refresh()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Update failed')
+    } catch(err) {
+      setError(err instanceof Error?err.message:'Update failed')
     }
+  }
+  function openEmployeeEdit(employee:Employee){
+    setEditingEmployee(employee)
+    setEditEmployeeName(employee.full_name)
+    setEditEmployeeDepartment(employee.department_id===null?'':String(employee.department_id))
+  }
+  async function saveEmployeeEdit(e:FormEvent){
+    e.preventDefault()
+    if(!editingEmployee)return
+    if(!editEmployeeName.trim()){setError('Employee name is required.');return}
+    setSavingEmployeeEdit(true)
+    try{
+      await api.updateEmployee(editingEmployee.id,{
+        full_name:editEmployeeName.trim(),
+        department_id:editEmployeeDepartment?Number(editEmployeeDepartment):null,
+      })
+      setEditingEmployee(null)
+      setNotice('Employee details updated.')
+      await refresh()
+    }catch(err){setError(err instanceof Error?err.message:'Could not update employee')}
+    finally{setSavingEmployeeEdit(false)}
   }
 
   return <div className="app-shell">
@@ -917,7 +1151,7 @@ function App() {
       </div>}
 
       {page === 'Overview' && <section>
-        <div className="welcome"><div><div className="eyebrow">ATTENDANCE MANAGEMENT</div><h1>Workspace overview</h1><p>Manage employees and prepare the attendance system.</p></div><div className="date-chip"><CalendarDays size={17}/> Phase 15 · Attendance punching</div></div>
+        <div className="welcome"><div><div className="eyebrow">ATTENDANCE MANAGEMENT</div><h1>Workspace overview</h1><p>Manage employees and prepare the attendance system.</p></div><div className="date-chip"><CalendarDays size={17}/> Phase 16 · Attendance punching</div></div>
         <div className="stats-grid">
           <Stat icon={<Users size={20}/>} label="Active employees" value={String(activeCount)} note="Registered employees" tone="blue"/>
           <Stat icon={<Building2 size={20}/>} label="Departments" value={String(departments.length)} note="Active departments" tone="green"/>
@@ -935,7 +1169,7 @@ function App() {
             <SystemLine label="Backend API" value={health?.status === 'ok' ? 'Healthy' : 'Disconnected'} ok={health?.status === 'ok'}/>
             <SystemLine label="Database" value={health?.database ?? 'Waiting'} ok={health?.database === 'connected'}/>
             <SystemLine label="Face recognition" value="YuNet + SFace" />
-            <SystemLine label="Attendance punching" value="Phase 15" />
+            <SystemLine label="Attendance punching" value="Phase 16" />
             <div className="system-foot"><ShieldCheck size={16}/> Enrollment images are stored privately and are not yet used for recognition.</div>
           </div>
         </div>
@@ -950,7 +1184,7 @@ function App() {
             <td>{departments.find(d => d.id === employee.department_id)?.name ?? '—'}</td>
             <td><span className={employee.enrollment_image_count ? 'tag-green' : 'tag-amber'}>{employee.enrollment_image_count} / 10 images</span></td>
             <td><span className={employee.is_active ? 'status-badge active' : 'status-badge inactive'}>{employee.is_active ? 'Active' : 'Inactive'}</span></td>
-            <td><div className="actions"><button className="small-btn" onClick={async()=>{const name=window.prompt('Employee name:',employee.full_name);if(name===null)return;const currentDepartment=departments.find(d=>d.id===employee.department_id);const departmentName=window.prompt('Department name (leave blank for none):',currentDepartment?.name||'');if(departmentName===null)return;const department=departments.find(d=>d.name.toLowerCase()===departmentName.trim().toLowerCase());if(departmentName.trim()&&!department){setError('Department not found. Create it first in Departments.');return}try{await api.updateEmployee(employee.id,{full_name:name,department_id:department?.id??null});setNotice('Employee details updated.');await refresh()}catch(err){setError(err instanceof Error?err.message:'Could not update employee')}}}>Edit details</button><button className="small-btn" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)}><Camera size={14}/> Capture face</button><button className="text-btn" onClick={() => toggleActive(employee)}>{employee.is_active ? 'Deactivate' : 'Reactivate'}</button></div></td>
+            <td><div className="actions"><button className="small-btn" onClick={()=>openEmployeeEdit(employee)}>Edit details</button><button className="small-btn" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)}><Camera size={14}/> Capture face</button><button className="text-btn" onClick={() => toggleActive(employee)}>{employee.is_active ? 'Deactivate' : 'Reactivate'}</button></div></td>
           </tr>)}
           {filtered.length === 0 && <tr><td colSpan={5} className="empty-cell">No employees found. Add the first employee to get started.</td></tr>}
         </tbody></table></div>
@@ -971,12 +1205,23 @@ function App() {
       {page === 'Session review' && <SessionReviewPage />}
       {page === 'Testing' && <TestingPage employees={employees.filter(e=>e.is_active)} />}
 
-      <footer>AttendEase · Employee Attendance Management · Phase 15</footer>
+      <footer>AttendEase · Employee Attendance Management · Phase 16</footer>
     </main>
 
     {employeeModal && <EmployeeModal departments={departments} loading={loading} onClose={() => setEmployeeModal(false)} onSave={saveEmployee}/>}
     {departmentModal && <DepartmentModal loading={loading} onClose={() => setDepartmentModal(false)} onSave={saveDepartment}/>}
     {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => setCameraEmployee(null)} onComplete={async () => { setCameraEmployee(null); setNotice('Face template created successfully. Employee is ready for recognition.'); await refresh() }}/>}
+    {editingEmployee&&<Modal title="Edit employee" subtitle={`${editingEmployee.employee_code} · Update employee details`} onClose={()=>!savingEmployeeEdit&&setEditingEmployee(null)}>
+      <form className="dialog-form" onSubmit={saveEmployeeEdit}>
+        <label>Employee name<input value={editEmployeeName} onChange={e=>setEditEmployeeName(e.target.value)} required maxLength={160}/></label>
+        <label>Department<select value={editEmployeeDepartment} onChange={e=>setEditEmployeeDepartment(e.target.value)}><option value="">Unassigned</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setEditingEmployee(null)} disabled={savingEmployeeEdit}>Cancel</button><button className="primary-btn" disabled={savingEmployeeEdit}>{savingEmployeeEdit?'Saving…':'Save employee'}</button></div>
+      </form>
+    </Modal>}
+    {confirmEmployee&&<Modal title={confirmEmployee.is_active?'Deactivate employee?':'Reactivate employee?'} subtitle={confirmEmployee.full_name} onClose={()=>setConfirmEmployee(null)}>
+      <p className="dialog-copy">{confirmEmployee.is_active?'The employee will no longer be eligible for automatic attendance recognition. Existing attendance history will be retained.':'The employee will be allowed to use the attendance terminal again.'}</p>
+      <div className="form-actions"><button className="secondary-btn" onClick={()=>setConfirmEmployee(null)}>Cancel</button><button className="primary-btn" onClick={confirmToggleActive}>{confirmEmployee.is_active?'Deactivate employee':'Reactivate employee'}</button></div>
+    </Modal>}
   </div>
 }
 

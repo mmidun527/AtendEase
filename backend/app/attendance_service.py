@@ -134,7 +134,9 @@ def employee_day_summary(db: Session, employee: models.Employee, work_date: date
     first_in = all_sessions[0]["in_at"] if all_sessions else None
     total_minutes = sum(item["minutes"] for item in sessions)
     required_minutes = get_required_minutes(sessions, work_date, settings) if sessions else (settings.standard_required_hours * 60 if settings else 480)
-    extra_minutes = total_minutes - required_minutes
+    # An open session is incomplete: do not publish an exaggerated negative
+    # extra-minutes value until its OUT time is known.
+    extra_minutes = 0 if open_session else total_minutes - required_minutes
     ot_hours = calculate_excel_overtime(extra_minutes, settings)
     day_info = calendar_day_info(db, work_date)
     has_punch = bool(all_sessions)

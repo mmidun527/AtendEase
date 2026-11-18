@@ -64,3 +64,15 @@ class AutoPunchPayload(BaseModel):
     employee_id: int
     confidence: float = Field(ge=0.0, le=1.0)
     punch_token: str = Field(min_length=20, max_length=200)
+
+
+class PendingPunchResolutionPayload(BaseModel):
+    action: str = Field(pattern=r"^(close_previous_and_start_new|use_pending_as_previous_out)$")
+    previous_out_at: datetime | None = None
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class PendingPunchResolutionPayload(BaseModel):
+    action: str = Field(pattern=r"^(close_previous_and_start_new|use_pending_as_previous_out)$")
+    previous_out_at: datetime | None = None
+    reason: str = Field(min_length=5, max_length=1000)
