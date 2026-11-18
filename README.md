@@ -12,7 +12,7 @@ Phase 5 builds on Phase 4. It applies the overtime rounding rule found in the co
 
 1. Register employees and enroll faces.
 2. Employees are recognized at the office Android phone.
-3. The Phase 15 terminal continuously samples the live camera while the terminal page remains active, detects face presence, verifies one employee over consecutive frames, and automatically records IN or OUT from persistent session state.
+3. The Phase 16 terminal continuously samples the live camera while the terminal page remains active, detects face presence, verifies one employee over consecutive frames, and automatically records IN or OUT from persistent session state.
 4. The backend validates the employee session, one-time recognition proof, per-employee cooldown and stale-session state before recording India-local timestamps.
 5. Daily calculations use the employee's first IN to select the shift target.
 6. Monthly Reports shows employee-wise attendance and overtime totals.
