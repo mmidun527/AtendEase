@@ -588,7 +588,7 @@ def _perform_attendance_punch(db: Session, employee_id: int, confidence: float, 
         raise HTTPException(status_code=429, detail=f"Duplicate punch blocked. Please wait {wait_message}.")
 
     event_type = "OUT" if current is not None else "IN"
-    if current and current.status != "open":
+    if current and current.status != "open" and not is_stale_session:
         db.commit()
         raise HTTPException(status_code=409, detail="Attendance session is not eligible for an automatic punch.")
     if requested_event_type and requested_event_type != event_type:
