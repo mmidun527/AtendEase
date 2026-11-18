@@ -838,6 +838,7 @@ function AdminSettingsPage() {
   const [newPassword,setNewPassword]=useState('')
   const [newRole,setNewRole]=useState<'admin'|'terminal'>('terminal')
   const [accountNotice,setAccountNotice]=useState('')
+  const [removeCalendarEntry,setRemoveCalendarEntry]=useState<CalendarEntry|null>(null)
   const [year,monthNum]=month.split('-').map(Number)
   async function load() {
     setLoading(true);setError('')
@@ -852,8 +853,12 @@ function AdminSettingsPage() {
     catch(e){setError(e instanceof Error?e.message:'Could not save date')}
   }
   async function removeDay(id:number) {
-    if(!window.confirm('Remove this calendar entry?'))return
-    try{await adminApi.deleteCalendar(id);await load()}
+    const entry=days.find(x=>x.id===id)
+    if(entry)setRemoveCalendarEntry(entry)
+  }
+  async function confirmRemoveDay(){
+    if(!removeCalendarEntry)return
+    try{await adminApi.deleteCalendar(removeCalendarEntry.id);setRemoveCalendarEntry(null);setNotice('Calendar entry removed.');await load()}
     catch(e){setError(e instanceof Error?e.message:'Could not remove date')}
   }
   async function saveRules(e:FormEvent){e.preventDefault();if(!rules)return;setError('');setRuleNotice('');try{const saved=await settingsApi.save(rules);setRules(saved);setRuleNotice('Attendance and overtime settings saved.')}catch(e){setError(e instanceof Error?e.message:'Could not save rules')}}
@@ -903,6 +908,10 @@ function AdminSettingsPage() {
         {!audit.length&&<tr><td colSpan={5} className="empty-cell">No audit entries yet.</td></tr>}
       </tbody></table></div>
     </div>
+    {removeCalendarEntry&&<Modal title="Remove calendar entry?" subtitle={`${removeCalendarEntry.calendar_date} · ${removeCalendarEntry.title}`} onClose={()=>setRemoveCalendarEntry(null)}>
+      <p className="dialog-copy">This entry will be removed from the company attendance calendar. Historical punch records will not be deleted.</p>
+      <div className="form-actions"><button className="secondary-btn" onClick={()=>setRemoveCalendarEntry(null)}>Cancel</button><button className="primary-btn danger-btn" onClick={confirmRemoveDay}>Remove entry</button></div>
+    </Modal>}
   </section>
 }
 
