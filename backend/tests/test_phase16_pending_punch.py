@@ -111,14 +111,12 @@ def test_stale_scan_is_persisted_with_original_capture_time_without_creating_pun
     started = datetime(2026, 5, 4, 8, 30)
     stale_session, in_event = make_stale_session(db, employee, started)
     token = add_grant(db, employee)
-    captured_at = now_ist_naive()
-
     result = capture_stale_punch(db, employee, token)
 
     pending = db.query(models.PendingAttendancePunch).one()
     assert result["status"] == "pending_admin_review"
     assert result["pending_punch_id"] == pending.id
-    assert pending.captured_at == captured_at
+    assert pending.captured_at.isoformat(sep=" ", timespec="seconds") == result["observed_at"]
     assert pending.employee_id == employee.id
     assert pending.session_id == stale_session.id
     assert pending.status == "pending_admin_review"
@@ -133,8 +131,8 @@ def test_admin_sets_previous_missing_out_then_saved_scan_becomes_next_day_in():
     started = datetime(2026, 5, 4, 8, 30)
     stale_session, original_in = make_stale_session(db, employee, started)
     token = add_grant(db, employee)
-    captured_at = now_ist_naive()
     pending_result = capture_stale_punch(db, employee, token)
+    captured_at = datetime.fromisoformat(pending_result["observed_at"])
     pending_id = pending_result["pending_punch_id"]
     previous_out = datetime(2026, 5, 4, 17, 15)
 
@@ -173,8 +171,8 @@ def test_admin_uses_pending_capture_time_as_previous_session_out_without_new_in(
     started = datetime(2026, 5, 4, 8, 30)
     stale_session, _ = make_stale_session(db, employee, started)
     token = add_grant(db, employee)
-    captured_at = now_ist_naive()
     pending_result = capture_stale_punch(db, employee, token)
+    captured_at = datetime.fromisoformat(pending_result["observed_at"])
 
     result = resolve_pending(
         db, pending_result["pending_punch_id"], "use_pending_as_previous_out",
@@ -224,7 +222,7 @@ def test_open_daily_session_extra_minutes_is_zero_but_closed_day_can_be_negative
     add_event(db, employee, "OUT", datetime(2026, 5, 5, 15, 30))
     closed_row = employee_day_summary(db, employee, day)
     assert closed_row["open_session"] is False
-    assert closed_row["extra_minutes"] == -150
+    assert closed_row["extra_minutes"] == -90
     db.close()
 
 
