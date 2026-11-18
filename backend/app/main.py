@@ -80,7 +80,7 @@ async def _stale_session_monitor():
         try:
             await asyncio.to_thread(_reconcile_stale_sessions_once)
         except Exception:
-            logger.exception("Phase 15 stale-session monitor failed")
+            logger.exception("Phase 16 stale-session monitor failed")
         await asyncio.sleep(interval)
 
 
@@ -710,7 +710,7 @@ def create_automatic_attendance_punch(payload: AutoPunchPayload, db: Session = D
 
 @app.post("/api/attendance/punch", status_code=201)
 def create_attendance_punch(payload: PunchCreate, db: Session = Depends(get_db), user=Depends(get_current_admin)):
-    """Backward-compatible manual punch endpoint with Phase 15 backend state validation."""
+    """Backward-compatible manual punch endpoint with Phase 16 backend state validation."""
     return _perform_attendance_punch(
         db, payload.employee_id, payload.confidence, payload.punch_token,
         payload.source, payload.event_type,
