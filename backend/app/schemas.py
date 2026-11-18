@@ -70,3 +70,9 @@ class PendingPunchResolutionPayload(BaseModel):
     action: str = Field(pattern=r"^(close_previous_and_start_new|use_pending_as_previous_out)$")
     previous_out_at: datetime | None = None
     reason: str = Field(min_length=5, max_length=1000)
+
+
+class PendingPunchResolutionPayload(BaseModel):
+    action: str = Field(pattern=r"^(close_previous_and_start_new|use_pending_as_previous_out)$")
+    previous_out_at: datetime | None = None
+    reason: str = Field(min_length=5, max_length=1000)
