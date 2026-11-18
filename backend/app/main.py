@@ -30,7 +30,7 @@ from .face_service import build_template, recognize, detect_face_count, FaceMode
 from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
 from .schemas import (
     HealthResponse, DepartmentCreate, DepartmentRead,
-    EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate, AutoPunchPayload, PendingPunchResolutionPayload, PendingPunchResolutionPayload
+    EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate, AutoPunchPayload, PendingPunchResolutionPayload
 )
 
 APP_VERSION = "0.16.0"
