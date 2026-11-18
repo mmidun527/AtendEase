@@ -1,6 +1,8 @@
-# AttendEase — Phase 15: Touchless Face Attendance & Smart Session Management
+# AttendEase — Phase 16: Pending Punch Approval, Payroll-Safe Exports & UI Refresh
 
-Current release: **Phase 15 / 0.15.0**.
+Current release: **Phase 16 / 0.16.0**.
+
+Phase 13, Phase 14 and Phase 15 sections below are retained as historical release notes.
 
 Phase 13 and Phase 14 sections below are retained as historical release notes.
 
@@ -393,3 +395,40 @@ Existing `/api/attendance/punch` remains for compatibility, but its requested ev
 - Startup performs additive migrations for the new company attendance settings and void metadata; SQLAlchemy creates the new `attendance_sessions` table.
 - Back up PostgreSQL before deploying. Confirm that the Render service uses the expected database and that its storage volume is configured independently of the temporary `/tmp` directory.
 - Run backend tests and the frontend production build from CI before merging. Do not merge/deploy without review.
+
+
+# Phase 16 — Pending Punch Approval, Payroll-Safe Extra Minutes & UI Refresh
+
+Current release: **Phase 16 / 0.16.0**.
+
+## Excel extra-minute rules
+
+- **Daily Details:** when an employee has an open/incomplete session, Extra Minutes is shown as zero. Once the day has only closed sessions, Extra Minutes shows the signed difference: negative for short hours, positive for time above the daily requirement.
+- **Monthly Summary:** Total Extra Minutes is the sum of positive daily extra minutes only. Negative short-hour deficits and incomplete/open sessions do not reduce the monthly positive-extra total.
+- The open-session rule is applied in the shared attendance calculation service, so the daily UI, persisted daily calculation and Excel export use the same value.
+
+## Pending punch when an old session is still open
+
+- When a touchless face scan is accepted while the employee has a stale open session, the backend stores a **Pending Attendance Punch** with the exact India-local server capture timestamp, employee, confidence, related stale session and consumed recognition-grant reference.
+- No IN or OUT punch event is created until an Admin approves the pending scan.
+- The terminal tells the employee that their punch was captured and is waiting for Admin approval. The terminal remains locked until the camera re-arm condition is satisfied.
+- Admin has two resolution choices:
+  1. **Enter the previous session's missing OUT time.** The system creates the previous day's OUT using the Admin-entered time, closes that session, and converts the saved scan at its original captured timestamp into the next session's IN.
+  2. **Use the captured scan as the previous session's OUT.** The system creates the previous session's OUT at the exact saved scan timestamp and does not create a new IN.
+- Both actions require an audit reason, preserve the captured time, update session links, and refresh the affected attendance dates.
+- Duplicate pending approvals are blocked per employee. A consumed recognition proof cannot be reused.
+
+## Admin workflow and interface
+
+- Pending scans appear in **Pending Punch Review** with employee, original IN, exact captured time and session age.
+- Both decisions use in-app modal forms; no browser prompt/confirm/alert is used for user input or destructive action.
+- Employee editing, attendance time correction, company management dialogs, calendar removal and Testing punch removal also use in-app forms/dialogs.
+- The entire workspace has refreshed visual tokens, navigation, cards, tables, buttons, inputs and modals.
+- Active UI labels, backend API version, frontend package version and CI workflow are updated to Phase 16.
+
+## Phase 16 API and validation
+
+- `GET /api/admin/attendance/pending-punches` — list captured touchless punches awaiting Admin approval.
+- `POST /api/admin/attendance/pending-punches/{pending_punch_id}/resolve` — apply one of the two Admin decisions with mandatory reason.
+- Startup creates the new company-scoped pending-punch table through SQLAlchemy metadata. Back up PostgreSQL before deployment.
+- Phase 16 CI runs the full backend regression suite and frontend production build.
