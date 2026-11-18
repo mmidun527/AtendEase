@@ -97,6 +97,10 @@ function AttendancePage() {
   const [loading,setLoading]=useState(false)
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
+  const [editingEvent,setEditingEvent]=useState<PunchEvent|null>(null)
+  const [editEventTime,setEditEventTime]=useState('')
+  const [editReason,setEditReason]=useState('')
+  const [savingCorrection,setSavingCorrection]=useState(false)
   async function load() {
     setLoading(true);setError('')
     try {
@@ -106,6 +110,27 @@ function AttendancePage() {
     finally {setLoading(false)}
   }
   useEffect(()=>{load()},[selectedDate])
+  function openCorrection(event:PunchEvent){
+    setEditingEvent(event)
+    setEditEventTime(event.occurred_at.replace(' ','T').slice(0,16))
+    setEditReason('')
+    setError('')
+  }
+  async function saveCorrection(e:FormEvent){
+    e.preventDefault()
+    if(!editingEvent)return
+    if(!editEventTime||editReason.trim().length<5){setError('Enter the corrected time and a reason of at least 5 characters.');return}
+    setSavingCorrection(true);setError('')
+    try{
+      await adminApi.correctEvent(editingEvent.id,{
+        event_type:editingEvent.event_type,
+        occurred_at:editEventTime+':00',
+        reason:editReason.trim(),
+      })
+      setEditingEvent(null);setNotice('Punch time corrected and audit entry recorded.');await load()
+    }catch(e){setError(e instanceof Error?e.message:'Correction failed')}
+    finally{setSavingCorrection(false)}
+  }
   const mins=(n:number)=>`${Math.floor(n/60)}h ${String(n%60).padStart(2,'0')}m`
   return <section>
     <div className="page-heading"><div><div className="eyebrow">TIME & ATTENDANCE</div><h1>Daily attendance</h1><p>Employee punches, completed hours and preliminary overtime calculation.</p></div><input className="date-input" type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)}/></div>
@@ -127,21 +152,20 @@ function AttendancePage() {
     <div className="panel attendance-panel events-panel">
       <div className="panel-heading"><div><h2>Punch log</h2><p>Server-recorded events for {selectedDate}</p></div><span className="event-count">{events.length} events</span></div>
       <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Time</th><th>Employee</th><th>Event</th><th>Match score</th><th>Source</th><th>Admin</th></tr></thead><tbody>
-        {events.map(event=><tr key={event.id}><td>{event.occurred_at.slice(11,19)}</td><td><strong>{event.full_name}</strong><small>{event.employee_code}</small></td><td><span className={`punch-pill ${event.is_voided?'out':event.event_type.toLowerCase()}`}>{event.is_voided?`VOIDED ${event.event_type}`:event.event_type}</span></td><td>{event.confidence===null?'—':`${(event.confidence*100).toFixed(1)}%`}</td><td>{event.source}</td><td>{event.is_voided?'—':<button className="text-action" onClick={async()=>{
-          const local=event.occurred_at.replace(' ','T').slice(0,16)
-          const nextType=window.prompt('Correct event type (IN or OUT):',event.event_type)
-          if(nextType!=='IN'&&nextType!=='OUT')return
-          const nextTime=window.prompt('Correct local date/time (YYYY-MM-DDTHH:mm):',local)
-          if(!nextTime)return
-          const reason=window.prompt('Required reason for correction:')
-          if(!reason||reason.trim().length<5){window.alert('Please provide a meaningful reason (at least 5 characters).');return}
-          try{await adminApi.correctEvent(event.id,{event_type:nextType,occurred_at:nextTime+':00',reason});setNotice('Punch corrected.');await load()}
-          catch(e){setError(e instanceof Error?e.message:'Correction failed')}
-        }}>Correct</button>}</td></tr>)}
+        {events.map(event=><tr key={event.id}><td>{event.occurred_at.slice(11,19)}</td><td><strong>{event.full_name}</strong><small>{event.employee_code}</small></td><td><span className={`punch-pill ${event.is_voided?'out':event.event_type.toLowerCase()}`}>{event.is_voided?`VOIDED ${event.event_type}`:event.event_type}</span></td><td>{event.confidence===null?'—':`${(event.confidence*100).toFixed(1)}%`}</td><td>{event.source}</td><td>{event.is_voided?'—':<button className="text-action" onClick={()=>openCorrection(event)}>Edit time</button>}</td></tr>)}
         {events.length===0&&<tr><td colSpan={6} className="empty-cell">No punches recorded for this date.</td></tr>}
       </tbody></table></div>
     </div>
-    <p className="attendance-disclaimer">Calculation note: overtime currently means completed paired IN/OUT minutes above the required shift hours. The exact configured overtime formula and exception rules must be validated before payroll use.</p>
+    <p className="attendance-disclaimer">Open sessions show zero extra minutes until the OUT punch is confirmed. Closed sessions show signed extra minutes. Monthly Summary counts only positive daily extra minutes.</p>
+    {editingEvent&&<Modal title="Correct punch time" subtitle={`${editingEvent.full_name} · ${editingEvent.event_type} · ${editingEvent.employee_code}`} onClose={()=>!savingCorrection&&setEditingEvent(null)}>
+      <form className="dialog-form" onSubmit={saveCorrection}>
+        <div className="dialog-info"><span>Original timestamp</span><strong>{editingEvent.occurred_at}</strong></div>
+        <label>Correct local date and time<input type="datetime-local" value={editEventTime} onChange={e=>setEditEventTime(e.target.value)} required/></label>
+        <label>Reason<textarea value={editReason} onChange={e=>setEditReason(e.target.value)} minLength={5} rows={3} required placeholder="Explain why this timestamp needs correction."/></label>
+        <p className="field-hint">The IN/OUT type is retained to protect the attendance session link. Use Pending Punch Review for stale-session decisions.</p>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setEditingEvent(null)} disabled={savingCorrection}>Cancel</button><button className="primary-btn" disabled={savingCorrection}>{savingCorrection?'Saving…':'Save correction'}</button></div>
+      </form>
+    </Modal>}
   </section>
 }
 
