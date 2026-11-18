@@ -248,7 +248,7 @@ export const attendanceApi = {
     request<{
       status?:'pending_admin_review'|'recorded';
       message:string; event_id?:number; employee_id:number; employee_code:string;
-      full_name:string; event_type?:'IN'|'OUT'; occurred_at:string; observed_at?:string;
+      full_name:string; event_type?:'IN'|'OUT'; occurred_at?:string; observed_at?:string;
       pending_punch_id?:number; next_punch?:'IN'|'OUT';
     }>('/api/attendance/auto-punch', {
       method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
