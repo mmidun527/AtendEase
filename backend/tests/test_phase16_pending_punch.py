@@ -116,7 +116,7 @@ def test_stale_scan_is_persisted_with_original_capture_time_without_creating_pun
     pending = db.query(models.PendingAttendancePunch).one()
     assert result["status"] == "pending_admin_review"
     assert result["pending_punch_id"] == pending.id
-    assert pending.captured_at.isoformat(sep=" ", timespec="seconds") == result["observed_at"]
+    assert pending.captured_at.isoformat(sep=" ") == result["observed_at"]
     assert pending.employee_id == employee.id
     assert pending.session_id == stale_session.id
     assert pending.status == "pending_admin_review"
