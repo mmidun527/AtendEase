@@ -971,15 +971,17 @@ function TestingPage({employees}:{employees:Employee[]}) {
   const [error,setError] = useState('')
   const [notice,setNotice] = useState('')
   const [busy,setBusy] = useState(false)
+  const [deleteCandidate,setDeleteCandidate] = useState<import('./api').TestingPunch|null>(null)
   const [vector,setVector] = useState('2026-11-02 17:00,IN\n2026-11-02 21:00,OUT\n2026-11-02 21:30,IN\n2026-11-03 09:00,OUT\n2026-11-04 00:30,IN\n2026-11-04 08:00,OUT\n2026-11-05 01:30,IN\n2026-11-05 08:30,OUT\n2026-11-05 23:00,IN\n2026-11-06 09:00,OUT\n2026-11-07 00:30,IN\n2026-11-07 09:30,OUT\n2026-11-09 08:30,IN\n2026-11-09 13:30,OUT\n2026-11-09 14:00,IN\n2026-11-09 18:00,OUT\n2026-11-10 09:00,IN\n2026-11-10 15:00,OUT')
   const [year,monthNum] = month.split('-').map(Number)
   async function load(){try{setRows(await adminApi.testingPunches(year,monthNum));setError('')}catch(e){setError(e instanceof Error?e.message:'Could not load test punches')}}
   useEffect(()=>{load()},[month])
   async function create(e:FormEvent){e.preventDefault();setBusy(true);setError('');setNotice('');try{await adminApi.createTestingPunch({employee_id:Number(employeeId),event_type:eventType,occurred_at:`${punchDate}T${punchTime}:00`});setNotice('Testing punch created.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not create punch')}finally{setBusy(false)}}
   async function importVector(){setBusy(true);setError('');setNotice('');try{const rows=vector.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map((line,i)=>{const [stamp,type]=line.split(',').map(v=>v.trim());if(!stamp||!['IN','OUT'].includes((type||'').toUpperCase()))throw new Error(`Line ${i+1}: use YYYY-MM-DD HH:MM,IN or OUT`);return {occurred_at:stamp.replace(' ','T')+(stamp.length===16?':00':''),event_type:type.toUpperCase() as 'IN'|'OUT'}});const result=await adminApi.bulkTestingPunches({employee_id:Number(employeeId),rows});setNotice(result.message);await load()}catch(e){setError(e instanceof Error?e.message:'Could not import vector')}finally{setBusy(false)}}
-  async function remove(id:number){if(!window.confirm('Delete this testing punch?'))return;try{await adminApi.deleteTestingPunch(id);setNotice('Testing punch deleted.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not delete test punch')}}
+  async function remove(id:number){const row=rows.find(x=>x.id===id);if(row)setDeleteCandidate(row)}
+  async function confirmRemove(){if(!deleteCandidate)return;try{await adminApi.deleteTestingPunch(deleteCandidate.id);setDeleteCandidate(null);setNotice('Testing punch deleted.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not delete test punch')}}
   return <section>
-    <div className="page-heading"><div><div className="eyebrow">TEMPORARY ADMIN TOOL</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div><span className="phase-pill">Phase 15</span></div>
+    <div className="page-heading"><div><div className="eyebrow">TEMPORARY ADMIN TOOL</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div><span className="phase-pill">Phase 16</span></div>
     {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
     <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Create test punch</h2><p>Select any employee, date, time and event type. This does not require face recognition.</p></div></div>
       <form className="calendar-form" onSubmit={create}>
@@ -998,6 +1000,11 @@ function TestingPage({employees}:{employees:Employee[]}) {
       </tbody></table></div>
     </div>
     <p className="attendance-disclaimer">Testing punches affect attendance summaries and exports just like other punch events. They are marked with source “testing” and can be deleted here. Do not use this page for live employee attendance.</p>
+    {deleteCandidate&&<Modal title="Delete testing punch?" subtitle={`${deleteCandidate.employee_code} · ${deleteCandidate.full_name}`} onClose={()=>setDeleteCandidate(null)}>
+      <div className="dialog-info"><span>Event</span><strong>{deleteCandidate.event_type} · {deleteCandidate.occurred_at}</strong></div>
+      <p className="dialog-copy">This removes only the temporary test punch. Real camera attendance events are not affected.</p>
+      <div className="form-actions"><button className="secondary-btn" onClick={()=>setDeleteCandidate(null)}>Cancel</button><button className="primary-btn danger-btn" onClick={confirmRemove}>Delete test punch</button></div>
+    </Modal>}
   </section>
 }
 
