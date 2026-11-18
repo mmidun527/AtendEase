@@ -134,6 +134,34 @@ class AttendanceSession(TenantMixin, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
+class PendingAttendancePunch(TenantMixin, Base):
+    __tablename__ = "pending_attendance_punches"
+    __table_args__ = (
+        Index(
+            "uq_pending_attendance_punch_employee",
+            "company_id", "employee_id", unique=True,
+            postgresql_where=text("status = 'pending_admin_review'"),
+            sqlite_where=text("status = 'pending_admin_review'"),
+        ),
+        Index("ix_pending_attendance_punch_status_time", "status", "captured_at"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("attendance_sessions.id"), nullable=False, index=True)
+    recognition_grant_id: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    captured_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    source: Mapped[str] = mapped_column(String(40), default="auto_face", nullable=False)
+    status: Mapped[str] = mapped_column(String(30), default="pending_admin_review", nullable=False)
+    resolved_action: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    previous_out_event_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    new_in_event_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    resolved_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    resolution_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class DailyAttendance(TenantMixin, Base):
     __tablename__ = "daily_attendance"
     __table_args__ = (UniqueConstraint("employee_id", "work_date", name="uq_daily_employee_date"),)
@@ -209,7 +237,7 @@ class AttendanceSettings(TenantMixin, Base):
     face_rearm_seconds: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
 
 
-_TENANT_MODELS = [Department, Employee, ShiftRule, FaceTemplate, FaceEnrollmentImage, PunchEvent, AttendanceSession, DailyAttendance, AdminUser, AuditLog, FaceRecognitionGrant, AttendanceCalendarDay, AttendanceSettings]
+_TENANT_MODELS = [Department, Employee, ShiftRule, FaceTemplate, FaceEnrollmentImage, PunchEvent, AttendanceSession, PendingAttendancePunch, DailyAttendance, AdminUser, AuditLog, FaceRecognitionGrant, AttendanceCalendarDay, AttendanceSettings]
 
 @event.listens_for(OrmSession, "do_orm_execute")
 def _apply_company_scope(execute_state):
