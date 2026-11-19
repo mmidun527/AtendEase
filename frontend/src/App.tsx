@@ -6,7 +6,7 @@ import {
   Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle,
   Maximize2, Minimize2
 } from 'lucide-react'
-import { api, faceApi, attendanceApi, type Department, type Employee, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan } from './api'
+import { api, faceApi, attendanceApi, type Department, type Employee, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
 
 type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
@@ -1156,6 +1156,192 @@ function TestingPage({employees}:{employees:Employee[]}) {
   </section>
 }
 
+function DailyAttendanceOverview({
+  onNavigate,
+  onAddEmployee,
+}:{
+  onNavigate:(page:Page)=>void
+  onAddEmployee:()=>void
+}) {
+  const [data,setData]=useState<OverviewDashboardData|null>(null)
+  const [loading,setLoading]=useState(true)
+  const [error,setError]=useState('')
+
+  async function loadOverview(){
+    setLoading(true)
+    setError('')
+    try{
+      setData(await dashboardApi.overview())
+    }catch(err){
+      setError(err instanceof Error?err.message:'Could not load today’s attendance overview.')
+    }finally{
+      setLoading(false)
+    }
+  }
+
+  useEffect(()=>{loadOverview()},[])
+
+  const companyName=data?.company_name||sessionStorage.getItem('attendease_company_name')||'your company'
+  const hour=Number(new Intl.DateTimeFormat('en-IN',{
+    hour:'2-digit',hourCycle:'h23',timeZone:'Asia/Kolkata',
+  }).format(new Date()))
+  const greeting=hour<12?'Good morning':hour<17?'Good afternoon':'Good evening'
+  const todayLabel=data?.work_date
+    ?new Date(data.work_date+'T12:00:00+05:30').toLocaleDateString('en-IN',{
+      weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Kolkata',
+    })
+    :'Today'
+
+  function formattedDate(value:string){
+    const datePart=value.slice(0,10)
+    return new Date(datePart+'T12:00:00+05:30').toLocaleDateString('en-IN',{
+      day:'2-digit',month:'short',timeZone:'Asia/Kolkata',
+    })
+  }
+  function formattedTime(value:string){
+    const datePart=value.slice(0,10)
+    const timePart=value.slice(11,19)||'00:00:00'
+    return new Date(datePart+'T'+timePart+'+05:30').toLocaleTimeString('en-IN',{
+      hour:'numeric',minute:'2-digit',hour12:true,timeZone:'Asia/Kolkata',
+    })
+  }
+
+  const quickActions=[
+    {label:'Add employee',description:'Register a team member',icon:Plus,action:onAddEmployee},
+    {label:'Face terminal',description:'Open the attendance camera',icon:ScanFace,action:()=>onNavigate('Face terminal')},
+    {label:'View attendance',description:'See today’s attendance records',icon:Clock3,action:()=>onNavigate('Attendance')},
+    {label:'Review pending punches',description:'Resolve attendance reviews',icon:AlertCircle,action:()=>onNavigate('Session review')},
+    {label:'Monthly reports',description:'View summaries and exports',icon:FileSpreadsheet,action:()=>onNavigate('Monthly reports')},
+  ]
+
+  const snapshot=[
+    {label:'Present today',value:data?.snapshot.present_today,note:'Employees with valid attendance',icon:Users,tone:'blue'},
+    {label:'Currently inside',value:data?.snapshot.currently_inside,note:'Open attendance sessions',icon:Clock3,tone:'green'},
+    {label:'Absent today',value:data?.snapshot.absent_today,note:'Scheduled employees not yet present',icon:AlertCircle,tone:'amber'},
+    {label:'Active employees',value:data?.snapshot.active_employees,note:'Active employee records',icon:Building2,tone:'violet'},
+  ]
+
+  const requiredItems=[
+    {label:'Pending punch approvals',count:data?.action_required.pending_punch_approvals??0,description:'Punches waiting for an administrator',destination:'Session review' as Page},
+    {label:'Stale or unclosed sessions',count:data?.action_required.stale_or_unclosed_sessions??0,description:'Sessions that need administrator attention',destination:'Session review' as Page},
+    {label:'Employees without face enrollment',count:data?.action_required.employees_without_face_enrollment??0,description:'Employees without a recognition-ready face template',destination:'Employees' as Page},
+  ]
+
+  return <section className="overview-page">
+    <div className="overview-welcome">
+      <div>
+        <div className="eyebrow">DAILY ATTENDANCE</div>
+        <h1>{greeting}, {companyName}</h1>
+        <p>Here’s your attendance overview for today.</p>
+      </div>
+      <div className="overview-date"><CalendarDays size={17}/><span><strong>{todayLabel}</strong><small>Company attendance day</small></span></div>
+    </div>
+
+    {error&&<div className="inline-error"><AlertCircle size={16}/>{error}<button className="text-btn" onClick={loadOverview}>Retry</button></div>}
+
+    <div className="overview-section-heading">
+      <div><h2>Quick actions</h2><p>Common tasks for your workspace</p></div>
+      <button className="overview-refresh" onClick={loadOverview} disabled={loading}><RefreshCw size={15}/> Refresh</button>
+    </div>
+    <div className="overview-quick-actions">
+      {quickActions.map(item=>{
+        const Icon=item.icon
+        return <button className="overview-quick-action" key={item.label} onClick={item.action}>
+          <span className="overview-quick-icon"><Icon size={19}/></span>
+          <span className="overview-quick-copy"><strong>{item.label}</strong><small>{item.description}</small></span>
+        </button>
+      })}
+    </div>
+
+    <div className="overview-section-heading">
+      <div><h2>Today’s attendance snapshot</h2><p>Live totals for {todayLabel}</p></div>
+    </div>
+    <div className="overview-kpis">
+      {snapshot.map(item=>{
+        const Icon=item.icon
+        return <article className="overview-kpi" key={item.label}>
+          <div className={'overview-kpi-icon '+item.tone}><Icon size={19}/></div>
+          <span>{item.label}</span>
+          <strong>{loading?'—':item.value??'—'}</strong>
+          <small>{item.note}</small>
+        </article>
+      })}
+    </div>
+
+    <section className="overview-panel overview-action-panel">
+      <div className="overview-panel-heading"><div><h2>Action required</h2><p>Items that may need your attention</p></div><AlertCircle size={19}/></div>
+      {loading&&!data?<div className="overview-empty">Checking for pending actions…</div>
+      :!data?<div className="overview-empty">Dashboard actions are unavailable. Retry loading the overview.</div>
+      :data.action_required.total===0?<div className="overview-all-clear"><CheckCircle2 size={19}/><span><strong>All caught up.</strong> No pending actions.</span></div>
+      :<div className="overview-required-list">
+        {requiredItems.map(item=><button className="overview-required-item" key={item.label} onClick={()=>onNavigate(item.destination)}>
+          <span className="overview-required-count">{item.count}</span>
+          <span className="overview-required-copy"><strong>{item.label}</strong><small>{item.description}</small></span>
+          <span className="overview-required-link">Review</span>
+        </button>)}
+      </div>}
+    </section>
+
+    <div className="overview-lower-grid">
+      <section className="overview-panel">
+        <div className="overview-panel-heading"><div><h2>Attendance trend</h2><p>Last 7 working days · present vs absent</p></div><Activity size={19}/></div>
+        {loading&&!data?<div className="overview-empty">Loading attendance trend…</div>
+        :!data?.trend.length?<div className="overview-empty">Attendance trend is not available yet.</div>
+        :<div className="overview-trend-list">
+          {data.trend.map(day=>{
+            const total=Math.max(1,day.scheduled)
+            const presentWidth=Math.min(100,day.present/total*100)
+            const absentWidth=Math.min(100,day.absent/total*100)
+            return <div className="overview-trend-row" key={day.work_date}>
+              <span className="overview-trend-date">{formattedDate(day.work_date)}</span>
+              <div className="overview-trend-track" role="img" aria-label={day.present+' present and '+day.absent+' absent of '+day.scheduled+' scheduled'}>
+                <span className="overview-trend-present" style={{width:presentWidth+'%'}}/>
+                <span className="overview-trend-absent" style={{width:absentWidth+'%'}}/>
+              </div>
+              <span className="overview-trend-values"><b>{day.present}</b><small> / {day.scheduled}</small></span>
+            </div>
+          })}
+          <div className="overview-trend-legend"><span><i className="present-dot"/> Present</span><span><i className="absent-dot"/> Absent</span></div>
+        </div>}
+      </section>
+
+      <section className="overview-panel">
+        <div className="overview-panel-heading"><div><h2>Recent attendance activity</h2><p>Latest completed punch events</p></div><button className="overview-text-link" onClick={()=>onNavigate('Attendance')}>View all</button></div>
+        {loading&&!data?<div className="overview-empty">Loading recent activity…</div>
+        :!data?.recent_activity.length?<div className="overview-empty">No attendance activity recorded yet.</div>
+        :<div className="overview-activity-list">
+          {data.recent_activity.map(event=><div className="overview-activity-row" key={event.id}>
+            <span className={'overview-event-badge '+(event.event_type==='IN'?'event-in':'event-out')}>{event.event_type}</span>
+            <div className="overview-activity-person"><strong>{event.employee_name}</strong><small>{event.employee_code}{event.department?' · '+event.department:''}</small></div>
+            <div className="overview-activity-time"><strong>{formattedTime(event.occurred_at)}</strong><small>{formattedDate(event.occurred_at)}</small></div>
+          </div>)}
+        </div>}
+      </section>
+    </div>
+
+    {data?.setup.show_checklist&&<section className="overview-panel overview-setup-panel">
+      <div className="overview-panel-heading"><div><h2>Complete your workspace setup</h2><p>Finish these steps to get the attendance system ready.</p></div><CheckCircle2 size={19}/></div>
+      <div className="overview-setup-list">
+        <button className="overview-setup-item" onClick={()=>onNavigate('Departments')}>
+          <span className={data.setup.departments_complete?'setup-done':'setup-pending'}>{data.setup.departments_complete?<CheckCircle2 size={17}/>:<span>1</span>}</span>
+          <span><strong>Create a department</strong><small>{data.setup.departments_complete?'At least one department is ready.':'Add a department for your employees.'}</small></span>
+          {!data.setup.departments_complete&&<b>Open</b>}
+        </button>
+        <button className="overview-setup-item" onClick={()=>onNavigate('Employees')}>
+          <span className={data.setup.employees_complete?'setup-done':'setup-pending'}>{data.setup.employees_complete?<CheckCircle2 size={17}/>:<span>2</span>}</span>
+          <span><strong>Register employees</strong><small>{data.setup.employees_complete?'Active employees have been added.':'Add the first employee to your workspace.'}</small></span>
+          {!data.setup.employees_complete&&<b>Open</b>}
+        </button>
+        <button className="overview-setup-item" onClick={()=>onNavigate('Employees')}>
+          <span className={data.setup.face_enrollment_complete?'setup-done':'setup-pending'}>{data.setup.face_enrollment_complete?<CheckCircle2 size={17}/>:<span>3</span>}</span>
+          <span><strong>Complete face enrollment</strong><small>{data.setup.face_enrollment_complete?'Every active employee has a recognition-ready face template.':'Capture and process face enrollment for active employees.'}</small></span>
+          {!data.setup.face_enrollment_complete&&<b>Open</b>}
+        </button>
+      </div>
+    </section>}
+  </section>
+}
+
 function App() {
   const [sessionToken,setSessionToken] = useState(sessionStorage.getItem('attendease_admin_token') || '')
   const [page, setPage] = useState<Page>('Overview')
@@ -1206,7 +1392,7 @@ function App() {
 
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
-  if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management · Phase 16</footer></main></div>
+  if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management</footer></main></div>
 
   async function saveEmployee(payload: { employee_code: string; full_name: string; department_id: number | null }) {
     setLoading(true)
@@ -1286,10 +1472,10 @@ function App() {
     <main className="main-content">
       <header className="topbar">
         <div className="breadcrumb">{sessionStorage.getItem('attendease_company_name') || 'Company workspace'} <span>/</span> {page}</div>
-        <div className={`connection ${health?.status === 'ok' ? 'online' : 'offline'}`}>
+        {page !== 'Overview' && <div className={`connection ${health?.status === 'ok' ? 'online' : 'offline'}`}>
           {health?.status === 'ok' ? <Wifi size={15}/> : <WifiOff size={15}/>}
           {health?.status === 'ok' ? 'API connected' : 'API disconnected'}
-        </div>
+        </div>}
       </header>
 
       {(error || notice) && <div className={error ? 'notice error-notice' : 'notice success-notice'}>
@@ -1298,30 +1484,10 @@ function App() {
         <button onClick={() => { setError(''); setNotice('') }}><X size={15}/></button>
       </div>}
 
-      {page === 'Overview' && <section>
-        <div className="welcome"><div><div className="eyebrow">ATTENDANCE MANAGEMENT</div><h1>Workspace overview</h1><p>Manage employees and prepare the attendance system.</p></div><div className="date-chip"><CalendarDays size={17}/> Phase 16 · Attendance punching</div></div>
-        <div className="stats-grid">
-          <Stat icon={<Users size={20}/>} label="Active employees" value={String(activeCount)} note="Registered employees" tone="blue"/>
-          <Stat icon={<Building2 size={20}/>} label="Departments" value={String(departments.length)} note="Active departments" tone="green"/>
-          <Stat icon={<ScanFace size={20}/>} label="Face captures" value={String(enrolledCount)} note="Employees with enrollment images" tone="amber"/>
-          <Stat icon={<ShieldCheck size={20}/>} label="API version" value={health?.app_version ?? '—'} note="Backend service" tone="violet"/>
-        </div>
-        <div className="content-grid">
-          <div className="panel"><div className="panel-heading"><div><h2>Getting started</h2><p>Employee setup</p></div><Users size={19}/></div>
-            <div className="step-line"><b>1</b><div><strong>Create departments</strong><span>Set up the company's departments first.</span></div><button onClick={() => setPage('Departments')}>Open</button></div>
-            <div className="step-line"><b>2</b><div><strong>Register employees</strong><span>Add employee ID, name and department.</span></div><button onClick={() => setPage('Employees')}>Open</button></div>
-            <div className="step-line"><b>3</b><div><strong>Capture face enrollment images</strong><span>Use the Android phone camera for enrollment.</span></div><span className="muted-pill">Available</span></div>
-          </div>
-          <div className="panel"><div className="panel-heading"><div><h2>System status</h2><p>Backend and database</p></div><Activity size={19}/></div>
-            <SystemLine label="Frontend" value="Running" ok/>
-            <SystemLine label="Backend API" value={health?.status === 'ok' ? 'Healthy' : 'Disconnected'} ok={health?.status === 'ok'}/>
-            <SystemLine label="Database" value={health?.database ?? 'Waiting'} ok={health?.database === 'connected'}/>
-            <SystemLine label="Face recognition" value="YuNet + SFace" />
-            <SystemLine label="Attendance punching" value="Phase 16" />
-            <div className="system-foot"><ShieldCheck size={16}/> Enrollment images are stored privately and are not yet used for recognition.</div>
-          </div>
-        </div>
-      </section>}
+      {page === 'Overview' && <DailyAttendanceOverview
+        onNavigate={setPage}
+        onAddEmployee={()=>{setPage('Employees');setEmployeeModal(true)}}
+      />}
 
       {page === 'Employees' && <section>
         <div className="page-heading"><div><div className="eyebrow">PEOPLE</div><h1>Employees</h1><p>Create employee records and register face enrollment images.</p></div><button className="primary-btn" onClick={() => setEmployeeModal(true)}><Plus size={17}/> Add employee</button></div>
