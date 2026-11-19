@@ -31,9 +31,12 @@ class EmployeeRead(BaseModel):
     employee_code: str
     full_name: str
     department_id: int | None
+    department_name: str | None = None
     is_active: bool
     created_at: datetime
     enrollment_image_count: int = 0
+    face_enrollment_status: str = "not_enrolled"
+    recognition_ready: bool = False
 
 
 class PunchCreate(BaseModel):
