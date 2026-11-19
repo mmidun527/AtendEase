@@ -150,6 +150,51 @@ export const faceApi = {
   },
 }
 
+// Phase 17 company administrator overview
+export type OverviewDashboardData = {
+  company_name: string
+  work_date: string
+  timezone: string
+  snapshot: {
+    present_today: number
+    currently_inside: number
+    absent_today: number
+    active_employees: number
+  }
+  action_required: {
+    pending_punch_approvals: number
+    stale_or_unclosed_sessions: number
+    employees_without_face_enrollment: number
+    total: number
+  }
+  trend: {
+    work_date: string
+    present: number
+    absent: number
+    scheduled: number
+  }[]
+  recent_activity: {
+    id: number
+    employee_id: number
+    employee_code: string
+    employee_name: string
+    department: string
+    event_type: 'IN' | 'OUT'
+    occurred_at: string
+    source: string
+  }[]
+  setup: {
+    departments_complete: boolean
+    employees_complete: boolean
+    face_enrollment_complete: boolean
+    show_checklist: boolean
+  }
+}
+
+export const dashboardApi = {
+  overview: () => request<OverviewDashboardData>('/api/admin/overview'),
+}
+
 // Attendance APIs
 
 export type AttendanceRow = {
