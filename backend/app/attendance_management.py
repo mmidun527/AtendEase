@@ -140,6 +140,8 @@ def query_punch_events(
     search: str | None = None,
     event_type: str | None = None,
     source: str | None = None,
+    time_from: time | None = None,
+    time_to: time | None = None,
     record_status: str = "all",
     sort: str = "desc",
     limit: int = 1000,
@@ -165,6 +167,8 @@ def query_punch_events(
         raise ValueError("Event type must be IN or OUT")
     if sort not in {"asc", "desc"}:
         raise ValueError("Sort must be asc or desc")
+    if time_from and time_to and time_to < time_from:
+        raise ValueError("Time To must be on or after Time From")
 
     settings = db.query(models.AttendanceSettings).first()
     boundary = settings.attendance_day_start if settings else time(0, 0)
@@ -207,6 +211,12 @@ def query_punch_events(
     records = query.order_by(ordering, models.PunchEvent.id.desc()).limit(
         min(max(int(limit), 1), 5000)
     ).all()
+    if time_from or time_to:
+        records = [
+            pair for pair in records
+            if (time_from is None or pair[0].occurred_at.time() >= time_from)
+            and (time_to is None or pair[0].occurred_at.time() <= time_to)
+        ]
     return [
         {
             "id": event.id,
