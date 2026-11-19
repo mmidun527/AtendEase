@@ -1411,7 +1411,7 @@ function App() {
       .catch(err => { if(current) { setError(err instanceof Error ? err.message : 'Could not load employee profile'); setSelectedEmployee(null) } })
       .finally(() => { if(current) setProfileLoading(false) })
     return () => { current = false }
-  }, [selectedEmployee?.id]
+  }, [selectedEmployee?.id])
 
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
@@ -1639,7 +1639,7 @@ function formatEmployeeDate(value: string) {
 
 function formatMinutes(value: number) {
   const safe = Math.max(0, Math.round(value || 0))
-  return \`\${Math.floor(safe / 60)}h \${String(safe % 60).padStart(2,'0')}m\`
+  return `${Math.floor(safe / 60)}h ${String(safe % 60).padStart(2,'0')}m`
 }
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -1654,12 +1654,12 @@ function downloadBlob(blob: Blob, filename: string) {
 }
 
 function EmployeeStat({label,value,note,tone=''}:{label:string;value?:number;note:string;tone?:string}) {
-  return <article className={\`employee-stat-card \${tone}\`}><span>{label}</span><strong>{value ?? '—'}</strong><small>{note}</small></article>
+  return <article className={`employee-stat-card ${tone}`}><span>{label}</span><strong>{value ?? '—'}</strong><small>{note}</small></article>
 }
 
 function FaceEnrollmentBadge({status}:{status:Employee['face_enrollment_status']}) {
   const labels = {complete:'Enrollment complete',needs_attention:'Needs attention',not_enrolled:'Not enrolled'}
-  return <span className={\`face-enrollment-badge \${status}\`}><i/>{labels[status]}</span>
+  return <span className={`face-enrollment-badge ${status}`}><i/>{labels[status]}</span>
 }
 
 function EmployeeProfilePanel({profile,loading,onBack,onEdit,onEnroll,onToggleStatus}:{profile:EmployeeProfile;loading:boolean;onBack:()=>void;onEdit:()=>void;onEnroll:()=>void;onToggleStatus:()=>void}) {
@@ -1690,7 +1690,7 @@ function EmployeeProfilePanel({profile,loading,onBack,onEdit,onEnroll,onToggleSt
       {loading?<div className="empty-cell">Updating attendance history…</div>:<div className="table-wrap"><table className="employee-history-table"><thead><tr><th>DATE</th><th>STATUS</th><th>FIRST IN</th><th>LAST OUT</th><th>WORKED</th><th>REQUIRED</th><th>EXTRA MINUTES</th><th>SESSIONS</th></tr></thead><tbody>
         {profile.history.map(row=><tr key={row.work_date}>
           <td>{formatEmployeeDate(row.work_date)}</td>
-          <td><span className={\`attendance-status \${row.status}\`}>{row.status.replace(/_/g,' ')}</span></td>
+          <td><span className={`attendance-status ${row.status}`}>{row.status.replace(/_/g,' ')}</span></td>
           <td>{row.first_in?.slice(11,16)||'—'}</td><td>{row.last_out?.slice(11,16)|| (row.open_session?'Open':'—')}</td>
           <td>{formatMinutes(row.worked_minutes)}</td><td>{formatMinutes(row.required_minutes)}</td><td className={row.extra_minutes<0?'short-hours-value':''}>{row.extra_minutes>0?'+':''}{row.extra_minutes}</td><td>{row.sessions}</td>
         </tr>)}
@@ -1727,7 +1727,7 @@ function EmployeeImportModal({onClose,onComplete}:{onClose:()=>void;onComplete:(
     try{
       const imported=await api.importEmployees(file)
       setResult(imported)
-      setNotice(\`Imported \${imported.imported_count} employee(s); \${imported.failed_count} row(s) skipped.\`)
+      setNotice(`Imported ${imported.imported_count} employee(s); ${imported.failed_count} row(s) skipped.`)
       onComplete()
     }catch(e){setError(e instanceof Error?e.message:'Import failed')}
     finally{setBusy(false)}
@@ -1757,7 +1757,7 @@ function EmployeeImportModal({onClose,onComplete}:{onClose:()=>void;onComplete:(
     <div className="form-actions">
       <button className="secondary-btn" type="button" onClick={onClose} disabled={busy}>Close</button>
       <button className="secondary-btn" type="button" onClick={previewImport} disabled={!file||busy}>{busy?'Processing…':'Preview import'}</button>
-      <button className="primary-btn" type="button" onClick={confirmImport} disabled={!file||!preview||preview.valid_rows===0||busy||!!result}>{busy?'Importing…':\`Import \${preview?.valid_rows||0} valid rows\`}</button>
+      <button className="primary-btn" type="button" onClick={confirmImport} disabled={!file||!preview||preview.valid_rows===0||busy||!!result}>{busy?'Importing…':`Import ${preview?.valid_rows||0} valid rows`}</button>
     </div>
   </Modal>
 }
