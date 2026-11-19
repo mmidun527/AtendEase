@@ -16,9 +16,82 @@ export type Employee = {
   employee_code: string
   full_name: string
   department_id: number | null
+  department_name?: string | null
   is_active: boolean
   created_at: string
   enrollment_image_count: number
+  face_enrollment_status: 'complete' | 'needs_attention' | 'not_enrolled'
+  recognition_ready: boolean
+}
+
+export type EmployeeStatistics = {
+  total_employees: number
+  active_employees: number
+  inactive_employees: number
+  face_enrolled_employees: number
+  employees_requiring_face_enrollment: number
+}
+
+export type EmployeeProfile = {
+  employee: Employee
+  attendance_summary: {
+    history_days: number
+    scheduled_days: number
+    days_present: number
+    absent_days: number
+    attendance_rate: number
+    total_worked_minutes: number
+  }
+  history: {
+    work_date: string
+    status: string
+    first_in: string | null
+    last_out: string | null
+    worked_minutes: number
+    required_minutes: number
+    extra_minutes: number
+    sessions: number
+    open_session: boolean
+    calendar_day_type: string
+    is_scheduled_workday: boolean
+  }[]
+}
+
+export type EmployeeImportPreview = {
+  total_rows: number
+  valid_rows: number
+  invalid_rows: number
+  warning_rows: number
+  rows: {
+    row_number: number
+    employee_code: string
+    full_name: string
+    department_name: string
+    department_id: number | null
+    valid: boolean
+    errors: string[]
+    warnings: string[]
+  }[]
+}
+
+export type EmployeeImportResult = {
+  imported_count: number
+  failed_count: number
+  imported: { row_number: number; employee_code: string; status: string; message: string }[]
+  failed: { row_number: number; employee_code: string; status: string; message: string }[]
+  warnings: { row_number: number; employee_code: string; messages: string[] }[]
+}
+
+async function requestBlob(url: string): Promise<Blob> {
+  const token = sessionStorage.getItem('attendease_admin_token')
+  const headers = new Headers()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  const response = await fetch(apiUrl(url), { headers })
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(data.detail || `Request failed (${response.status})`)
+  }
+  return response.blob()
 }
 
 async function request<T>(
@@ -59,10 +132,26 @@ export const api = {
       body: JSON.stringify({ name }),
     }),
 
-  employees: (includeInactive = false) =>
-    request<Employee[]>(
-      `/api/employees?include_inactive=${includeInactive}`
-    ),
+  employees: (filters: {
+    includeInactive?: boolean
+    search?: string
+    departmentId?: number | null
+    employmentStatus?: string
+    faceEnrollmentStatus?: string
+  } = {}) => {
+    const params = new URLSearchParams()
+    params.set('include_inactive', String(filters.includeInactive ?? false))
+    if (filters.search?.trim()) params.set('search', filters.search.trim())
+    if (filters.departmentId) params.set('department_id', String(filters.departmentId))
+    if (filters.employmentStatus && filters.employmentStatus !== 'all') params.set('employment_status', filters.employmentStatus)
+    if (filters.faceEnrollmentStatus && filters.faceEnrollmentStatus !== 'all') params.set('face_enrollment_status', filters.faceEnrollmentStatus)
+    return request<Employee[]>(`/api/employees?${params.toString()}`)
+  },
+
+  employeeStats: () => request<EmployeeStatistics>('/api/employees/stats'),
+
+  employeeProfile: (id: number, historyDays = 30) =>
+    request<EmployeeProfile>(`/api/employees/${id}/profile?history_days=${historyDays}`),
 
   createEmployee: (payload: {
     employee_code: string
@@ -74,6 +163,22 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+
+  employeeImportTemplate: () => requestBlob('/api/employees/import-template'),
+  exportEmployees: (format: 'csv' | 'xlsx', includeInactive = true) =>
+    requestBlob(`/api/employees/export?format=${format}&include_inactive=${includeInactive}`),
+
+  previewEmployeeImport: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<EmployeeImportPreview>('/api/employees/import/preview', { method: 'POST', body: form })
+  },
+
+  importEmployees: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<EmployeeImportResult>('/api/employees/import', { method: 'POST', body: form })
+  },
 
   updateEmployee: (
     id: number,
@@ -87,8 +192,9 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  uploadEnrollment: (id: number, images: Blob[]) => {
+  uploadEnrollment: (id: number, images: Blob[], replaceExisting = false) => {
     const form = new FormData()
+    form.append('replace_existing', String(replaceExisting))
 
     images.forEach((image, index) => {
       form.append('images', image, `capture-${index + 1}.jpg`)
