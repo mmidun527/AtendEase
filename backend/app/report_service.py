@@ -118,6 +118,8 @@ def build_monthly_report(
                 and row["is_scheduled_workday"]
                 and not row["has_punch"]
             )
+            if row["is_upcoming"]:
+                row["status"] = "upcoming"
             row["is_calendar_off"] = not row["is_scheduled_workday"]
             employee_days.append(row)
             daily_rows.append(row)
