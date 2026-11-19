@@ -157,28 +157,106 @@ function MonthlyReportsPage() {
   </section>
 }
 
-function AttendancePage() {
+function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>void}) {
   const today = new Date()
-  const localDate = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`
-  const [selectedDate,setSelectedDate]=useState(localDate)
+  const todayString = String(today.getFullYear())+'-'+String(today.getMonth()+1).padStart(2,'0')+'-'+String(today.getDate()).padStart(2,'0')
+  type AttendanceTab = 'daily' | 'punches' | 'analytics'
+  const [tab,setTab]=useState<AttendanceTab>('daily')
+  const [selectedDate,setSelectedDate]=useState(todayString)
   const [data,setData]=useState<AttendanceDay|null>(null)
-  const [events,setEvents]=useState<PunchEvent[]>([])
+  const [dailyEvents,setDailyEvents]=useState<PunchEvent[]>([])
+  const [punchEvents,setPunchEvents]=useState<PunchEvent[]>([])
+  const [departments,setDepartments]=useState<Department[]>([])
   const [loading,setLoading]=useState(false)
+  const [punchLoading,setPunchLoading]=useState(false)
+  const [analyticsLoading,setAnalyticsLoading]=useState(false)
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
+  const [search,setSearch]=useState('')
+  const [departmentFilter,setDepartmentFilter]=useState('all')
+  const [statusFilter,setStatusFilter]=useState('all')
+  const [quickFilter,setQuickFilter]=useState('all')
+  const [expandedEmployee,setExpandedEmployee]=useState<number|null>(null)
   const [editingEvent,setEditingEvent]=useState<PunchEvent|null>(null)
   const [editEventTime,setEditEventTime]=useState('')
   const [editReason,setEditReason]=useState('')
   const [savingCorrection,setSavingCorrection]=useState(false)
-  async function load() {
-    setLoading(true);setError('')
-    try {
-      const [dayRows,eventRows]=await Promise.all([attendanceApi.day(selectedDate),attendanceApi.events(selectedDate)])
-      setData(dayRows);setEvents(eventRows)
-    } catch(e) {setError(e instanceof Error?e.message:'Could not load attendance')}
-    finally {setLoading(false)}
+  const [punchStartDate,setPunchStartDate]=useState(todayString)
+  const [punchEndDate,setPunchEndDate]=useState(todayString)
+  const [punchSearch,setPunchSearch]=useState('')
+  const [punchDepartment,setPunchDepartment]=useState('all')
+  const [punchEventType,setPunchEventType]=useState('all')
+  const [punchSource,setPunchSource]=useState('all')
+  const [punchStatus,setPunchStatus]=useState('all')
+  const [punchSort,setPunchSort]=useState<'desc'|'asc'>('desc')
+  const [analyticsStart,setAnalyticsStart]=useState(()=>{
+    const d=new Date();d.setDate(d.getDate()-29)
+    return String(d.getFullYear())+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')
+  })
+  const [analyticsEnd,setAnalyticsEnd]=useState(todayString)
+  const [analyticsDepartment,setAnalyticsDepartment]=useState('all')
+  const [analytics,setAnalytics]=useState<import('./api').AttendanceAnalytics|null>(null)
+  const [historyEventId,setHistoryEventId]=useState<number|null>(null)
+  const [correctionHistory,setCorrectionHistory]=useState<{actor:string;created_at:string;reason:string|null;before:{event_type?:string;occurred_at?:string};after:{event_type?:string;occurred_at?:string}}[]>([])
+  const [historyLoading,setHistoryLoading]=useState(false)
+
+  const hhmm=(n:number)=>{const value=Math.max(0,Math.round(n||0));return String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0')}
+  const signedMinutes=(n:number)=>n>0?'+'+n+' min':n<0?'−'+Math.abs(n)+' min':'0 min'
+  const displayDate=(value:string)=>new Date(value+'T00:00:00').toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'short',year:'numeric'})
+  const statusLabel=(value:string)=>({
+    completed:'Completed',
+    in_progress:'In progress',
+    absent:'Absent',
+    short_hours:'Short hours',
+    worked_on_off_day:'Worked on weekly off / holiday',
+    holiday:'Holiday',
+    weekly_off:'Weekly off',
+    company_closed:'Company closed',
+    upcoming:'Upcoming',
+  } as Record<string,string>)[value]||value.replace(/_/g,' ')
+  const changeDate=(days:number)=>{
+    const next=new Date(selectedDate+'T00:00:00')
+    next.setDate(next.getDate()+days)
+    const value=String(next.getFullYear())+'-'+String(next.getMonth()+1).padStart(2,'0')+'-'+String(next.getDate()).padStart(2,'0')
+    if(value<=todayString)setSelectedDate(value)
   }
-  useEffect(()=>{load()},[selectedDate])
+
+  async function loadDaily() {
+    setLoading(true);setError('')
+    try{
+      const [dayRows,eventRows]=await Promise.all([attendanceApi.day(selectedDate),attendanceApi.events(selectedDate)])
+      setData(dayRows);setDailyEvents(eventRows)
+    }catch(e){setError(e instanceof Error?e.message:'Could not load attendance')}
+    finally{setLoading(false)}
+  }
+  async function loadPunches() {
+    setPunchLoading(true);setError('')
+    try{
+      const rows=await attendanceApi.events(selectedDate,{
+        startDate:punchStartDate,endDate:punchEndDate,
+        departmentId:punchDepartment==='all'?null:Number(punchDepartment),
+        search:punchSearch,eventType:punchEventType as 'IN'|'OUT'|'all',
+        source:punchSource,recordStatus:punchStatus as 'all'|'valid'|'voided',sort:punchSort,
+      })
+      setPunchEvents(rows)
+    }catch(e){setError(e instanceof Error?e.message:'Could not load punch records')}
+    finally{setPunchLoading(false)}
+  }
+  async function loadAnalytics() {
+    if(analyticsEnd<analyticsStart){setError('Analytics end date must be on or after the start date.');return}
+    setAnalyticsLoading(true);setError('')
+    try{
+      const result=await attendanceApi.analytics(analyticsStart,analyticsEnd,analyticsDepartment==='all'?null:Number(analyticsDepartment))
+      setAnalytics(result)
+    }catch(e){setError(e instanceof Error?e.message:'Could not load attendance analytics')}
+    finally{setAnalyticsLoading(false)}
+  }
+  useEffect(()=>{loadDaily()},[selectedDate])
+  useEffect(()=>{api.departments().then(setDepartments).catch(e=>setError(e instanceof Error?e.message:'Could not load departments'))},[])
+  useEffect(()=>{if(tab==='punches')loadPunches()},[tab,punchStartDate,punchEndDate,punchSearch,punchDepartment,punchEventType,punchSource,punchStatus,punchSort])
+  useEffect(()=>{if(tab==='analytics')loadAnalytics()},[tab,analyticsStart,analyticsEnd,analyticsDepartment])
+  useEffect(()=>{setPunchStartDate(selectedDate);setPunchEndDate(selectedDate)},[selectedDate])
+
   function openCorrection(event:PunchEvent){
     setEditingEvent(event)
     setEditEventTime(event.occurred_at.replace(' ','T').slice(0,16))
@@ -189,50 +267,236 @@ function AttendancePage() {
     e.preventDefault()
     if(!editingEvent)return
     if(!editEventTime||editReason.trim().length<5){setError('Enter the corrected time and a reason of at least 5 characters.');return}
+    if(!window.confirm('Save this punch correction?\n\nOriginal: '+editingEvent.occurred_at+'\nCorrected: '+editEventTime.replace('T',' ')+'\n\nThe change will be added to the audit history.'))return
     setSavingCorrection(true);setError('')
     try{
-      await adminApi.correctEvent(editingEvent.id,{
-        event_type:editingEvent.event_type,
-        occurred_at:editEventTime+':00',
-        reason:editReason.trim(),
-      })
-      setEditingEvent(null);setNotice('Punch time corrected and audit entry recorded.');await load()
+      await adminApi.correctEvent(editingEvent.id,{event_type:editingEvent.event_type,occurred_at:editEventTime+':00',reason:editReason.trim()})
+      setEditingEvent(null)
+      setNotice('Punch timestamp corrected. The original and corrected values are retained in the audit history.')
+      await Promise.all([loadDaily(),loadPunches()])
     }catch(e){setError(e instanceof Error?e.message:'Correction failed')}
     finally{setSavingCorrection(false)}
   }
-  const mins=(n:number)=>`${Math.floor(n/60)}h ${String(n%60).padStart(2,'0')}m`
-  return <section>
-    <div className="page-heading"><div><div className="eyebrow">TIME & ATTENDANCE</div><h1>Daily attendance</h1><p>Employee punches, completed hours and preliminary overtime calculation.</p></div><input className="date-input" type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)}/></div>
-    {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
-    <div className="attendance-stats">
-      <div className="attendance-stat"><span>Employees</span><strong>{data?.totals.employee_count??'—'}</strong></div>
-      <div className="attendance-stat"><span>Present</span><strong>{data?.totals.present??'—'}</strong></div>
-      <div className="attendance-stat"><span>Absent</span><strong>{data?.totals.absent??'—'}</strong></div>
-      <div className="attendance-stat"><span>In progress</span><strong>{data?.totals.in_progress??'—'}</strong></div>
-      <div className="attendance-stat"><span>Total OT</span><strong>{data?.totals.total_ot_hours??'—'}h</strong></div>
+  async function showCorrectionHistory(eventId:number){
+    setHistoryEventId(eventId);setHistoryLoading(true);setCorrectionHistory([])
+    try{const result=await adminApi.correctionHistory(eventId);setCorrectionHistory(result.history)}
+    catch(e){setError(e instanceof Error?e.message:'Could not load correction history')}
+    finally{setHistoryLoading(false)}
+  }
+  async function downloadAttendance(scope:'daily'|'punches',format:'csv'|'xlsx'){
+    setError('')
+    try{
+      const blob=scope==='daily'
+        ?await attendanceApi.export('daily',format,{
+          workDate:selectedDate,departmentId:departmentFilter==='all'?null:Number(departmentFilter),
+          search:search,status:statusFilter!=='all'?statusFilter:(quickFilter==='working'?'in_progress':quickFilter==='short'?'short_hours':quickFilter==='absent'?'absent':'all'),
+          overtimeOnly:quickFilter==='overtime',
+        })
+        :await attendanceApi.export('punches',format,{
+          startDate:punchStartDate,endDate:punchEndDate,
+          departmentId:punchDepartment==='all'?null:Number(punchDepartment),search:punchSearch,
+          eventType:punchEventType as 'IN'|'OUT'|'all',source:punchSource,
+          recordStatus:punchStatus as 'all'|'valid'|'voided',sort:punchSort,
+        })
+      const range=scope==='daily'?selectedDate:punchStartDate+'_'+punchEndDate
+      downloadBlob(blob,'attendease_'+scope+'_'+range+'.'+format)
+      setNotice((scope==='daily'?'Attendance':'Punch log')+' '+format.toUpperCase()+' export downloaded.')
+    }catch(e){setError(e instanceof Error?e.message:'Could not export attendance')}
+  }
+
+  const visibleRows=(data?.employees||[]).filter(row=>{
+    const term=search.trim().toLowerCase()
+    const searchMatch=!term||row.employee_code.toLowerCase().includes(term)||row.full_name.toLowerCase().includes(term)||(row.department||'').toLowerCase().includes(term)
+    const departmentMatch=departmentFilter==='all'||String(row.department_id||'')===departmentFilter
+    const statusMatch=statusFilter==='all'||row.status===statusFilter
+    const quickMatch=quickFilter==='all'||(quickFilter==='working'&&row.open_session)||(quickFilter==='short'&&row.status==='short_hours')||(quickFilter==='overtime'&&row.ot_hours>0)||(quickFilter==='absent'&&row.is_absent)
+    return searchMatch&&departmentMatch&&statusMatch&&quickMatch
+  })
+  const selectedIsFuture=selectedDate>todayString
+
+  return <section className="attendance-management-page">
+    <div className="page-heading attendance-page-heading">
+      <div><div className="eyebrow">TIME & ATTENDANCE</div><h1>Attendance management</h1><p>Monitor daily attendance, investigate punch events and review workforce trends.</p></div>
+      <div className="attendance-heading-actions">
+        {tab==='daily'&&<><button className="secondary-btn" onClick={()=>downloadAttendance('daily','csv')}><Download size={14}/> CSV</button><button className="secondary-btn" onClick={()=>downloadAttendance('daily','xlsx')}><FileSpreadsheet size={14}/> Excel</button></>}
+        {tab==='punches'&&<><button className="secondary-btn" onClick={()=>downloadAttendance('punches','csv')}><Download size={14}/> CSV</button><button className="secondary-btn" onClick={()=>downloadAttendance('punches','xlsx')}><FileSpreadsheet size={14}/> Excel</button></>}
+        <button className="secondary-btn" onClick={()=>tab==='daily'?loadDaily():tab==='punches'?loadPunches():loadAnalytics()} disabled={loading||punchLoading||analyticsLoading}><RefreshCw size={14}/> Refresh</button>
+      </div>
     </div>
-    <div className="panel attendance-panel">
-      <div className="panel-heading"><div><h2>Employee summary</h2><p>Shift target: configurable in Settings; night shift qualification uses the configured time window</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
-      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Employee</th><th>First IN</th><th>Last OUT</th><th>Worked</th><th>Required</th><th>Extra minutes</th><th>OT</th><th>Status</th></tr></thead>
-        <tbody>{data?.employees.map(row=><tr key={row.employee_id} className={row.status==='short_hours'?'short-hours-row':''}><td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td><td>{row.first_in?.slice(11,16)??'—'}</td><td>{row.last_out?.slice(11,16)??(row.open_session?'Working':'—')}</td><td>{mins(row.total_minutes)}</td><td>{row.required_hours}h</td><td className={row.status==='short_hours'?'short-hours-value':''}>{row.extra_minutes>0?`+${row.extra_minutes}`:row.extra_minutes}</td><td>{row.ot_hours.toFixed(2)}h</td><td><span className={`attendance-status ${row.status}`}>{row.status.replace('_',' ')}</span></td></tr>)}
-        {data && data.employees.length===0&&<tr><td colSpan={8} className="empty-cell">No active employees registered.</td></tr>}
-        {!data&&<tr><td colSpan={8} className="empty-cell">{loading?'Loading attendance...':'No data'}</td></tr>}</tbody></table></div>
+    {error&&<div className="inline-error">{error}</div>}
+    {notice&&<div className="report-notice">{notice}<button className="text-action" onClick={()=>setNotice('')}>Dismiss</button></div>}
+
+    <div className="attendance-tabs" role="tablist" aria-label="Attendance sections">
+      <button role="tab" aria-selected={tab==='daily'} className={tab==='daily'?'active':''} onClick={()=>setTab('daily')}><CalendarDays size={15}/> Daily Summary</button>
+      <button role="tab" aria-selected={tab==='punches'} className={tab==='punches'?'active':''} onClick={()=>setTab('punches')}><Clock3 size={15}/> Punch Log</button>
+      <button role="tab" aria-selected={tab==='analytics'} className={tab==='analytics'?'active':''} onClick={()=>setTab('analytics')}><Activity size={15}/> Attendance Analytics</button>
     </div>
-    <div className="panel attendance-panel events-panel">
-      <div className="panel-heading"><div><h2>Punch log</h2><p>Server-recorded events for {selectedDate}</p></div><span className="event-count">{events.length} events</span></div>
-      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Time</th><th>Employee</th><th>Event</th><th>Match score</th><th>Source</th><th>Admin</th></tr></thead><tbody>
-        {events.map(event=><tr key={event.id}><td>{event.occurred_at.slice(11,19)}</td><td><strong>{event.full_name}</strong><small>{event.employee_code}</small></td><td><span className={`punch-pill ${event.is_voided?'out':event.event_type.toLowerCase()}`}>{event.is_voided?`VOIDED ${event.event_type}`:event.event_type}</span></td><td>{event.confidence===null?'—':`${(event.confidence*100).toFixed(1)}%`}</td><td>{event.source}</td><td>{event.is_voided?'—':<button className="text-action" onClick={()=>openCorrection(event)}>Edit time</button>}</td></tr>)}
-        {events.length===0&&<tr><td colSpan={6} className="empty-cell">No punches recorded for this date.</td></tr>}
-      </tbody></table></div>
-    </div>
-    <p className="attendance-disclaimer">Open sessions show zero extra minutes until the OUT punch is confirmed. Closed sessions show signed extra minutes. Monthly Summary counts only positive daily extra minutes.</p>
-    {editingEvent&&<Modal title="Correct punch time" subtitle={`${editingEvent.full_name} · ${editingEvent.event_type} · ${editingEvent.employee_code}`} onClose={()=>!savingCorrection&&setEditingEvent(null)}>
+
+    {tab==='daily'&&<>
+      <div className="attendance-date-toolbar panel">
+        <div className="attendance-date-navigation">
+          <button className="secondary-btn" onClick={()=>changeDate(-1)}>← Previous day</button>
+          <button className="secondary-btn" onClick={()=>setSelectedDate(todayString)}>Today</button>
+          <button className="secondary-btn" onClick={()=>changeDate(1)} disabled={selectedDate>=todayString}>Next day →</button>
+        </div>
+        <div className="attendance-selected-date"><CalendarDays size={17}/><span><strong>{displayDate(selectedDate)}</strong><small>{selectedIsFuture?'Upcoming date · not a completed attendance record':selectedDate===todayString?'Current attendance day':'Historical attendance day'}</small></span></div>
+        <label className="attendance-date-picker">Select date<input className="date-input" type="date" value={selectedDate} max={todayString} onChange={e=>setSelectedDate(e.target.value)}/></label>
+      </div>
+
+      <div className="attendance-kpi-grid">
+        <article><span>Active employees</span><strong>{data?.totals.employee_count??'—'}</strong><small>Active workforce</small></article>
+        <article><span>Scheduled to work</span><strong>{data?.totals.scheduled_workdays??'—'}</strong><small>Based on company calendar</small></article>
+        <article className="positive"><span>Present</span><strong>{data?.totals.present??'—'}</strong><small>Valid attendance recorded</small></article>
+        <article className="negative"><span>Absent</span><strong>{data?.totals.absent??'—'}</strong><small>Completed scheduled days only</small></article>
+        <article className="info"><span>Currently working</span><strong>{data?.totals.in_progress??'—'}</strong><small>Open sessions</small></article>
+        <article className="warning"><span>Short hours</span><strong>{data?.totals.short_hours??'—'}</strong><small>Below required hours</small></article>
+        <article className="accent"><span>Total overtime</span><strong>{data?hhmm(Math.round(data.totals.total_ot_hours*60)):'—'}</strong><small>Configured OT rounding</small></article>
+      </div>
+
+      <div className="panel attendance-daily-panel">
+        <div className="attendance-panel-heading"><div><h2>Daily employee attendance</h2><p>{data?visibleRows.length+' of '+data.employees.length+' active employees':'Attendance records and working-hour details'}</p></div><span className="event-count">{displayDate(selectedDate)}</span></div>
+        <div className="attendance-filter-row">
+          <label className="attendance-search"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search employee ID, name or department"/></label>
+          <select value={departmentFilter} onChange={e=>setDepartmentFilter(e.target.value)} aria-label="Filter by department"><option value="all">All departments</option>{departments.map(dept=><option key={dept.id} value={dept.id}>{dept.name}</option>)}</select>
+          <select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} aria-label="Filter by attendance status"><option value="all">All statuses</option><option value="completed">Completed</option><option value="in_progress">In progress</option><option value="absent">Absent</option><option value="short_hours">Short hours</option><option value="worked_on_off_day">Worked on off day</option><option value="holiday">Holiday</option><option value="weekly_off">Weekly off</option><option value="company_closed">Company closed</option><option value="upcoming">Upcoming</option></select>
+          <select value={quickFilter} onChange={e=>setQuickFilter(e.target.value)} aria-label="Quick attendance filter"><option value="all">All employees</option><option value="working">Currently working</option><option value="short">Short working hours</option><option value="overtime">Has overtime</option><option value="absent">Absent employees</option></select>
+          <button className="secondary-btn" onClick={()=>{setSearch('');setDepartmentFilter('all');setStatusFilter('all');setQuickFilter('all')}}>Reset filters</button>
+        </div>
+        <div className="table-wrap attendance-table-wrap">
+          <table className="attendance-table attendance-management-table">
+            <thead><tr><th>EMPLOYEE ID</th><th>EMPLOYEE NAME</th><th>DEPARTMENT</th><th>FIRST IN</th><th>LAST OUT</th><th>WORKED</th><th>REQUIRED</th><th>EXTRA</th><th>OVERTIME</th><th>STATUS</th><th>ACTIONS</th></tr></thead>
+            {visibleRows.map(row=><tbody key={row.employee_id} className="attendance-row-group">
+              <tr className={row.status==='short_hours'?'short-hours-row':''}>
+                <td className="attendance-code">{row.employee_code}</td>
+                <td><button className="attendance-employee-link" onClick={()=>onViewEmployee(row.employee_id)}>{row.full_name}</button></td>
+                <td>{row.department||'Unassigned'}</td><td>{row.first_in?.slice(11,16)||'—'}</td>
+                <td>{row.last_out?.slice(11,16)||(row.open_session?<span className="working-now">Working</span>:'—')}</td>
+                <td className="numeric-cell">{hhmm(row.total_minutes)}</td><td className="numeric-cell">{hhmm(row.required_minutes)}</td>
+                <td className={row.extra_minutes<0?'short-hours-value numeric-cell':'numeric-cell'}>{signedMinutes(row.extra_minutes)}</td>
+                <td className="numeric-cell">{hhmm(Math.round(row.ot_hours*60))}</td>
+                <td><span className={'attendance-status '+row.status}>{statusLabel(row.status)}</span></td>
+                <td><button className="small-btn" onClick={()=>setExpandedEmployee(expandedEmployee===row.employee_id?null:row.employee_id)}>{expandedEmployee===row.employee_id?'Hide':'Details'}</button></td>
+              </tr>
+              {expandedEmployee===row.employee_id&&<tr className="attendance-detail-row"><td colSpan={11}>
+                <div className="attendance-detail-grid">
+                  <section><h3>Working sessions</h3>
+                    {!row.sessions.length&&<p className="attendance-muted">No valid attendance sessions for this date.</p>}
+                    {row.sessions.map((session,index)=><div className="attendance-session-card" key={row.employee_id+'-'+index}>
+                      <div><strong>Session {index+1}</strong><small>{session.out_at?'Completed session':'Open session · OUT punch pending'}</small></div>
+                      <span>{session.in_at.slice(11,16)} → {session.out_at?.slice(11,16)||'Not punched OUT'}</span><b>{session.out_at?hhmm(session.minutes):'In progress'}</b>
+                    </div>)}
+                  </section>
+                  <section><h3>Day calculation</h3>
+                    <div className="attendance-detail-facts">
+                      <div><small>First IN</small><strong>{row.first_in?.slice(11,16)||'—'}</strong></div>
+                      <div><small>Last OUT</small><strong>{row.last_out?.slice(11,16)||(row.open_session?'Pending':'—')}</strong></div>
+                      <div><small>Working / required</small><strong>{hhmm(row.total_minutes)} / {hhmm(row.required_minutes)}</strong></div>
+                      <div><small>Extra / shortage</small><strong className={row.extra_minutes<0?'short-hours-value':''}>{signedMinutes(row.extra_minutes)}</strong></div>
+                      <div><small>Overtime</small><strong>{hhmm(Math.round(row.ot_hours*60))}</strong></div>
+                      <div><small>Calendar</small><strong>{row.calendar_title||statusLabel(row.calendar_day_type)}</strong></div>
+                    </div>
+                  </section>
+                  <section className="attendance-related-events"><h3>Related punch events</h3>
+                    {dailyEvents.filter(event=>event.employee_id===row.employee_id).map(event=><div key={event.id}><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span><strong>{event.occurred_at.slice(11,19)}</strong><small>{event.source}{event.is_voided?' · Voided':''}</small></div>)}
+                    {!dailyEvents.some(event=>event.employee_id===row.employee_id)&&<p className="attendance-muted">No punch events recorded for this date.</p>}
+                  </section>
+                </div>
+              </td></tr>}
+            </tbody>)}
+            {!data&&<tbody><tr><td colSpan={11} className="empty-cell">{loading?'Loading attendance…':'Attendance data is not available.'}</td></tr></tbody>}
+            {data&&visibleRows.length===0&&<tbody><tr><td colSpan={11} className="empty-cell">No employees match the selected filters.</td></tr></tbody>}
+          </table>
+        </div>
+        <div className="attendance-table-footnote">Working time is displayed as HH:MM. An open session does not generate negative extra minutes until an OUT punch is recorded. Short hours display signed negative minutes.</div>
+      </div>
+    </>}
+
+    {tab==='punches'&&<div className="panel attendance-punch-panel">
+      <div className="attendance-panel-heading"><div><h2>Punch event management</h2><p>Search, inspect and correct recorded attendance events. Voided records remain available for audit.</p></div><span className="event-count">{punchEvents.length} events</span></div>
+      <div className="punch-filter-grid">
+        <label>From date<input className="date-input" type="date" value={punchStartDate} onChange={e=>setPunchStartDate(e.target.value)}/></label>
+        <label>To date<input className="date-input" type="date" value={punchEndDate} onChange={e=>setPunchEndDate(e.target.value)}/></label>
+        <label className="punch-search-label">Employee search<input value={punchSearch} onChange={e=>setPunchSearch(e.target.value)} placeholder="Employee ID or name"/></label>
+        <label>Department<select value={punchDepartment} onChange={e=>setPunchDepartment(e.target.value)}><option value="all">All departments</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
+        <label>Event type<select value={punchEventType} onChange={e=>setPunchEventType(e.target.value)}><option value="all">IN and OUT</option><option value="IN">IN only</option><option value="OUT">OUT only</option></select></label>
+        <label>Source<select value={punchSource} onChange={e=>setPunchSource(e.target.value)}><option value="all">All sources</option><option value="auto_face">Face terminal</option><option value="mobile_camera">Mobile camera</option><option value="admin_correction">Admin correction</option><option value="testing">Testing</option></select></label>
+        <label>Record status<select value={punchStatus} onChange={e=>setPunchStatus(e.target.value)}><option value="all">Valid and voided</option><option value="valid">Valid only</option><option value="voided">Voided only</option></select></label>
+        <label>Sort by time<select value={punchSort} onChange={e=>setPunchSort(e.target.value as 'asc'|'desc')}><option value="desc">Newest first</option><option value="asc">Oldest first</option></select></label>
+        <button className="secondary-btn punch-reset" onClick={()=>{setPunchStartDate(selectedDate);setPunchEndDate(selectedDate);setPunchSearch('');setPunchDepartment('all');setPunchEventType('all');setPunchSource('all');setPunchStatus('all');setPunchSort('desc')}}>Reset filters</button>
+      </div>
+      <div className="table-wrap attendance-table-wrap"><table className="attendance-table punch-management-table">
+        <thead><tr><th>DATE & TIME</th><th>EMPLOYEE</th><th>DEPARTMENT</th><th>EVENT</th><th>SOURCE</th><th>MATCH SCORE</th><th>RECORD STATUS</th><th>ADMIN ACTIONS</th></tr></thead>
+        {punchEvents.map(event=><tbody key={event.id}>
+          <tr className={event.is_voided?'voided-event-row':''}>
+            <td><strong>{event.occurred_at.slice(0,10)}</strong><small>{event.occurred_at.slice(11,19)}</small></td>
+            <td><strong>{event.full_name}</strong><small>{event.employee_code}</small></td><td>{event.department||'Unassigned'}</td>
+            <td><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span></td>
+            <td>{event.source.replace(/_/g,' ')}</td><td>{event.confidence===null?'—':(event.confidence*100).toFixed(1)+'%'}</td>
+            <td><span className={'punch-record-status '+(event.is_voided?'voided':'valid')}>{event.is_voided?'Voided':'Valid'}</span></td>
+            <td className="punch-admin-actions">{!event.is_voided&&<button className="text-action" onClick={()=>openCorrection(event)}>Correct time</button>}{event.source==='admin_correction'&&<button className="text-action" onClick={()=>showCorrectionHistory(event.id)}>Audit history</button>}</td>
+          </tr>
+          {historyEventId===event.id&&<tr className="punch-audit-row"><td colSpan={8}>
+            <div className="punch-audit-panel"><div><strong>Correction audit history</strong><button className="text-action" onClick={()=>setHistoryEventId(null)}>Close</button></div>
+              {historyLoading?<p>Loading audit history…</p>:!correctionHistory.length?<p>No correction audit entries were found.</p>:correctionHistory.map((entry,index)=><article key={index}>
+                <span>Corrected by {entry.actor} · {entry.created_at}</span><p><b>Original:</b> {entry.before.occurred_at||'—'} <b>Corrected:</b> {entry.after.occurred_at||'—'}</p><small>Reason: {entry.reason||'Not recorded'}</small>
+              </article>)}
+            </div>
+          </td></tr>}
+        </tbody>)}
+        {punchLoading&&<tbody><tr><td colSpan={8} className="empty-cell">Loading punch records…</td></tr></tbody>}
+        {!punchLoading&&punchEvents.length===0&&<tbody><tr><td colSpan={8} className="empty-cell">No punch events match these filters.</td></tr></tbody>}
+      </table></div>
+      <p className="attendance-table-footnote">Punch events are retained. Voided events are read-only, and administrator corrections require a reason and are recorded with the original value, corrected value, actor and timestamp.</p>
+    </div>}
+
+    {tab==='analytics'&&<div className="attendance-analytics-page">
+      <div className="panel analytics-controls">
+        <div><h2>Attendance analytics</h2><p>Trends and comparisons use the same daily attendance calculations as the attendance table.</p></div>
+        <label>From<input className="date-input" type="date" max={todayString} value={analyticsStart} onChange={e=>setAnalyticsStart(e.target.value)}/></label>
+        <label>To<input className="date-input" type="date" max={todayString} value={analyticsEnd} onChange={e=>setAnalyticsEnd(e.target.value)}/></label>
+        <label>Department<select value={analyticsDepartment} onChange={e=>setAnalyticsDepartment(e.target.value)}><option value="all">All departments</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
+      </div>
+      {analyticsLoading&&!analytics?<div className="panel empty-cell">Calculating attendance trends…</div>:analytics&&<>
+        <div className="analytics-kpi-grid">
+          <article><span>Overall attendance</span><strong>{analytics.summary.attendance_percentage.toFixed(1)}%</strong><small>{analytics.summary.present_employee_days} present employee-days</small></article>
+          <article><span>Scheduled employee-days</span><strong>{analytics.summary.scheduled_employee_days}</strong><small>{analytics.summary.active_employees} active employees</small></article>
+          <article><span>Absences</span><strong>{analytics.summary.absent_employee_days}</strong><small>Scheduled days without a valid punch</small></article>
+          <article><span>Short-hours days</span><strong>{analytics.summary.short_hours_employee_days}</strong><small>Below required working time</small></article>
+          <article><span>Total overtime</span><strong>{hhmm(Math.round(analytics.summary.total_overtime_hours*60))}</strong><small>After company OT rounding</small></article>
+        </div>
+        <div className="analytics-chart-grid">
+          <section className="panel analytics-chart-panel"><div className="attendance-panel-heading"><div><h2>Daily attendance trend</h2><p>Attendance percentage and absence count by day</p></div></div>
+            {!analytics.daily.length?<p className="attendance-muted">No completed attendance days in this date range.</p>:<div className="daily-trend-list">{analytics.daily.map(day=><div className="daily-trend-row" key={day.work_date}>
+              <span>{new Date(day.work_date+'T00:00:00').toLocaleDateString(undefined,{day:'numeric',month:'short'})}</span>
+              <div className="trend-track"><i style={{width:Math.max(0,Math.min(100,day.attendance_percentage))+'%'}}/></div>
+              <strong>{day.attendance_percentage.toFixed(0)}%</strong><small>{day.present}/{day.scheduled} present · {day.absent} absent</small>
+            </div>)}</div>}
+          </section>
+          <section className="panel analytics-chart-panel"><div className="attendance-panel-heading"><div><h2>Department comparison</h2><p>Attendance percentage by department</p></div></div>
+            {!analytics.departments.length?<p className="attendance-muted">No department data for this range.</p>:<div className="department-trend-list">{analytics.departments.map(dept=><div key={dept.department_id??'unassigned'} className="department-trend-row">
+              <div><strong>{dept.department}</strong><small>{dept.present}/{dept.scheduled} present · {dept.absent} absent</small></div>
+              <div className="trend-track"><i style={{width:Math.max(0,Math.min(100,dept.attendance_percentage))+'%'}}/></div><b>{dept.attendance_percentage.toFixed(1)}%</b>
+            </div>)}</div>}
+          </section>
+        </div>
+        <section className="panel analytics-employee-panel"><div className="attendance-panel-heading"><div><h2>Employee attendance summary</h2><p>Present days, absences, short hours and overtime within the selected range</p></div><span className="event-count">{analytics.employees.length} employees</span></div>
+          <div className="table-wrap"><table className="attendance-table"><thead><tr><th>EMPLOYEE</th><th>DEPARTMENT</th><th>SCHEDULED</th><th>PRESENT</th><th>ABSENT</th><th>SHORT HOURS</th><th>WORKED</th><th>OVERTIME</th><th>ATTENDANCE</th></tr></thead>
+            <tbody>{analytics.employees.map(employee=><tr key={employee.employee_id}><td><strong>{employee.full_name}</strong><small>{employee.employee_code}</small></td><td>{employee.department}</td><td>{employee.scheduled_days}</td><td>{employee.present_days}</td><td>{employee.absent_days}</td><td>{employee.short_hours_days}</td><td>{hhmm(employee.worked_minutes)}</td><td>{hhmm(Math.round(employee.overtime_hours*60))}</td><td>{employee.attendance_percentage.toFixed(1)}%</td></tr>)}
+            {!analytics.employees.length&&<tr><td colSpan={9} className="empty-cell">No employee attendance data is available for this period.</td></tr>}</tbody>
+          </table></div>
+        </section>
+      </>}
+      <p className="attendance-table-footnote">Future dates are not counted as absences. Non-scheduled calendar days do not contribute to attendance percentage. Department and employee metrics use the same daily summary calculations as the attendance table.</p>
+    </div>}
+
+    {editingEvent&&<Modal title="Correct punch timestamp" subtitle={editingEvent.full_name+' · '+editingEvent.event_type+' · '+editingEvent.employee_code} onClose={()=>!savingCorrection&&setEditingEvent(null)}>
       <form className="dialog-form" onSubmit={saveCorrection}>
-        <div className="dialog-info"><span>Original timestamp</span><strong>{editingEvent.occurred_at}</strong></div>
-        <label>Correct local date and time<input type="datetime-local" value={editEventTime} onChange={e=>setEditEventTime(e.target.value)} required/></label>
-        <label>Reason<textarea value={editReason} onChange={e=>setEditReason(e.target.value)} minLength={5} rows={3} required placeholder="Explain why this timestamp needs correction."/></label>
-        <p className="field-hint">The IN/OUT type is retained to protect the attendance session link. Use Pending Punch Review for stale-session decisions.</p>
-        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setEditingEvent(null)} disabled={savingCorrection}>Cancel</button><button className="primary-btn" disabled={savingCorrection}>{savingCorrection?'Saving…':'Save correction'}</button></div>
+        <div className="dialog-info"><span>Original timestamp · retained in audit history</span><strong>{editingEvent.occurred_at}</strong></div>
+        <label>Corrected local date and time<input type="datetime-local" value={editEventTime} onChange={e=>setEditEventTime(e.target.value)} required/></label>
+        <div className="dialog-info"><span>New timestamp</span><strong>{editEventTime?editEventTime.replace('T',' '):'Choose a corrected timestamp'}</strong></div>
+        <label>Reason for correction<textarea value={editReason} onChange={e=>setEditReason(e.target.value)} minLength={5} rows={3} required placeholder="Explain why this timestamp needs correction."/></label>
+        <p className="field-hint">The IN/OUT event type cannot be changed when linked to a managed session. Saving requires confirmation and writes the original timestamp, corrected timestamp, administrator and correction time to the audit trail.</p>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setEditingEvent(null)} disabled={savingCorrection}>Cancel</button><button className="primary-btn" disabled={savingCorrection||editReason.trim().length<5}>{savingCorrection?'Saving…':'Review and save correction'}</button></div>
       </form>
     </Modal>}
   </section>
@@ -1599,7 +1863,7 @@ function App() {
 
       {page === 'Face terminal' && <FaceTerminal />}
 
-      {page === 'Attendance' && <AttendancePage />}
+      {page === 'Attendance' && <AttendancePage onViewEmployee={(employeeId)=>{const employee=allEmployees.find(item=>item.id===employeeId);if(employee){setSelectedEmployee(employee);setPage('Employees')}}} />}
       {page === 'Monthly reports' && <MonthlyReportsPage />}
       {page === 'Settings' && <AdminSettingsPage />}
       {page === 'Session review' && <SessionReviewPage />}
