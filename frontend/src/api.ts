@@ -288,12 +288,26 @@ export type MonthlyEmployeeSummary = {
   total_ot_hours: number
 }
 
+export type MonthlyPunchLogEntry = {
+  id:number
+  employee_id:number
+  employee_code:string
+  full_name:string
+  event_type:'IN'|'OUT'
+  occurred_at:string
+  confidence:number|null
+  source:string
+  is_voided:boolean
+}
+
 export type MonthlyReport = {
   year: number
   month: number
   month_name: string
   employee_count: number
   summary: MonthlyEmployeeSummary[]
+  daily: AttendanceRow[]
+  punch_log: MonthlyPunchLogEntry[]
 }
 
 export const reportsApi = {
@@ -498,6 +512,7 @@ export type AttendanceSettings = {
   face_stability_seconds: number
   recognition_consistent_frames: number
   face_rearm_seconds: number
+  manual_scan_button_enabled: boolean
 }
 
 export type TerminalConfig = {
@@ -505,6 +520,7 @@ export type TerminalConfig = {
   recognition_consistent_frames:number
   face_rearm_seconds:number
   punch_cooldown_minutes:number
+  manual_scan_button_enabled:boolean
 }
 
 export const authApi = {
