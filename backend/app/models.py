@@ -235,6 +235,7 @@ class AttendanceSettings(TenantMixin, Base):
     face_stability_seconds: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
     recognition_consistent_frames: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
     face_rearm_seconds: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    manual_scan_button_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
 _TENANT_MODELS = [Department, Employee, ShiftRule, FaceTemplate, FaceEnrollmentImage, PunchEvent, AttendanceSession, PendingAttendancePunch, DailyAttendance, AdminUser, AuditLog, FaceRecognitionGrant, AttendanceCalendarDay, AttendanceSettings]
