@@ -897,3 +897,16 @@ footer{color:#a0acba;font-size:10px}
 .attendance-stats.report-stats.advanced-report-stats{grid-template-columns:repeat(7,minmax(0,1fr))}
 @media(max-width:1200px){.attendance-stats.report-stats.advanced-report-stats{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:760px){.attendance-stats.report-stats.advanced-report-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+
+.report-presence-comparison{display:flex;flex-direction:column;gap:13px;padding:12px 2px}
+.report-presence-track{height:20px;display:flex;overflow:hidden;border-radius:8px;background:#edf1f5}
+.report-presence-track i{display:block;height:100%;background:#35a875}
+.report-presence-track b{display:block;height:100%;background:#e5a14c}
+.report-presence-comparison>div:last-child{display:flex;gap:22px;flex-wrap:wrap}
+.report-presence-comparison>div:last-child span{display:flex;align-items:center;gap:7px;color:#718195;font-size:10px}
+.report-presence-comparison>div:last-child strong{color:#2f455b}
+.report-presence-comparison>div:last-child i{display:inline-block;width:8px;height:8px;border-radius:50%}
+.report-presence-comparison .present-key{background:#35a875}
+.report-presence-comparison .absent-key{background:#e5a14c}
+.report-overtime-chart .report-trend-bar-track i{background:linear-gradient(180deg,#e7b96b,#c48b35)}
