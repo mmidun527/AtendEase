@@ -430,3 +430,13 @@ Current release: **Phase 16 / 0.16.0**.
 - `POST /api/admin/attendance/pending-punches/{pending_punch_id}/resolve` — apply one of the two Admin decisions with mandatory reason.
 - Startup creates the new company-scoped pending-punch table through SQLAlchemy metadata. Back up PostgreSQL before deployment.
 - Phase 16 CI runs the full backend regression suite and frontend production build.
+
+## Phase 16 — report views and terminal controls
+
+- Monthly Reports inside the application now has three tabs matching the Excel workbook: **Monthly Summary**, **Daily Details**, and **Punch Log**.
+- Daily Details shows the same activity rows and fields as Excel: date, employee, department, calendar classification/note, first IN, last OUT, the first four IN/OUT sessions, worked hours, required hours, signed Extra Minutes, OT and status.
+- Punch Log shows employee-grouped events, event timestamps, match score, source and whether a record is valid or voided.
+- Monthly Summary includes every Excel summary field, including Total Extra Minutes. That value is the sum of positive daily Extra Minutes only.
+- Admin Settings includes **Require manual Scan button on Face Terminal**, enabled by default. When enabled, the camera preview stays on but recognition and punch processing begin only after the employee taps Scan employee. When disabled, the existing automatic walk-up scan mode is restored.
+- Face Terminal has an optional **Enter full screen mode** button. The original terminal layout remains unchanged outside that mode. Full-screen mode expands the live camera over the phone viewport and leaves a bottom panel for status, message, scan control (when enabled) and exit.
+- Existing company attendance settings are upgraded additively with `manual_scan_button_enabled BOOLEAN NOT NULL DEFAULT TRUE`, so current companies default to the manual scan button being enabled.
