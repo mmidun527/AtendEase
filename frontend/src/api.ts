@@ -324,6 +324,10 @@ export type AttendanceRow = {
   is_scheduled_workday: boolean
   is_absent: boolean
   is_calendar_off: boolean
+  is_upcoming?: boolean
+  is_completed_attendance_date?: boolean
+  department_id?: number | null
+  department?: string
   sessions: {
     in_at: string
     out_at: string | null
@@ -344,6 +348,8 @@ export type AttendanceDay = {
     scheduled_workdays: number
     completed: number
     in_progress: number
+    short_hours?: number
+    employees_with_overtime?: number
     total_ot_hours: number
   }
 }
@@ -369,6 +375,67 @@ export type PunchEvent = {
   confidence: number | null
   source: string
   is_voided?: boolean
+  department_id?: number | null
+  department?: string
+  record_status?: 'valid' | 'voided'
+}
+
+export type AttendanceAnalytics = {
+  start_date: string
+  end_date: string
+  summary: {
+    active_employees: number
+    scheduled_employee_days: number
+    present_employee_days: number
+    absent_employee_days: number
+    short_hours_employee_days: number
+    attendance_percentage: number
+    total_overtime_hours: number
+  }
+  daily: {
+    work_date: string
+    scheduled: number
+    present: number
+    absent: number
+    short_hours: number
+    overtime_hours: number
+    attendance_percentage: number
+  }[]
+  departments: {
+    department_id: number | null
+    department: string
+    scheduled: number
+    present: number
+    absent: number
+    short_hours: number
+    overtime_hours: number
+    attendance_percentage: number
+  }[]
+  employees: {
+    employee_id: number
+    employee_code: string
+    full_name: string
+    department: string
+    scheduled_days: number
+    present_days: number
+    absent_days: number
+    short_hours_days: number
+    worked_minutes: number
+    overtime_hours: number
+    attendance_percentage: number
+  }[]
+}
+
+export type AttendanceEventFilters = {
+  startDate?: string
+  endDate?: string
+  departmentId?: number | null
+  search?: string
+  eventType?: 'IN' | 'OUT' | 'all'
+  source?: string
+  recordStatus?: 'all' | 'valid' | 'voided'
+  sort?: 'asc' | 'desc'
+  employeeId?: number
 }
 
 export const attendanceApi = {
@@ -410,10 +477,58 @@ export const attendanceApi = {
       `/api/attendance/day?work_date=${date}`
     ),
 
-  events: (date: string) =>
-    request<PunchEvent[]>(
-      `/api/attendance/events?work_date=${date}`
-    ),
+  events: (date: string, filters: AttendanceEventFilters = {}) => {
+    const params = new URLSearchParams()
+    if (filters.startDate || filters.endDate) {
+      if (filters.startDate) params.set('start_date', filters.startDate)
+      if (filters.endDate) params.set('end_date', filters.endDate)
+    } else {
+      params.set('work_date', date)
+    }
+    if (filters.departmentId) params.set('department_id', String(filters.departmentId))
+    if (filters.search?.trim()) params.set('search', filters.search.trim())
+    if (filters.eventType && filters.eventType !== 'all') params.set('event_type', filters.eventType)
+    if (filters.source && filters.source !== 'all') params.set('source', filters.source)
+    if (filters.recordStatus && filters.recordStatus !== 'all') params.set('record_status', filters.recordStatus)
+    if (filters.sort) params.set('sort', filters.sort)
+    if (filters.employeeId) params.set('employee_id', String(filters.employeeId))
+    params.set('limit', '1000')
+    return request<PunchEvent[]>(`/api/attendance/events?${params.toString()}`)
+  },
+
+  analytics: (startDate: string, endDate: string, departmentId?: number | null) => {
+    const params = new URLSearchParams({ start_date: startDate, end_date: endDate })
+    if (departmentId) params.set('department_id', String(departmentId))
+    return request<AttendanceAnalytics>(`/api/admin/attendance/analytics?${params.toString()}`)
+  },
+
+  export: (scope: 'daily' | 'punches', format: 'csv' | 'xlsx', filters: {
+    workDate?: string
+    startDate?: string
+    endDate?: string
+    departmentId?: number | null
+    employeeId?: number | null
+    search?: string
+    status?: string
+    eventType?: 'IN' | 'OUT' | 'all'
+    source?: string
+    recordStatus?: 'all' | 'valid' | 'voided'
+    sort?: 'asc' | 'desc'
+  } = {}) => {
+    const params = new URLSearchParams({ scope, format })
+    if (filters.workDate) params.set('work_date', filters.workDate)
+    if (filters.startDate) params.set('start_date', filters.startDate)
+    if (filters.endDate) params.set('end_date', filters.endDate)
+    if (filters.departmentId) params.set('department_id', String(filters.departmentId))
+    if (filters.employeeId) params.set('employee_id', String(filters.employeeId))
+    if (filters.search?.trim()) params.set('search', filters.search.trim())
+    if (filters.status && filters.status !== 'all') params.set('status', filters.status)
+    if (filters.eventType && filters.eventType !== 'all') params.set('event_type', filters.eventType)
+    if (filters.source && filters.source !== 'all') params.set('source', filters.source)
+    if (filters.recordStatus && filters.recordStatus !== 'all') params.set('record_status', filters.recordStatus)
+    if (filters.sort) params.set('sort', filters.sort)
+    return requestBlob(`/api/admin/attendance/export?${params.toString()}`)
+  },
 }
 
 // Monthly Reports APIs
@@ -649,6 +764,15 @@ export const adminApi = {
         body: JSON.stringify(payload),
       }
     ),
+
+  correctionHistory: (id: number) =>
+    request<{ history: {
+      actor: string
+      created_at: string
+      reason: string | null
+      before: { event_type?: string; occurred_at?: string }
+      after: { event_type?: string; occurred_at?: string }
+    }[] }>(`/api/admin/attendance/events/${id}/corrections`),
 }
 
 // Attendance Settings APIs
