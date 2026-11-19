@@ -25,7 +25,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .database import Base, engine, get_db, SessionLocal
 from . import models
-from .report_service import build_monthly_report
+from .report_service import build_monthly_report, build_advanced_monthly_report
 from .report_export import create_monthly_workbook
 from .attendance_management import build_attendance_rows, build_attendance_analytics, query_punch_events, export_rows
 from fastapi.responses import StreamingResponse
@@ -1576,16 +1576,35 @@ def admin_overview(db: Session = Depends(get_db), admin=Depends(require_admin)):
 
 # ---------------- PHASE 5: MONTHLY REPORTS ----------------
 
-def _monthly_punch_events(db: Session, year: int, month: int):
+def _monthly_punch_events(
+    db: Session,
+    year: int,
+    month: int,
+    *,
+    department_id: int | None = None,
+    employee_id: int | None = None,
+):
     from calendar import monthrange
+
     start = datetime(year, month, 1)
     end = datetime(year, month, monthrange(year, month)[1]) + timedelta(days=1)
-    records = db.query(models.PunchEvent, models.Employee).join(
+    query = db.query(models.PunchEvent, models.Employee).join(
         models.Employee, models.PunchEvent.employee_id == models.Employee.id
     ).filter(
         models.PunchEvent.occurred_at >= start,
         models.PunchEvent.occurred_at < end,
-    ).order_by(models.PunchEvent.occurred_at.asc()).all()
+    )
+    if department_id == 0:
+        query = query.filter(models.Employee.department_id.is_(None))
+    elif department_id is not None:
+        query = query.filter(models.Employee.department_id == department_id)
+    if employee_id is not None:
+        query = query.filter(models.Employee.id == employee_id)
+
+    records = query.order_by(
+        models.PunchEvent.occurred_at.asc(),
+        models.PunchEvent.id.asc(),
+    ).all()
     return [{
         "id": event.id,
         "employee_id": employee.id,
@@ -1599,26 +1618,48 @@ def _monthly_punch_events(db: Session, year: int, month: int):
     } for event, employee in records]
 
 
+def _advanced_monthly_report_or_http_error(
+    db: Session,
+    year: int,
+    month: int,
+    department_id: int | None,
+    employee_id: int | None,
+):
+    try:
+        return build_advanced_monthly_report(
+            db,
+            year,
+            month,
+            department_id=department_id,
+            employee_id=employee_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.get("/api/reports/monthly")
 def monthly_attendance_report(
     year: int,
     month: int,
-    db: Session = Depends(get_db), admin=Depends(require_admin)
+    department_id: int | None = None,
+    employee_id: int | None = None,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
 ):
-    if year < 2000 or year > 2100:
-        raise HTTPException(status_code=422, detail="Year must be between 2000 and 2100")
-    if month < 1 or month > 12:
-        raise HTTPException(status_code=422, detail="Month must be between 1 and 12")
-    report = build_monthly_report(db, year, month)
+    report = _advanced_monthly_report_or_http_error(
+        db, year, month, department_id, employee_id
+    )
     return {
-        "year": report["year"],
-        "month": report["month"],
-        "month_name": report["month_name"],
-        "employee_count": report["employee_count"],
-        "summary": report["summary"],
-        "daily": report["daily"],
-        "punch_log": _monthly_punch_events(db, year, month),
-        "punch_log": _monthly_punch_events(db, year, month),
+        **report,
+        "punch_log": _monthly_punch_events(
+            db,
+            year,
+            month,
+            department_id=department_id,
+            employee_id=employee_id,
+        ),
     }
 
 
@@ -1626,14 +1667,28 @@ def monthly_attendance_report(
 def export_monthly_attendance_report(
     year: int,
     month: int,
-    db: Session = Depends(get_db), admin=Depends(require_admin)
+    department_id: int | None = None,
+    employee_id: int | None = None,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
 ):
-    if year < 2000 or year > 2100 or month < 1 or month > 12:
-        raise HTTPException(status_code=422, detail="Provide a valid year and month")
-    report = build_monthly_report(db, year, month)
-    events = _monthly_punch_events(db, year, month)
+    report = _advanced_monthly_report_or_http_error(
+        db, year, month, department_id, employee_id
+    )
+    events = _monthly_punch_events(
+        db,
+        year,
+        month,
+        department_id=department_id,
+        employee_id=employee_id,
+    )
     workbook = create_monthly_workbook(report, events)
-    filename = f"Attendance_{report['month_name']}_{year}.xlsx"
+    filename_suffix = (
+        f"_employee_{employee_id}" if employee_id is not None
+        else f"_department_{department_id}" if department_id is not None
+        else ""
+    )
+    filename = f"Attendance_{report['month_name']}_{year}{filename_suffix}.xlsx"
     return StreamingResponse(
         workbook,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
