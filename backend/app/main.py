@@ -793,6 +793,205 @@ def attendance_events(
     } for event, employee in records]
 
 
+
+
+# ---------------- PHASE 17: COMPANY DAILY OVERVIEW ----------------
+
+@app.get("/api/admin/overview")
+def admin_overview(db: Session = Depends(get_db), admin=Depends(require_admin)):
+    """Return company-scoped dashboard data using the existing attendance rules."""
+    from .attendance_service import IST
+    from .models import AttendanceCalendarDay
+
+    now = now_ist_naive()
+    work_date = attendance_work_date(db, now)
+    settings = db.query(models.AttendanceSettings).first()
+    day_start = settings.attendance_day_start if settings and settings.attendance_day_start else time(0, 0)
+    stale_hours = max(1, int(settings.max_open_session_hours if settings else 20))
+
+    company = db.get(models.Company, admin.company_id)
+    active_employees = db.query(models.Employee).filter(
+        models.Employee.is_active.is_(True)
+    ).order_by(models.Employee.employee_code).all()
+    employee_ids = [employee.id for employee in active_employees]
+    department_count = db.query(models.Department).filter(
+        models.Department.is_active.is_(True)
+    ).count()
+
+    # The company calendar treats explicitly entered dates as non-working;
+    # otherwise, the existing attendance service treats a date as a workday.
+    calendar_start = work_date - timedelta(days=45)
+    calendar_rows = db.query(AttendanceCalendarDay).filter(
+        AttendanceCalendarDay.calendar_date >= calendar_start,
+        AttendanceCalendarDay.calendar_date <= work_date,
+    ).all()
+    calendar_by_date = {entry.calendar_date: entry for entry in calendar_rows}
+
+    working_dates = []
+    candidate = work_date
+    while len(working_dates) < 7 and candidate >= calendar_start:
+        if candidate not in calendar_by_date:
+            working_dates.append(candidate)
+        candidate -= timedelta(days=1)
+    working_dates.reverse()
+    if not working_dates:
+        working_dates = [work_date]
+
+    # Preload the current company's valid punch history once. This avoids an
+    # employee-by-day query pattern while feeding the same events to the
+    # established employee_day_summary calculation.
+    range_start = datetime.combine(working_dates[0] - timedelta(days=1), day_start)
+    range_end = datetime.combine(work_date + timedelta(days=2), day_start)
+    valid_events = []
+    events_by_employee = {}
+    if employee_ids:
+        valid_events = db.query(models.PunchEvent).filter(
+            models.PunchEvent.employee_id.in_(employee_ids),
+            models.PunchEvent.is_voided.is_(False),
+            models.PunchEvent.source != "testing",
+            models.PunchEvent.occurred_at >= range_start,
+            models.PunchEvent.occurred_at <= range_end,
+        ).order_by(models.PunchEvent.occurred_at.asc(), models.PunchEvent.id.asc()).all()
+    for event in valid_events:
+        events_by_employee.setdefault(event.employee_id, []).append(event)
+
+    def day_info(selected_date):
+        entry = calendar_by_date.get(selected_date)
+        if entry:
+            return {
+                "calendar_day_type": entry.day_type,
+                "calendar_title": entry.title,
+                "is_scheduled_workday": False,
+            }
+        return {
+            "calendar_day_type": "working_day",
+            "calendar_title": None,
+            "is_scheduled_workday": True,
+        }
+
+    def summaries_for(selected_date):
+        return [
+            employee_day_summary(
+                db,
+                employee,
+                selected_date,
+                settings_override=settings,
+                events_override=events_by_employee.get(employee.id, []),
+                day_info_override=day_info(selected_date),
+            )
+            for employee in active_employees
+        ]
+
+    trend = []
+    today_rows = []
+    for selected_date in working_dates:
+        rows = summaries_for(selected_date)
+        if selected_date == work_date:
+            today_rows = rows
+        scheduled = [row for row in rows if row["is_scheduled_workday"]]
+        trend.append({
+            "work_date": selected_date.isoformat(),
+            "present": sum(1 for row in rows if row["has_punch"]),
+            "absent": sum(1 for row in scheduled if not row["has_punch"]),
+            "scheduled": len(scheduled),
+        })
+    if not today_rows:
+        today_rows = summaries_for(work_date)
+
+    present_today = sum(1 for row in today_rows if row["has_punch"])
+    absent_today = sum(
+        1 for row in today_rows
+        if row["is_scheduled_workday"] and not row["has_punch"] and work_date <= now.date()
+    )
+
+    # "Currently inside" is the number of employees with an open session,
+    # not the number who happened to punch at any point during the workday.
+    open_sessions = db.query(models.AttendanceSession).filter(
+        models.AttendanceSession.employee_id.in_(employee_ids or [-1]),
+        models.AttendanceSession.status == "open",
+    ).all()
+    currently_inside = len({session.employee_id for session in open_sessions})
+
+    pending_count = db.query(models.PendingAttendancePunch).filter(
+        models.PendingAttendancePunch.status == "pending_admin_review"
+    ).count()
+
+    stale_cutoff = now - timedelta(hours=stale_hours)
+    attention_sessions = db.query(models.AttendanceSession).filter(
+        models.AttendanceSession.employee_id.in_(employee_ids or [-1]),
+        (
+            (models.AttendanceSession.status == "stale_pending_review")
+            | (
+                (models.AttendanceSession.status == "open")
+                & (models.AttendanceSession.started_at <= stale_cutoff)
+            )
+        ),
+    ).all()
+    stale_count = len({session.id for session in attention_sessions})
+
+    # Face readiness means a real SFace embedding/template exists; saved
+    # enrollment photographs by themselves do not qualify as recognition-ready.
+    template_employee_ids = {
+        row[0] for row in db.query(models.FaceTemplate.employee_id).filter(
+            models.FaceTemplate.employee_id.in_(employee_ids or [-1])
+        ).distinct().all()
+    }
+    without_face_enrollment = sum(
+        1 for employee in active_employees if employee.id not in template_employee_ids
+    )
+
+    recent_rows = db.query(models.PunchEvent, models.Employee).join(
+        models.Employee, models.Employee.id == models.PunchEvent.employee_id
+    ).filter(
+        models.Employee.is_active.is_(True),
+        models.PunchEvent.is_voided.is_(False),
+        models.PunchEvent.source != "testing",
+    ).order_by(
+        models.PunchEvent.occurred_at.desc(),
+        models.PunchEvent.id.desc(),
+    ).limit(8).all()
+    recent_activity = [{
+        "id": event.id,
+        "employee_id": employee.id,
+        "employee_code": employee.employee_code,
+        "employee_name": employee.full_name,
+        "department": employee.department.name if employee.department else "",
+        "event_type": event.event_type,
+        "occurred_at": event.occurred_at.isoformat(sep=" ", timespec="seconds"),
+        "source": event.source,
+    } for event, employee in recent_rows]
+
+    department_complete = department_count > 0
+    employees_complete = len(active_employees) > 0
+    faces_complete = employees_complete and without_face_enrollment == 0
+
+    return {
+        "company_name": company.name if company else "",
+        "work_date": work_date.isoformat(),
+        "timezone": "Asia/Kolkata",
+        "snapshot": {
+            "present_today": present_today,
+            "currently_inside": currently_inside,
+            "absent_today": absent_today,
+            "active_employees": len(active_employees),
+        },
+        "action_required": {
+            "pending_punch_approvals": pending_count,
+            "stale_or_unclosed_sessions": stale_count,
+            "employees_without_face_enrollment": without_face_enrollment,
+            "total": pending_count + stale_count + without_face_enrollment,
+        },
+        "trend": trend,
+        "recent_activity": recent_activity,
+        "setup": {
+            "departments_complete": department_complete,
+            "employees_complete": employees_complete,
+            "face_enrollment_complete": faces_complete,
+            "show_checklist": not (department_complete and employees_complete and faces_complete),
+        },
+    }
+
+
 # ---------------- PHASE 5: MONTHLY REPORTS ----------------
 
 def _monthly_punch_events(db: Session, year: int, month: int):
