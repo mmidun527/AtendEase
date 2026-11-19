@@ -823,7 +823,13 @@ async def upload_face_enrollment_images(
             )
         db.commit()
         for old_path in old_image_paths:
-            old_path.unlink(missing_ok=True)
+            try:
+                old_path.unlink(missing_ok=True)
+            except OSError:
+                # The database now points only at the replacement files. A
+                # leftover old private file is preferable to rolling back the
+                # committed employee enrollment and deleting new captures.
+                logger.warning("Could not remove replaced enrollment image %s", old_path)
     except Exception:
         db.rollback()
         for path in saved_paths:
