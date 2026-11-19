@@ -1,5 +1,8 @@
 import os
 import uuid
+import csv
+import io
+import re
 import asyncio
 import logging
 import secrets
@@ -237,27 +240,97 @@ def create_department(payload: DepartmentCreate, db: Session = Depends(get_db), 
     db.refresh(department)
     return department
 
-def employee_to_read(employee: models.Employee) -> EmployeeRead:
+def employee_to_read(employee: models.Employee, db: Session) -> EmployeeRead:
+    image_count = len(employee.enrollment_images)
+    has_template = db.query(models.FaceTemplate.id).filter(
+        models.FaceTemplate.employee_id == employee.id
+    ).first() is not None
+    enrollment_status = (
+        "complete" if has_template
+        else "needs_attention" if image_count > 0
+        else "not_enrolled"
+    )
     return EmployeeRead(
         id=employee.id,
         employee_code=employee.employee_code,
         full_name=employee.full_name,
         department_id=employee.department_id,
+        department_name=employee.department.name if employee.department else None,
         is_active=employee.is_active,
         created_at=employee.created_at,
-        enrollment_image_count=len(employee.enrollment_images),
+        enrollment_image_count=image_count,
+        face_enrollment_status=enrollment_status,
+        recognition_ready=has_template,
     )
+
+
+@app.get("/api/employees/stats")
+def employee_statistics(db: Session = Depends(get_db), admin=Depends(require_admin)):
+    employees = db.query(models.Employee).all()
+    employee_ids = [employee.id for employee in employees]
+    template_ids = {
+        row[0] for row in db.query(models.FaceTemplate.employee_id).filter(
+            models.FaceTemplate.employee_id.in_(employee_ids or [-1])
+        ).distinct().all()
+    }
+    active = [employee for employee in employees if employee.is_active]
+    inactive = len(employees) - len(active)
+    completed = sum(1 for employee in employees if employee.id in template_ids)
+    active_missing = sum(1 for employee in active if employee.id not in template_ids)
+    return {
+        "total_employees": len(employees),
+        "active_employees": len(active),
+        "inactive_employees": inactive,
+        "face_enrolled_employees": completed,
+        "employees_requiring_face_enrollment": active_missing,
+    }
+
 
 @app.get("/api/employees", response_model=list[EmployeeRead])
 def list_employees(
     include_inactive: bool = False,
+    search: str | None = None,
+    department_id: int | None = None,
+    employment_status: str = "all",
+    face_enrollment_status: str = "all",
     db: Session = Depends(get_db), admin=Depends(require_admin)
 ):
+    if employment_status not in {"all", "active", "inactive"}:
+        raise HTTPException(status_code=422, detail="Invalid employment status filter")
+    if face_enrollment_status not in {"all", "complete", "needs_attention", "not_enrolled"}:
+        raise HTTPException(status_code=422, detail="Invalid face enrollment filter")
+
     query = db.query(models.Employee)
-    if not include_inactive:
+    if employment_status == "active":
         query = query.filter(models.Employee.is_active.is_(True))
+    elif employment_status == "inactive":
+        query = query.filter(models.Employee.is_active.is_(False))
+    elif not include_inactive:
+        query = query.filter(models.Employee.is_active.is_(True))
+    if department_id is not None:
+        query = query.filter(models.Employee.department_id == department_id)
+    if search and search.strip():
+        pattern = "%" + search.strip() + "%"
+        query = query.filter(
+            models.Employee.employee_code.ilike(pattern)
+            | models.Employee.full_name.ilike(pattern)
+        )
+
+    has_template = db.query(models.FaceTemplate.id).filter(
+        models.FaceTemplate.employee_id == models.Employee.id
+    ).exists()
+    has_images = db.query(models.FaceEnrollmentImage.id).filter(
+        models.FaceEnrollmentImage.employee_id == models.Employee.id
+    ).exists()
+    if face_enrollment_status == "complete":
+        query = query.filter(has_template)
+    elif face_enrollment_status == "needs_attention":
+        query = query.filter(has_images, ~has_template)
+    elif face_enrollment_status == "not_enrolled":
+        query = query.filter(~has_images, ~has_template)
+
     employees = query.order_by(models.Employee.employee_code).all()
-    return [employee_to_read(employee) for employee in employees]
+    return [employee_to_read(employee, db) for employee in employees]
 
 @app.post("/api/employees", response_model=EmployeeRead, status_code=201)
 def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admin=Depends(require_admin)):
@@ -291,7 +364,332 @@ def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admi
            "Employee record created", {"employee_code": code, "full_name": name})
     db.commit()
     db.refresh(employee)
-    return employee_to_read(employee)
+    return employee_to_read(employee, db)
+
+def _employee_import_rows(content: bytes, filename: str) -> list[tuple[int, dict]]:
+    suffix = Path(filename or "").suffix.lower()
+    if suffix not in {".csv", ".xlsx"}:
+        raise HTTPException(status_code=415, detail="Upload a .csv or .xlsx employee file")
+    try:
+        if suffix == ".csv":
+            decoded = content.decode("utf-8-sig")
+            raw_rows = list(csv.reader(io.StringIO(decoded)))
+        else:
+            from openpyxl import load_workbook
+            workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+            worksheet = workbook.active
+            raw_rows = [list(row) for row in worksheet.iter_rows(values_only=True)]
+            workbook.close()
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Could not read the uploaded employee file") from exc
+
+    if not raw_rows:
+        raise HTTPException(status_code=422, detail="The uploaded file is empty")
+    headers = [re.sub(r"[^a-z0-9]+", "_", str(value or "").strip().lower()).strip("_") for value in raw_rows[0]]
+    header_aliases = {
+        "employee_code": {"employee_id", "employee_code", "employeeid", "code", "id"},
+        "full_name": {"employee_name", "full_name", "name", "employee"},
+        "department": {"department", "department_name"},
+    }
+    positions = {}
+    for field, aliases in header_aliases.items():
+        positions[field] = next((index for index, header in enumerate(headers) if header in aliases), None)
+    if positions["employee_code"] is None or positions["full_name"] is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Required columns are Employee ID and Employee Name. Department is optional.",
+        )
+
+    parsed = []
+    for row_number, raw in enumerate(raw_rows[1:], start=2):
+        values = list(raw) + [None] * max(0, len(headers) - len(raw))
+        item = {
+            "employee_code": str(values[positions["employee_code"]] or "").strip().upper(),
+            "full_name": str(values[positions["full_name"]] or "").strip(),
+            "department_name": str(values[positions["department"]] or "").strip()
+            if positions["department"] is not None else "",
+        }
+        if not any(item.values()):
+            continue
+        parsed.append((row_number, item))
+    return parsed
+
+
+def _preview_employee_import(content: bytes, filename: str, db: Session) -> dict:
+    parsed = _employee_import_rows(content, filename)
+    existing_codes = {
+        str(code).strip().upper()
+        for (code,) in db.query(models.Employee.employee_code).all()
+    }
+    existing_names = {
+        str(name).strip().casefold()
+        for (name,) in db.query(models.Employee.full_name).all()
+    }
+    departments = {
+        department.name.strip().casefold(): department.id
+        for department in db.query(models.Department).filter(
+            models.Department.is_active.is_(True)
+        ).all()
+    }
+    seen_codes = set()
+    seen_names = set()
+    results = []
+
+    for row_number, item in parsed:
+        code = item["employee_code"]
+        name = item["full_name"]
+        department_name = item["department_name"]
+        errors = []
+        warnings = []
+        if not code:
+            errors.append("Employee ID is required")
+        elif not re.fullmatch(r"[A-Z0-9_-]{1,40}", code):
+            errors.append("Employee ID must contain only letters, numbers, hyphens or underscores (max 40)")
+        elif code in existing_codes or code in seen_codes:
+            errors.append("Employee ID already exists or is duplicated in this file")
+        if not name:
+            errors.append("Employee name is required")
+        elif len(name) > 160:
+            errors.append("Employee name must be 160 characters or fewer")
+        elif name.casefold() in existing_names or name.casefold() in seen_names:
+            warnings.append("A person with this name already exists; confirm this is a different employee")
+        department_id = None
+        if department_name:
+            department_id = departments.get(department_name.casefold())
+            if department_id is None:
+                errors.append("Department does not match an active department")
+        if code:
+            seen_codes.add(code)
+        if name:
+            seen_names.add(name.casefold())
+        results.append({
+            "row_number": row_number,
+            "employee_code": code,
+            "full_name": name,
+            "department_name": department_name,
+            "department_id": department_id,
+            "valid": not errors,
+            "errors": errors,
+            "warnings": warnings,
+        })
+
+    return {
+        "total_rows": len(results),
+        "valid_rows": sum(1 for row in results if row["valid"]),
+        "invalid_rows": sum(1 for row in results if not row["valid"]),
+        "warning_rows": sum(1 for row in results if row["warnings"]),
+        "rows": results,
+    }
+
+
+@app.get("/api/employees/import-template")
+def employee_import_template(admin=Depends(require_admin)):
+    sample = "Employee ID,Employee Name,Department\nEMP001,Arun Kumar,Production\n"
+    return StreamingResponse(
+        iter([sample]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="attendease_employee_template.csv"'},
+    )
+
+
+@app.get("/api/employees/export")
+def export_employees(
+    format: str = "xlsx",
+    include_inactive: bool = True,
+    db: Session = Depends(get_db), admin=Depends(require_admin),
+):
+    if format not in {"csv", "xlsx"}:
+        raise HTTPException(status_code=422, detail="Export format must be csv or xlsx")
+    query = db.query(models.Employee)
+    if not include_inactive:
+        query = query.filter(models.Employee.is_active.is_(True))
+    employees = query.order_by(models.Employee.employee_code).all()
+    headers = [
+        "Employee ID", "Employee Name", "Department", "Employment Status",
+        "Face Enrollment Status", "Date Added",
+    ]
+    rows = [[
+        employee.employee_code,
+        employee.full_name,
+        employee.department.name if employee.department else "",
+        "Active" if employee.is_active else "Inactive",
+        employee_to_read(employee, db).face_enrollment_status,
+        employee.created_at.isoformat(sep=" ", timespec="seconds") if employee.created_at else "",
+    ] for employee in employees]
+
+    if format == "csv":
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow(headers)
+        writer.writerows(rows)
+        return StreamingResponse(
+            iter(["\ufeff" + output.getvalue()]),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="attendease_employees.csv"'},
+        )
+
+    from openpyxl import Workbook
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = "Employees"
+    worksheet.append(headers)
+    for row in rows:
+        worksheet.append(row)
+    worksheet.freeze_panes = "A2"
+    worksheet.auto_filter.ref = worksheet.dimensions
+    for column, width in {"A":18, "B":28, "C":22, "D":20, "E":24, "F":24}.items():
+        worksheet.column_dimensions[column].width = width
+    output = io.BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="attendease_employees.xlsx"'},
+    )
+
+
+@app.post("/api/employees/import/preview")
+async def preview_employee_import(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db), admin=Depends(require_admin),
+):
+    content = await file.read()
+    await file.close()
+    if not content or len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Employee import file must be between 1 byte and 10 MB")
+    return _preview_employee_import(content, file.filename or "", db)
+
+
+@app.post("/api/employees/import")
+async def import_employees(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db), admin=Depends(require_admin),
+):
+    content = await file.read()
+    await file.close()
+    if not content or len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Employee import file must be between 1 byte and 10 MB")
+    preview = _preview_employee_import(content, file.filename or "", db)
+    accepted = [row for row in preview["rows"] if row["valid"]]
+    company = db.get(models.Company, admin.company_id)
+    current_count = db.query(models.Employee).count()
+    capacity = max(0, (company.max_employees - current_count)) if company else len(accepted)
+    imported = []
+    failed = [
+        {"row_number": row["row_number"], "employee_code": row["employee_code"], "status": "failed",
+         "message": "; ".join(row["errors"])}
+        for row in preview["rows"] if not row["valid"]
+    ]
+    if len(accepted) > capacity:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Import has {len(accepted)} valid rows but only {capacity} employee slots remain on this plan.",
+        )
+
+    for row in accepted:
+        employee = models.Employee(
+            employee_code=row["employee_code"],
+            full_name=row["full_name"],
+            department_id=row["department_id"],
+        )
+        try:
+            with db.begin_nested():
+                db.add(employee)
+                db.flush()
+            imported.append({
+                "row_number": row["row_number"], "employee_code": row["employee_code"],
+                "status": "imported", "message": "Employee imported",
+            })
+        except IntegrityError:
+            failed.append({
+                "row_number": row["row_number"], "employee_code": row["employee_code"],
+                "status": "failed", "message": "Employee ID conflicts with an existing record",
+            })
+    if imported:
+        _audit(
+            db, admin.username, "employee.bulk_imported", "employee", None,
+            "Employee directory imported",
+            {"imported_count": len(imported), "failed_count": len(failed)},
+        )
+    db.commit()
+    return {
+        "imported_count": len(imported),
+        "failed_count": len(failed),
+        "imported": imported,
+        "failed": sorted(failed, key=lambda row: row["row_number"]),
+        "warnings": [
+            {"row_number": row["row_number"], "employee_code": row["employee_code"], "messages": row["warnings"]}
+            for row in preview["rows"] if row["warnings"]
+        ],
+    }
+
+
+@app.get("/api/employees/{employee_id}/profile")
+def employee_profile(
+    employee_id: int,
+    history_days: int = 30,
+    db: Session = Depends(get_db), admin=Depends(require_admin),
+):
+    employee = db.get(models.Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    if history_days < 7 or history_days > 90:
+        raise HTTPException(status_code=422, detail="History days must be between 7 and 90")
+
+    today = attendance_work_date(db, now_ist_naive())
+    start_date = today - timedelta(days=history_days - 1)
+    settings = db.query(models.AttendanceSettings).first()
+    day_start = settings.attendance_day_start if settings else time(0, 0)
+    event_start = datetime.combine(start_date - timedelta(days=1), day_start)
+    event_end = datetime.combine(today + timedelta(days=2), day_start)
+    events = db.query(models.PunchEvent).filter(
+        models.PunchEvent.employee_id == employee.id,
+        models.PunchEvent.is_voided.is_(False),
+        models.PunchEvent.source != "testing",
+        models.PunchEvent.occurred_at >= event_start,
+        models.PunchEvent.occurred_at <= event_end,
+    ).order_by(models.PunchEvent.occurred_at.asc(), models.PunchEvent.id.asc()).all()
+
+    history = []
+    for offset in range(history_days):
+        work_date = start_date + timedelta(days=offset)
+        summary = employee_day_summary(
+            db, employee, work_date,
+            settings_override=settings,
+            events_override=events,
+        )
+        history.append({
+            "work_date": summary["work_date"],
+            "status": summary["status"],
+            "first_in": summary["first_in"],
+            "last_out": summary["last_out"],
+            "worked_minutes": summary["total_minutes"],
+            "required_minutes": summary["required_minutes"],
+            "extra_minutes": summary["extra_minutes"],
+            "sessions": len(summary["sessions"]),
+            "open_session": summary["open_session"],
+            "calendar_day_type": summary["calendar_day_type"],
+            "is_scheduled_workday": summary["is_scheduled_workday"],
+        })
+
+    scheduled = sum(1 for row in history if row["is_scheduled_workday"])
+    present = sum(1 for row in history if row["status"] in {"completed", "short_hours", "in_progress", "worked_on_off_day"})
+    absent = sum(1 for row in history if row["status"] == "absent")
+    worked_minutes = sum(row["worked_minutes"] for row in history)
+    return {
+        "employee": employee_to_read(employee, db).model_dump(),
+        "attendance_summary": {
+            "history_days": history_days,
+            "scheduled_days": scheduled,
+            "days_present": present,
+            "absent_days": absent,
+            "attendance_rate": round((present / scheduled) * 100, 1) if scheduled else 0,
+            "total_worked_minutes": worked_minutes,
+        },
+        "history": list(reversed(history)),
+    }
+
 
 @app.patch("/api/employees/{employee_id}", response_model=EmployeeRead)
 def update_employee(
@@ -321,7 +719,7 @@ def update_employee(
            "Employee details updated", {"before": before, "after": changes})
     db.commit()
     db.refresh(employee)
-    return employee_to_read(employee)
+    return employee_to_read(employee, db)
 
 @app.post("/api/employees/{employee_id}/face-enrollment", status_code=201)
 async def upload_face_enrollment_images(
