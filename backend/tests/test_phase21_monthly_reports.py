@@ -232,6 +232,8 @@ def test_advanced_monthly_report_includes_previous_month_and_export_sheets():
         "Department Summary",
         "Employee Summary",
         "Daily Attendance",
+        "Monthly Summary",
+        "Daily Details",
         "Punch Log",
     ]
     assert workbook["Monthly Overview"].cell(1, 1).value == "MONTHLY ATTENDANCE OVERVIEW"
