@@ -132,7 +132,7 @@ function MonthlyReportsPage() {
           <td>{row.work_date}</td><td>{row.employee_code}</td><td><strong>{row.full_name}</strong></td><td>{row.department||'—'}</td><td>{row.calendar_day_type}</td><td>{row.calendar_title||'—'}</td>
           <td>{row.first_in?.slice(11,16)||'—'}</td><td>{row.last_out?.slice(11,16)||(row.open_session?'OPEN':'—')}</td>
           {[0,1,2,3].map(index=><td key={index}>{row.sessions[index]?<span className="session-cell">{row.sessions[index].in_at.slice(11,16)} - {row.sessions[index].out_at?row.sessions[index].out_at.slice(11,16):'OPEN'}</span>:'—'}</td>)}
-          <td>{worked(row.total_minutes)}</td><td>{worked(row.required_minutes)}</td><td className={row.extra_minutes<0?'short-hours-value':''}>{signedMinutes(row.extra_minutes)}</td><td>{worked(Math.round(row.ot_hours*60))}</td><td><span className={'attendance-status '+row.status}>{row.status.replaceAll('_',' ')}</span></td>
+          <td>{worked(row.total_minutes)}</td><td>{worked(row.required_minutes)}</td><td className={row.extra_minutes<0?'short-hours-value':''}>{signedMinutes(row.extra_minutes)}</td><td>{worked(Math.round(row.ot_hours*60))}</td><td><span className={'attendance-status '+row.status}>{row.status.replace(/_/g,' ')}</span></td>
         </tr>)}
         {!dailyRows.length&&<tr><td colSpan={17} className="empty-cell">{loading?'Loading daily details…':'No punch activity for this month and filter.'}</td></tr>}
       </tbody></table></div>
