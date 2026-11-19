@@ -175,7 +175,7 @@ def create_monthly_workbook(report: dict, punch_events: list[dict]) -> BytesIO:
     daily_status_fill = []
     ordered_daily = sorted(
         report.get("daily", []),
-        key=lambda row: (row["work_date"], row["employee_code"]),
+        key=lambda row: (row["work_date"], row.get("employee_code", "")),
     )
     for row in ordered_daily:
         if not row.get("is_scheduled_workday") and not row.get("has_punch"):
