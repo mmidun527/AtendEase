@@ -837,6 +837,7 @@ def monthly_attendance_report(
         "summary": report["summary"],
         "daily": report["daily"],
         "punch_log": _monthly_punch_events(db, year, month),
+        "punch_log": _monthly_punch_events(db, year, month),
     }
 
 
