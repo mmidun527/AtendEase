@@ -1349,6 +1349,7 @@ function App() {
   const visibleNav = role === 'terminal' ? nav.filter(x=>x.label==='Face terminal') : nav
   const [health, setHealth] = useState<Health | null>(null)
   const [employees, setEmployees] = useState<Employee[]>([])
+  const [allEmployees, setAllEmployees] = useState<Employee[]>([])
   const [departments, setDepartments] = useState<Department[]>([])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -1383,10 +1384,12 @@ function App() {
         }),
         api.departments(),
         api.employeeStats(),
+        api.employees({ includeInactive: true }),
       ])
       setEmployees(e)
       setDepartments(d)
       setEmployeeStats(stats)
+      setAllEmployees(all)
       setError('')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load employee data')
@@ -1605,8 +1608,8 @@ function App() {
       <footer>AttendEase · Employee Attendance Management · Phase 16</footer>
     </main>
 
-        {employeeImportModal && <EmployeeImportModal onClose={()=>setEmployeeImportModal(false)} onComplete={async()=>{setEmployeeImportModal(false);await refresh();setNotice('Employee import completed.')}}/>}
-    {employeeModal && <EmployeeModal departments={departments} loading={loading} onClose={() => setEmployeeModal(false)} onSave={saveEmployee}/>} 
+        {employeeImportModal && <EmployeeImportModal onClose={()=>setEmployeeImportModal(false)} onComplete={async()=>{await refresh();setNotice('Employee import completed.')}}/>}
+    {employeeModal && <EmployeeModal departments={departments} employees={allEmployees} loading={loading} onClose={() => setEmployeeModal(false)} onSave={saveEmployee}/>} 
     {departmentModal && <DepartmentModal loading={loading} onClose={() => setDepartmentModal(false)} onSave={saveDepartment}/>}
         {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => setCameraEmployee(null)} onComplete={async () => {
       const employeeId=cameraEmployee.id
@@ -1742,7 +1745,15 @@ function EmployeeImportModal({onClose,onComplete}:{onClose:()=>void;onComplete:(
       {preview.invalid_rows>0&&<p className="employee-import-note">Invalid rows will be skipped. Valid rows can still be imported.</p>}
       {preview.warning_rows>0&&<p className="employee-import-note">Name matches are warnings only. Review that these are different people before importing.</p>}
     </div>}
-    {result&&<div className="employee-import-result"><strong>{result.imported_count} employees imported</strong>{result.failed_count>0&&<span>{result.failed_count} rows failed validation or could not be imported.</span>}{result.warnings.length>0&&<span>{result.warnings.length} possible duplicate-name warning(s) were found.</span>}</div>}
+    {result&&<div className="employee-import-result">
+      <strong>{result.imported_count} employees imported</strong>
+      {result.failed_count>0&&<span>{result.failed_count} rows failed validation or could not be imported.</span>}
+      {result.warnings.length>0&&<span>{result.warnings.length} possible duplicate-name warning(s) were found.</span>}
+      <div className="table-wrap"><table className="employee-import-table"><thead><tr><th>ROW</th><th>EMPLOYEE ID</th><th>RESULT</th><th>DETAILS</th></tr></thead><tbody>
+        {[...result.imported,...result.failed].sort((a,b)=>a.row_number-b.row_number).map(row=><tr key={row.row_number}><td>{row.row_number}</td><td>{row.employee_code||'—'}</td><td><span className={row.status==='imported'?'import-valid':'import-error'}>{row.status}</span></td><td>{row.message}</td></tr>)}
+      </tbody></table></div>
+      {result.warnings.map(row=><p className="employee-import-note" key={row.row_number}>Row {row.row_number} ({row.employee_code}): {row.messages.join('; ')}</p>)}
+    </div>}
     <div className="form-actions">
       <button className="secondary-btn" type="button" onClick={onClose} disabled={busy}>Close</button>
       <button className="secondary-btn" type="button" onClick={previewImport} disabled={!file||busy}>{busy?'Processing…':'Preview import'}</button>
@@ -1758,14 +1769,16 @@ function SystemLine({label,value,ok}:{label:string;value:string;ok?:boolean}) {
   return <div className="system-line"><span>{label}</span><span className={ok ? 'status-ok' : 'status-wait'}>{value}</span></div>
 }
 
-function EmployeeModal({departments,loading,onClose,onSave}:{departments:Department[];loading:boolean;onClose:()=>void;onSave:(p:{employee_code:string;full_name:string;department_id:number|null})=>void}) {
+function EmployeeModal({departments,employees,loading,onClose,onSave}:{departments:Department[];employees:Employee[];loading:boolean;onClose:()=>void;onSave:(p:{employee_code:string;full_name:string;department_id:number|null})=>void}) {
   const [code,setCode] = useState('')
   const [name,setName] = useState('')
   const [department,setDepartment] = useState('')
+  const nameMatches=employees.filter(employee=>employee.full_name.trim().toLocaleLowerCase()===name.trim().toLocaleLowerCase())
   return <Modal title="Add employee" subtitle="Create an employee record before face enrollment." onClose={onClose}>
     <form onSubmit={e => {e.preventDefault(); onSave({employee_code:code.trim(),full_name:name.trim(),department_id:department ? Number(department) : null})}}>
       <label>Employee ID<input required value={code} onChange={e=>setCode(e.target.value)} placeholder="e.g. EMP001" pattern="[A-Za-z0-9_-]+" /></label>
       <label>Employee full name<input required value={name} onChange={e=>setName(e.target.value)} placeholder="Enter employee name"/></label>
+      {nameMatches.length>0&&<div className="employee-duplicate-warning"><strong>Similar employee name found</strong><span>{nameMatches.map(employee=>employee.employee_code).join(', ')} already use this name. Confirm this is a different person before continuing. Employee names can legitimately repeat; employee IDs must be unique.</span></div>}
       <label>Department<select value={department} onChange={e=>setDepartment(e.target.value)}><option value="">Unassigned</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
       <div className="form-actions"><button type="button" className="secondary-btn" onClick={onClose}>Cancel</button><button className="primary-btn" disabled={loading}>{loading?'Saving...':'Create employee'}</button></div>
     </form>
