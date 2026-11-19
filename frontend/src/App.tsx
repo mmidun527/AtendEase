@@ -721,7 +721,7 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
   }
   return <div className="auth-screen"><form className="auth-card" onSubmit={submit}>
     <div className="brand-mark auth-mark"><ScanFace size={25}/></div>
-    <div className="eyebrow">ATTENDEASE · PHASE 13</div><h1>{registering?'Register company account':developerMode?'Developer sign in':'Sign in'}</h1>
+    <div className="eyebrow">ATTENDEASE · PHASE 16</div><h1>{registering?'Register company account':developerMode?'Developer sign in':'Sign in'}</h1>
     <p>{registering?'Create an account for your company. The first account must be Admin.':developerMode?'Authorized developer access.':'Sign in with your company account.'}</p>
     {registering&&<><label>Company name<input value={company} onChange={e=>setCompany(e.target.value)} required/></label><label>Role<select value={role} onChange={e=>setRole(e.target.value as 'admin'|'terminal')}><option value="admin">Admin</option><option value="terminal" disabled>Terminal (create from company Settings)</option></select></label></>}
     <label>Username<input autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} required/></label>
