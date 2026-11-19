@@ -729,7 +729,7 @@ footer{color:#a0acba;font-size:10px}
 .terminal-state-dot{width:8px;height:8px;flex:0 0 8px;border-radius:50%;background:#26966a}
 .terminal-state-recognizing .terminal-state-dot{background:#d49a35;animation:terminal-pulse 1.2s infinite}
 .terminal-state-locked .terminal-state-dot{background:#4479c2}
-.terminal-state-offline,.terminal-state-offline{background:#fff1ed;border-color:#f0d3cc;color:#a34f42}
+.terminal-state-offline{background:#fff1ed;border-color:#f0d3cc;color:#a34f42}
 .terminal-state-offline .terminal-state-dot{background:#c64c40}
 @keyframes terminal-pulse{50%{opacity:.35;box-shadow:0 0 0 6px #d49a3522}}
 .terminal-recovery{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding:10px 12px;border-radius:10px;background:#fff7ed;color:#93682e;font-size:10px;line-height:1.5}

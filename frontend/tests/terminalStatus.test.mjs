@@ -41,3 +41,23 @@ test('unknown employees receive non-technical guidance', () => {
   assert.equal(result.kind, 'unknown')
   assert.match(result.message, /enrollment/i)
 })
+
+test('unknown face results are clearly distinguished from no face', async () => {
+  const { describeRecognitionStatus } = await import('../src/terminalStatus.js')
+  const result = describeRecognitionStatus('unknown_face')
+  assert.equal(result.step, 'unknown')
+  assert.match(result.message, /Employee not recognized/)
+})
+
+test('multiple faces request one employee at a time', async () => {
+  const { describeRecognitionStatus } = await import('../src/terminalStatus.js')
+  const result = describeRecognitionStatus('multiple_faces')
+  assert.equal(result.step, 'multiple')
+  assert.match(result.message, /only one person/)
+})
+
+test('face recognition service outage is not classified as network disconnection', () => {
+  const result = describePunchFailure(new Error('Request failed (503)'))
+  assert.equal(result.kind, 'service')
+  assert.equal(result.connectionLost, false)
+})

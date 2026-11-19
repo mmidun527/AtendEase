@@ -79,3 +79,20 @@ export function describePunchFailure(error) {
     connectionLost: false,
   }
 }
+
+
+export function describeRecognitionStatus(status) {
+  if (status === 'no_face') {
+    return { step: 'waiting', message: 'Face moved out of the recognition area. Please face the camera.' }
+  }
+  if (status === 'multiple_faces') {
+    return { step: 'multiple', message: 'Multiple faces detected. Please ensure only one person is in front of the camera.' }
+  }
+  if (status === 'no_templates') {
+    return { step: 'waiting', message: 'No employee face templates are enrolled yet. Please contact an administrator.' }
+  }
+  if (status === 'processing_error') {
+    return { step: 'waiting', message: 'Face image quality is insufficient. Please face the camera clearly.' }
+  }
+  return { step: 'unknown', message: 'Employee not recognized. Please try again with your face clearly visible.' }
+}

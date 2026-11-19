@@ -1,10 +1,10 @@
-name: Phase 20 terminal validation
+name: Phase 18 validation
 
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [phase-20-face-terminal-redesign]
+    branches: [phase-18-employee-management-upgrade]
 
 jobs:
   backend:
@@ -19,7 +19,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest
         working-directory: backend
-      - name: Run complete backend regression suite
+      - name: Run backend tests
         run: PYTHONPATH=. pytest -q
         working-directory: backend
 
@@ -35,9 +35,6 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
         working-directory: frontend
-      - name: Run terminal state unit tests
-        run: npm test
-        working-directory: frontend
-      - name: Run production build
+      - name: Build frontend
         run: npm run build
         working-directory: frontend

@@ -10,3 +10,9 @@ export type PunchFailure = {
 }
 export function classifyCameraError(error: unknown): CameraFailure
 export function describePunchFailure(error: unknown): PunchFailure
+
+export type RecognitionFeedback = {
+  step: 'waiting' | 'multiple' | 'unknown'
+  message: string
+}
+export function describeRecognitionStatus(status: string | undefined): RecognitionFeedback

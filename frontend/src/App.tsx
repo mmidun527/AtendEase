@@ -7,7 +7,7 @@ import {
   Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft
 } from 'lucide-react'
 import { api, faceApi, attendanceApi, type Department, type Employee, type EmployeeStatistics, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
-import { classifyCameraError, describePunchFailure } from './terminalStatus.js'
+import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
 
 type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
@@ -527,7 +527,7 @@ function FaceTerminal() {
   const [lastPunch,setLastPunch] = useState<{type:'IN'|'OUT';time:string}|null>(null)
   const [feedback,setFeedback] = useState<{kind:'success'|'pending'|'error';title:string;detail:string;type?:'IN'|'OUT';time?:string}|null>(null)
   const [recentPunch,setRecentPunch] = useState<{name:string;code:string;type:'IN'|'OUT';time:string}|null>(null)
-  const [recognitionStep,setRecognitionStep] = useState<'waiting'|'face_detected'|'recognizing'|'multiple'>('waiting')
+  const [recognitionStep,setRecognitionStep] = useState<'waiting'|'face_detected'|'recognizing'|'multiple'|'unknown'>('waiting')
   const [currentTime,setCurrentTime] = useState(()=>new Date())
   const [manualScanButtonEnabled,setManualScanButtonEnabled] = useState(true)
   const [scanInProgress,setScanInProgress] = useState(false)
@@ -800,15 +800,10 @@ function FaceTerminal() {
             stableSince = 0
             setEmployee(null)
             setLastPunch(null)
-            setRecognitionStep('waiting')
+            const recognitionFeedback = describeRecognitionStatus(candidate.status)
+            setRecognitionStep(recognitionFeedback.step)
             setServiceState('ready')
-            setMessage(candidate.status === 'no_face'
-              ? 'Face moved out of the recognition area. Please face the camera.'
-              : candidate.status === 'processing_error'
-                ? (candidate.message || 'Face image quality is insufficient. Please face the camera clearly.')
-                : candidate.status === 'no_templates'
-                  ? 'No employee face templates are enrolled yet.'
-                  : 'Face not recognized. Please face the camera clearly.')
+            setMessage(recognitionFeedback.message)
             await sleep(750)
             continue
           }
@@ -924,10 +919,17 @@ function FaceTerminal() {
           }
           await sleep(650)
         } catch (error) {
-          backendOnlineRef.current = false
-          setBackendStatus('offline')
-          setServiceState('offline')
-          setMessage('The attendance service could not be reached. No new punch will be sent while it is offline.')
+          const failure = describePunchFailure(error)
+          if(failure.connectionLost) {
+            backendOnlineRef.current = false
+            setBackendStatus('offline')
+            setServiceState('offline')
+          } else {
+            // Recognition model/service failures do not necessarily mean the
+            // API or database connection is down.
+            setServiceState('ready')
+          }
+          setMessage(failure.message)
           await sleep(1800)
         }
       }
@@ -1043,8 +1045,8 @@ function FaceTerminal() {
     : cameraStatus==='unavailable' ? 'Camera unavailable' : 'Starting camera'
   const backendLabel = backendStatus==='connected' ? 'Backend connected'
     : backendStatus==='offline' ? 'Backend offline' : 'Checking backend'
-  const dateLabel = currentTime.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})
-  const timeLabel = currentTime.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'})
+  const dateLabel = currentTime.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Kolkata'})
+  const timeLabel = currentTime.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Kolkata'})
   const isCameraReady = cameraStatus==='ready'
   const terminalUnavailable = !isCameraReady || backendStatus==='offline'
 
@@ -1089,7 +1091,7 @@ function FaceTerminal() {
         <div className={`camera-frame terminal-video ${isCameraReady?'camera-is-ready':'camera-is-unavailable'}`}>
           <video ref={videoRef} autoPlay playsInline muted/>
           {isCameraReady
-            ? <div className="terminal-camera-guide" aria-hidden="true"><div/><span>{recognitionStep==='multiple'?'ONE FACE AT A TIME':recognitionStep==='recognizing'?'VERIFYING…':recognitionStep==='face_detected'?'FACE DETECTED':'POSITION YOUR FACE HERE'}</span></div>
+            ? <div className="terminal-camera-guide" aria-hidden="true"><div/><span>{recognitionStep==='multiple'?'ONE FACE AT A TIME':recognitionStep==='unknown'?'NOT RECOGNIZED':recognitionStep==='recognizing'?'VERIFYING…':recognitionStep==='face_detected'?'FACE DETECTED':'POSITION YOUR FACE HERE'}</span></div>
             : <div className="terminal-camera-cover">
                 {cameraStatus==='permission'?<ShieldCheck size={42}/>:<Camera size={42}/>}
                 <strong>{cameraStatus==='permission'?'Camera permission needed':cameraStatus==='unavailable'?'Camera unavailable':'Starting camera…'}</strong>
@@ -1129,8 +1131,8 @@ function FaceTerminal() {
             </div>
           : <div className="terminal-idle-state">
               <div className="terminal-idle-icon"><ScanFace size={42}/></div>
-              <strong>{backendStatus==='offline'?'Attendance service offline':!isCameraReady?'Camera is not ready':recognitionStep==='multiple'?'Please scan one person at a time':recognitionStep==='recognizing'?'Verifying your identity':recognitionStep==='face_detected'?'Face detected':'Ready when you are'}</strong>
-              <p>{backendStatus==='offline'?'Please wait for the attendance service to reconnect.':!isCameraReady?'Use the camera recovery option to restore the preview.':recognitionStep==='multiple'?'Only one employee should stand in front of the camera.':recognitionStep==='recognizing'?'Keep your face visible while the terminal verifies your identity.':recognitionStep==='face_detected'?'Keep looking straight at the camera.':'Step in front of the camera to begin your attendance scan.'}</p>
+              <strong>{backendStatus==='offline'?'Attendance service offline':!isCameraReady?'Camera is not ready':recognitionStep==='multiple'?'Please scan one person at a time':recognitionStep==='unknown'?'Employee not recognized':recognitionStep==='recognizing'?'Verifying your identity':recognitionStep==='face_detected'?'Face detected':'Ready when you are'}</strong>
+              <p>{backendStatus==='offline'?'Please wait for the attendance service to reconnect.':!isCameraReady?'Use the camera recovery option to restore the preview.':recognitionStep==='multiple'?'Only one employee should stand in front of the camera.':recognitionStep==='unknown'?'Please try again with your face clearly visible. Contact an administrator if recognition keeps failing.':recognitionStep==='recognizing'?'Keep your face visible while the terminal verifies your identity.':recognitionStep==='face_detected'?'Keep looking straight at the camera.':'Step in front of the camera to begin your attendance scan.'}</p>
             </div>}
 
         {manualScanButtonEnabled&&<button className="primary-btn terminal-scan-button" disabled={!scanArmed||scanInProgress||terminalUnavailable} onClick={startManualScan}>
@@ -1138,7 +1140,7 @@ function FaceTerminal() {
         </button>}
         {fullscreenMode&&<button className="secondary-btn terminal-exit-fullscreen" onClick={toggleFullscreen}><Minimize2 size={15}/> Exit full screen</button>}
 
-        {recentPunch&&<div className="terminal-recent-punch">
+        {!employee&&recentPunch&&<div className="terminal-recent-punch">
           <div><span>LATEST CONFIRMED PUNCH</span><small>{recentPunch.time}</small></div>
           <strong>{recentPunch.name}</strong>
           <div className="terminal-recent-meta"><span>{recentPunch.code}</span><b className={recentPunch.type.toLowerCase()}>{recentPunch.type}</b></div>
