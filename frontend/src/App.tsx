@@ -1391,7 +1391,7 @@ function App() {
 
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
-  if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management · Phase 16</footer></main></div>
+  if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management</footer></main></div>
 
   async function saveEmployee(payload: { employee_code: string; full_name: string; department_id: number | null }) {
     setLoading(true)
@@ -1471,10 +1471,10 @@ function App() {
     <main className="main-content">
       <header className="topbar">
         <div className="breadcrumb">{sessionStorage.getItem('attendease_company_name') || 'Company workspace'} <span>/</span> {page}</div>
-        <div className={`connection ${health?.status === 'ok' ? 'online' : 'offline'}`}>
+        {page !== 'Overview' && <div className={`connection ${health?.status === 'ok' ? 'online' : 'offline'}`}>
           {health?.status === 'ok' ? <Wifi size={15}/> : <WifiOff size={15}/>}
           {health?.status === 'ok' ? 'API connected' : 'API disconnected'}
-        </div>
+        </div>}
       </header>
 
       {(error || notice) && <div className={error ? 'notice error-notice' : 'notice success-notice'}>
