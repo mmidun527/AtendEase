@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { api, faceApi, attendanceApi, type Department, type Employee, type EmployeeStatistics, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
 import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
+import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyReportUtils.js'
 
 type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
@@ -112,14 +113,8 @@ function MonthlyReportsPage() {
     }
   }
 
-  const worked = (minutes: number) => {
-    const value = Math.max(0, Math.round(minutes || 0))
-    return String(Math.floor(value / 60)).padStart(2, '0') + ':' + String(value % 60).padStart(2, '0')
-  }
-  const signedTime = (minutes: number) => {
-    const value = Math.round(minutes || 0)
-    return (value > 0 ? '+' : value < 0 ? '−' : '') + worked(Math.abs(value))
-  }
+  const worked = formatDurationMinutes
+  const signedTime = formatSignedDurationMinutes
   const percentage = (value: number) => (Number.isFinite(value) ? value : 0).toFixed(1) + '%'
   const change = (current: number, previous: number | undefined, suffix = '') => {
     if (previous === undefined || previous === null || !Number.isFinite(previous)) return 'No previous data'
@@ -160,10 +155,10 @@ function MonthlyReportsPage() {
     punchGroups.set(key, rows)
   }
   const punchGroupEntries = Array.from(punchGroups.entries()).sort((a, b) => a[0].localeCompare(b[0]))
-  const punchEmployees = Array.from(new Map((report?.punch_log || []).map(row => [
+  const punchEmployees = Array.from(new Map<number, { id: number; label: string }>((report?.punch_log || []).map(row => [
     row.employee_id,
     { id: row.employee_id, label: row.employee_code + ' · ' + row.full_name },
-  ])).values()).sort((a, b) => a.label.localeCompare(b.label))
+  ] as [number, { id: number; label: string }])).values()).sort((a, b) => a.label.localeCompare(b.label))
 
   const dailyRows = (report?.daily || [])
     .filter(row => row.is_scheduled_workday || row.has_punch)
