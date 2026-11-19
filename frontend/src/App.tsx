@@ -183,6 +183,8 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
   const [savingCorrection,setSavingCorrection]=useState(false)
   const [punchStartDate,setPunchStartDate]=useState(todayString)
   const [punchEndDate,setPunchEndDate]=useState(todayString)
+  const [punchTimeFrom,setPunchTimeFrom]=useState('')
+  const [punchTimeTo,setPunchTimeTo]=useState('')
   const [punchSearch,setPunchSearch]=useState('')
   const [punchDepartment,setPunchDepartment]=useState('all')
   const [punchEventType,setPunchEventType]=useState('all')
@@ -236,7 +238,8 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
         startDate:punchStartDate,endDate:punchEndDate,
         departmentId:punchDepartment==='all'?null:Number(punchDepartment),
         search:punchSearch,eventType:punchEventType as 'IN'|'OUT'|'all',
-        source:punchSource,recordStatus:punchStatus as 'all'|'valid'|'voided',sort:punchSort,
+        source:punchSource,timeFrom:punchTimeFrom,timeTo:punchTimeTo,
+        recordStatus:punchStatus as 'all'|'valid'|'voided',sort:punchSort,
       })
       setPunchEvents(rows)
     }catch(e){setError(e instanceof Error?e.message:'Could not load punch records')}
@@ -296,6 +299,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
           startDate:punchStartDate,endDate:punchEndDate,
           departmentId:punchDepartment==='all'?null:Number(punchDepartment),search:punchSearch,
           eventType:punchEventType as 'IN'|'OUT'|'all',source:punchSource,
+          timeFrom:punchTimeFrom,timeTo:punchTimeTo,
           recordStatus:punchStatus as 'all'|'valid'|'voided',sort:punchSort,
         })
       const range=scope==='daily'?selectedDate:punchStartDate+'_'+punchEndDate
@@ -416,13 +420,15 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
       <div className="punch-filter-grid">
         <label>From date<input className="date-input" type="date" value={punchStartDate} onChange={e=>setPunchStartDate(e.target.value)}/></label>
         <label>To date<input className="date-input" type="date" value={punchEndDate} onChange={e=>setPunchEndDate(e.target.value)}/></label>
+        <label>From time<input className="date-input" type="time" value={punchTimeFrom} onChange={e=>setPunchTimeFrom(e.target.value)}/></label>
+        <label>To time<input className="date-input" type="time" value={punchTimeTo} onChange={e=>setPunchTimeTo(e.target.value)}/></label>
         <label className="punch-search-label">Employee search<input value={punchSearch} onChange={e=>setPunchSearch(e.target.value)} placeholder="Employee ID or name"/></label>
         <label>Department<select value={punchDepartment} onChange={e=>setPunchDepartment(e.target.value)}><option value="all">All departments</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
         <label>Event type<select value={punchEventType} onChange={e=>setPunchEventType(e.target.value)}><option value="all">IN and OUT</option><option value="IN">IN only</option><option value="OUT">OUT only</option></select></label>
         <label>Source<select value={punchSource} onChange={e=>setPunchSource(e.target.value)}><option value="all">All sources</option><option value="auto_face">Face terminal</option><option value="mobile_camera">Mobile camera</option><option value="admin_correction">Admin correction</option><option value="testing">Testing</option></select></label>
         <label>Record status<select value={punchStatus} onChange={e=>setPunchStatus(e.target.value)}><option value="all">Valid and voided</option><option value="valid">Valid only</option><option value="voided">Voided only</option></select></label>
         <label>Sort by time<select value={punchSort} onChange={e=>setPunchSort(e.target.value as 'asc'|'desc')}><option value="desc">Newest first</option><option value="asc">Oldest first</option></select></label>
-        <button className="secondary-btn punch-reset" onClick={()=>{setPunchStartDate(selectedDate);setPunchEndDate(selectedDate);setPunchSearch('');setPunchDepartment('all');setPunchEventType('all');setPunchSource('all');setPunchStatus('all');setPunchSort('desc')}}>Reset filters</button>
+        <button className="secondary-btn punch-reset" onClick={()=>{setPunchStartDate(selectedDate);setPunchEndDate(selectedDate);setPunchTimeFrom('');setPunchTimeTo('');setPunchSearch('');setPunchDepartment('all');setPunchEventType('all');setPunchSource('all');setPunchStatus('all');setPunchSort('desc')}}>Reset filters</button>
       </div>
       <div className="table-wrap attendance-table-wrap"><table className="attendance-table punch-management-table">
         <thead><tr><th>DATE & TIME</th><th>EMPLOYEE</th><th>DEPARTMENT</th><th>EVENT</th><th>SOURCE</th><th>MATCH SCORE</th><th>RECORD STATUS</th><th>ADMIN ACTIONS</th></tr></thead>
@@ -469,12 +475,12 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
             {!analytics.daily.length?<p className="attendance-muted">No completed attendance days in this date range.</p>:<div className="daily-trend-list">{analytics.daily.map(day=><div className="daily-trend-row" key={day.work_date}>
               <span>{new Date(day.work_date+'T00:00:00').toLocaleDateString(undefined,{day:'numeric',month:'short'})}</span>
               <div className="trend-track"><i style={{width:Math.max(0,Math.min(100,day.attendance_percentage))+'%'}}/></div>
-              <strong>{day.attendance_percentage.toFixed(0)}%</strong><small>{day.present}/{day.scheduled} present · {day.absent} absent</small>
+              <strong>{day.attendance_percentage.toFixed(0)}%</strong><small>{day.present}/{day.scheduled} present · {day.absent} absent · {day.short_hours} short · {hhmm(Math.round(day.overtime_hours*60))} OT</small>
             </div>)}</div>}
           </section>
           <section className="panel analytics-chart-panel"><div className="attendance-panel-heading"><div><h2>Department comparison</h2><p>Attendance percentage by department</p></div></div>
             {!analytics.departments.length?<p className="attendance-muted">No department data for this range.</p>:<div className="department-trend-list">{analytics.departments.map(dept=><div key={dept.department_id??'unassigned'} className="department-trend-row">
-              <div><strong>{dept.department}</strong><small>{dept.present}/{dept.scheduled} present · {dept.absent} absent</small></div>
+              <div><strong>{dept.department}</strong><small>{dept.present}/{dept.scheduled} present · {dept.absent} absent · {dept.short_hours} short · {hhmm(Math.round(dept.overtime_hours*60))} OT</small></div>
               <div className="trend-track"><i style={{width:Math.max(0,Math.min(100,dept.attendance_percentage))+'%'}}/></div><b>{dept.attendance_percentage.toFixed(1)}%</b>
             </div>)}</div>}
           </section>
