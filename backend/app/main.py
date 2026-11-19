@@ -119,6 +119,7 @@ async def lifespan(app: FastAPI):
                 "face_stability_seconds": "INTEGER NOT NULL DEFAULT 2",
                 "recognition_consistent_frames": "INTEGER NOT NULL DEFAULT 3",
                 "face_rearm_seconds": "INTEGER NOT NULL DEFAULT 3",
+                "manual_scan_button_enabled": "BOOLEAN NOT NULL DEFAULT TRUE",
             }
             for column, definition in attendance_additions.items():
                 if column not in cols:
@@ -835,6 +836,7 @@ def monthly_attendance_report(
         "employee_count": report["employee_count"],
         "summary": report["summary"],
         "daily": report["daily"],
+        "punch_log": _monthly_punch_events(db, year, month),
     }
 
 
@@ -885,6 +887,7 @@ class AttendanceSettingsPayload(BaseModel):
     face_stability_seconds: int = Field(default=2, ge=1, le=10)
     recognition_consistent_frames: int = Field(default=3, ge=2, le=10)
     face_rearm_seconds: int = Field(default=3, ge=1, le=15)
+    manual_scan_button_enabled: bool = True
 
 
 class SessionResolutionPayload(BaseModel):
@@ -989,7 +992,8 @@ def read_attendance_settings(db: Session = Depends(get_db), user=Depends(require
             "ot_half_hour_threshold": cfg.ot_half_hour_threshold, "attendance_day_start": cfg.attendance_day_start.strftime("%H:%M"),
             "max_open_session_hours": cfg.max_open_session_hours, "punch_cooldown_minutes": cfg.punch_cooldown_minutes,
             "face_stability_seconds": cfg.face_stability_seconds, "recognition_consistent_frames": cfg.recognition_consistent_frames,
-            "face_rearm_seconds": cfg.face_rearm_seconds}
+            "face_rearm_seconds": cfg.face_rearm_seconds,
+            "manual_scan_button_enabled": cfg.manual_scan_button_enabled}
 
 
 @app.put("/api/admin/settings")
@@ -1013,6 +1017,7 @@ def terminal_config(db: Session = Depends(get_db), user=Depends(get_current_admi
         "recognition_consistent_frames": cfg.recognition_consistent_frames,
         "face_rearm_seconds": cfg.face_rearm_seconds,
         "punch_cooldown_minutes": cfg.punch_cooldown_minutes,
+        "manual_scan_button_enabled": cfg.manual_scan_button_enabled,
     }
 
 
