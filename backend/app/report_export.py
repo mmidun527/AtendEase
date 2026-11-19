@@ -150,11 +150,13 @@ def create_monthly_workbook(report: dict, punch_events: list[dict]) -> BytesIO:
                 row.get("present_scheduled_days", row["days_present"]) / row["scheduled_workdays"] * 100, 1
             ) if row["scheduled_workdays"] else 0),
             row["days_present"],
-            row["days_present_excluding_short"],
-            row.get("short_hours_days", max(0, row["days_present"] - row["days_present_excluding_short"])),
+            row.get("days_present_excluding_short", row["days_present"]),
+            row.get("short_hours_days", max(
+                0, row["days_present"] - row.get("days_present_excluding_short", row["days_present"])
+            )),
             row.get("days_with_records", row["days_present"]),
-            _duration_cell_value(row["total_worked_minutes"]),
-            _duration_cell_value(row.get("total_ot_minutes", round(row["total_ot_hours"] * 60))),
+            _duration_cell_value(row.get("total_worked_minutes", round(row.get("total_worked_hours", 0) * 60))),
+            _duration_cell_value(row.get("total_ot_minutes", round(row.get("total_ot_hours", 0) * 60))),
             _signed_duration(-row.get("total_short_minutes", 0)),
         ])
     employees = _add_table_sheet(
@@ -189,8 +191,8 @@ def create_monthly_workbook(report: dict, punch_events: list[dict]) -> BytesIO:
             row.get("status", "").replace("_", " ").title(),
             _time(row.get("first_in")), _time(row.get("last_out")),
             session_text,
-            _duration_cell_value(row.get("total_minutes", 0)),
-            _duration_cell_value(row.get("required_minutes", 0)),
+            _duration_cell_value(row.get("total_minutes", round(row.get("total_hours", 0) * 60))),
+            _duration_cell_value(row.get("required_minutes", round(row.get("required_hours", 0) * 60)),
             _signed_duration(row.get("extra_minutes", 0)),
             _duration_cell_value(round(float(row.get("ot_hours", 0)) * 60)),
             row.get("calendar_title") or row.get("calendar_day_type", ""),
@@ -276,8 +278,8 @@ def create_monthly_workbook(report: dict, punch_events: list[dict]) -> BytesIO:
             row.get("calendar_day_type", ""), row.get("calendar_title") or "",
             _time(row.get("first_in")), _time(row.get("last_out")),
             *session_cells,
-            _duration_cell_value(row.get("total_minutes", 0)),
-            _duration_cell_value(row.get("required_minutes", 0)),
+            _duration_cell_value(row.get("total_minutes", round(row.get("total_hours", 0) * 60))),
+            _duration_cell_value(row.get("required_minutes", round(row.get("required_hours", 0) * 60))),
             row.get("extra_minutes", 0),
             _duration_cell_value(round(float(row.get("ot_hours", 0)) * 60)),
             row.get("status", ""),
