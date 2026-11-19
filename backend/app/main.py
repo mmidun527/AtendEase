@@ -1282,6 +1282,7 @@ def export_attendance(
     employee_id: int | None = None,
     search: str | None = None,
     status: str | None = None,
+    overtime_only: bool = False,
     event_type: str | None = None,
     source: str | None = None,
     record_status: str = "all",
@@ -1308,6 +1309,8 @@ def export_attendance(
                 search=search,
                 status=status,
             )
+            if overtime_only:
+                rows = [row for row in rows if float(row["ot_hours"]) > 0]
             headers = [
                 "Work Date", "Employee ID", "Employee Name", "Department",
                 "First IN", "Last OUT", "Working Hours (HH:MM)",
