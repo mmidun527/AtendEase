@@ -631,7 +631,13 @@ def employee_profile(
     history_days: int = 30,
     db: Session = Depends(get_db), admin=Depends(require_admin),
 ):
-    employee = db.get(models.Employee, employee_id)
+    # Query through the tenant-scoped ORM filter instead of Session.get().
+    # Session.get() can return an already-cached identity without issuing a
+    # SELECT, which would bypass the company's loader criteria after a tenant
+    # context switch in a reused session.
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == employee_id
+    ).first()
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
     if history_days < 7 or history_days > 90:
