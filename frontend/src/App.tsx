@@ -171,6 +171,10 @@ function MonthlyReportsPage() {
     .sort((a, b) => a.work_date.localeCompare(b.work_date))
   const maxDepartmentAttendance = Math.max(1, ...(report?.departments || []).map(row => row.attendance_percentage))
   const maxDailyAttendance = Math.max(1, ...(report?.daily_trend || []).map(row => row.attendance_percentage))
+  const maxDailyOvertime = Math.max(1, ...(report?.daily_trend || []).map(row => row.overtime_minutes))
+  const presentAbsentTotal = (summary?.present_days || 0) + (summary?.absent_days || 0)
+  const presentShare = presentAbsentTotal ? (summary?.present_days || 0) / presentAbsentTotal * 100 : 0
+  const absentShare = presentAbsentTotal ? (summary?.absent_days || 0) / presentAbsentTotal * 100 : 0
   const maxDistribution = Math.max(1, ...(report?.attendance_distribution || []).map(row => row.count))
 
   function selectDepartment(id: number | null) {
@@ -289,6 +293,25 @@ function MonthlyReportsPage() {
               <span>{Number(point.work_date.slice(8, 10))}</span>
             </div>)}
           </div> : <div className="monthly-empty-state">No completed dates are available for the selected month yet.</div>}
+        </div>
+
+        <div className="report-comparison-grid">
+          <div className="panel report-chart-panel">
+            <div className="panel-heading"><div><h2>Present vs absent days</h2><p>Scheduled employee-days with attendance compared with completed scheduled absences</p></div></div>
+            <div className="report-presence-comparison">
+              <div className="report-presence-track"><i style={{ width: presentShare + '%' }} /><b style={{ width: absentShare + '%' }} /></div>
+              <div><span><i className="present-key" /> Present <strong>{summary?.present_days || 0}</strong></span><span><i className="absent-key" /> Absent <strong>{summary?.absent_days || 0}</strong></span></div>
+            </div>
+          </div>
+          <div className="panel report-chart-panel">
+            <div className="panel-heading"><div><h2>Daily overtime trend</h2><p>Approved overtime accumulated per reporting date</p></div></div>
+            {report.daily_trend.some(point => point.overtime_minutes > 0) ? <div className="report-trend-chart report-overtime-chart" role="img" aria-label="Daily overtime minutes">
+              {report.daily_trend.map(point => <div className="report-trend-column" key={point.work_date} title={displayDate(point.work_date) + ': ' + worked(point.overtime_minutes) + ' overtime'}>
+                <div className="report-trend-bar-track"><i style={{ height: (point.overtime_minutes > 0 ? Math.max(4, point.overtime_minutes / maxDailyOvertime * 100) : 0) + '%' }} /></div>
+                <span>{Number(point.work_date.slice(8, 10))}</span>
+              </div>)}
+            </div> : <div className="monthly-empty-state">No overtime recorded for the selected reporting dates.</div>}
+          </div>
         </div>
 
         <div className="panel report-chart-panel">
