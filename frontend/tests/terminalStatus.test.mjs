@@ -1,0 +1,43 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { classifyCameraError, describePunchFailure } from '../src/terminalStatus.js'
+
+test('camera permission failures are explained without browser exception text', () => {
+  const result = classifyCameraError({ name: 'NotAllowedError', message: 'Permission denied by browser' })
+  assert.equal(result.kind, 'permission')
+  assert.match(result.message, /Allow camera permission/)
+  assert.doesNotMatch(result.message, /NotAllowedError/)
+})
+
+test('camera device failures offer a retry path', () => {
+  const result = classifyCameraError({ name: 'NotReadableError' })
+  assert.equal(result.kind, 'unavailable')
+  assert.match(result.message, /retry/i)
+})
+
+test('stale sessions are presented as administrator review, not success', () => {
+  const result = describePunchFailure(new Error('Attendance requires administrator review'))
+  assert.equal(result.kind, 'review')
+  assert.equal(result.connectionLost, false)
+  assert.match(result.title, /review/i)
+})
+
+test('duplicate and cooldown errors ask the employee to wait', () => {
+  const result = describePunchFailure(new Error('Duplicate punch blocked. Please wait 2 minutes.'))
+  assert.equal(result.kind, 'cooldown')
+  assert.equal(result.connectionLost, false)
+})
+
+test('network errors are unconfirmed and are never described as a recorded punch', () => {
+  const result = describePunchFailure(new TypeError('Failed to fetch'))
+  assert.equal(result.kind, 'connection')
+  assert.equal(result.connectionLost, true)
+  assert.match(result.message, /No automatic retry/)
+  assert.doesNotMatch(result.message, /successfully recorded/i)
+})
+
+test('unknown employees receive non-technical guidance', () => {
+  const result = describePunchFailure(new Error('Unknown employee'))
+  assert.equal(result.kind, 'unknown')
+  assert.match(result.message, /enrollment/i)
+})

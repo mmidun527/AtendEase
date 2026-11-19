@@ -7,6 +7,7 @@ import {
   Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft
 } from 'lucide-react'
 import { api, faceApi, attendanceApi, type Department, type Employee, type EmployeeStatistics, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
+import { classifyCameraError, describePunchFailure } from './terminalStatus.js'
 
 type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
@@ -514,15 +515,51 @@ function FaceTerminal() {
   const terminalRootRef = useRef<HTMLElement|null>(null)
   const scanRequestedRef = useRef(false)
   const scanDeadlineRef = useRef(0)
+  const companyName = sessionStorage.getItem('attendease_company_name') || 'Company workspace'
   const [cameraError,setCameraError] = useState('')
+  const [cameraStatus,setCameraStatus] = useState<'starting'|'ready'|'permission'|'unavailable'>('starting')
+  const [backendStatus,setBackendStatus] = useState<'checking'|'connected'|'offline'>('checking')
+  const backendOnlineRef = useRef(false)
+  const [cameraRetryKey,setCameraRetryKey] = useState(0)
   const [serviceState,setServiceState] = useState<'starting'|'ready'|'recognizing'|'locked'|'offline'>('starting')
-  const [message,setMessage] = useState('Starting camera and loading terminal settings…')
+  const [message,setMessage] = useState('Starting camera and connecting to the attendance service…')
   const [employee,setEmployee] = useState<{name:string;code:string}|null>(null)
   const [lastPunch,setLastPunch] = useState<{type:'IN'|'OUT';time:string}|null>(null)
+  const [feedback,setFeedback] = useState<{kind:'success'|'pending'|'error';title:string;detail:string;type?:'IN'|'OUT';time?:string}|null>(null)
+  const [recentPunch,setRecentPunch] = useState<{name:string;code:string;type:'IN'|'OUT';time:string}|null>(null)
+  const [recognitionStep,setRecognitionStep] = useState<'waiting'|'face_detected'|'recognizing'|'multiple'>('waiting')
+  const [currentTime,setCurrentTime] = useState(()=>new Date())
   const [manualScanButtonEnabled,setManualScanButtonEnabled] = useState(true)
   const [scanInProgress,setScanInProgress] = useState(false)
   const [scanArmed,setScanArmed] = useState(true)
   const [fullscreenMode,setFullscreenMode] = useState(false)
+
+  useEffect(()=>{
+    const timer=window.setInterval(()=>setCurrentTime(new Date()),1000)
+    return ()=>window.clearInterval(timer)
+  },[])
+
+  useEffect(()=>{
+    let active=true
+    const checkBackend=async()=>{
+      try{
+        await settingsApi.terminalConfig()
+        if(!active)return
+        backendOnlineRef.current=true
+        setBackendStatus('connected')
+      }catch{
+        if(!active)return
+        backendOnlineRef.current=false
+        setBackendStatus('offline')
+      }
+    }
+    void checkBackend()
+    const timer=window.setInterval(()=>void checkBackend(),15000)
+    return ()=>{
+      active=false
+      window.clearInterval(timer)
+    }
+  },[])
 
   useEffect(() => {
     let active = true
@@ -617,8 +654,15 @@ function FaceTerminal() {
       while (active) {
         try {
           const cameraTrack = streamRef.current?.getVideoTracks()[0]
-          if (!cameraTrack || cameraTrack.readyState === 'ended') {
+          if (configLoaded && !backendOnlineRef.current) {
             setServiceState('offline')
+            setMessage('Attendance service is offline. No punch can be recorded until the connection returns.')
+            await sleep(900)
+            continue
+          }
+          if (!cameraTrack || cameraTrack.readyState === 'ended') {
+            setCameraStatus('unavailable')
+            setServiceState('starting')
             setMessage('Camera disconnected. Attempting to reconnect…')
             try {
               streamRef.current?.getTracks().forEach(track=>track.stop())
@@ -634,11 +678,15 @@ function FaceTerminal() {
                 videoRef.current.srcObject = replacement
                 await videoRef.current.play().catch(()=>{})
               }
+              setCameraStatus('ready')
+              setCameraError('')
               setServiceState('ready')
               setMessage('Camera reconnected. Please approach the terminal.')
             } catch (cameraReconnectError) {
-              const detail = cameraReconnectError instanceof Error ? cameraReconnectError.message : 'Camera permission or device is unavailable.'
-              setCameraError(detail)
+              const failure = classifyCameraError(cameraReconnectError)
+              setCameraStatus(failure.kind)
+              setCameraError(failure.message)
+              setMessage(failure.message)
               await sleep(1800)
             }
             continue
@@ -648,6 +696,8 @@ function FaceTerminal() {
             // running and retry tenant settings until the backend becomes reachable.
             config = await settingsApi.terminalConfig()
             configLoaded = true
+            backendOnlineRef.current = true
+            setBackendStatus('connected')
             setManualScanButtonEnabled(config.manual_scan_button_enabled)
             setScanArmed(true)
             setCameraError('')
@@ -697,18 +747,20 @@ function FaceTerminal() {
                 stableSince = 0
                 setEmployee(null)
                 setLastPunch(null)
+                setFeedback(null)
+                setRecognitionStep('waiting')
                 setScanArmed(true)
                 setScanInProgress(false)
                 setServiceState('ready')
                 setMessage(config.manual_scan_button_enabled ? 'Ready. Press Scan employee to scan.' : 'Ready. Please approach the camera.')
               } else {
                 setServiceState('locked')
-                setMessage('Punch recorded. Please leave the camera area.')
+                setMessage('Please move away from the camera so the next employee can scan.')
               }
             } else {
               absenceSince = null
               setServiceState('locked')
-              setMessage('Punch recorded. Waiting for the camera area to become clear.')
+              setMessage('Please move away from the camera so the next employee can scan.')
             }
             await sleep(650)
             continue
@@ -722,6 +774,7 @@ function FaceTerminal() {
             stableFrames = 0
             stableSince = 0
             setEmployee(null)
+            setRecognitionStep('waiting')
             setServiceState('ready')
             setMessage('Ready. Please approach the camera.')
             await sleep(750)
@@ -733,8 +786,9 @@ function FaceTerminal() {
             stableSince = 0
             setEmployee(null)
             setLastPunch(null)
+            setRecognitionStep('multiple')
             setServiceState('ready')
-            setMessage('Multiple faces detected. Please stand separately.')
+            setMessage('Multiple faces detected. Please ensure only one person is in front of the camera.')
             await sleep(750)
             continue
           }
@@ -746,6 +800,7 @@ function FaceTerminal() {
             stableSince = 0
             setEmployee(null)
             setLastPunch(null)
+            setRecognitionStep('waiting')
             setServiceState('ready')
             setMessage(candidate.status === 'no_face'
               ? 'Face moved out of the recognition area. Please face the camera.'
@@ -759,6 +814,7 @@ function FaceTerminal() {
           }
 
           const detectedAt = Date.now()
+          setRecognitionStep('face_detected')
           if (stableEmployeeId !== candidate.employee_id) {
             stableEmployeeId = candidate.employee_id
             stableFrames = 1
@@ -766,9 +822,9 @@ function FaceTerminal() {
           } else {
             stableFrames += 1
           }
-          setEmployee({name:candidate.full_name || 'Employee',code:candidate.employee_code || ''})
+          setRecognitionStep('recognizing')
           setServiceState('recognizing')
-          setMessage(`Verifying ${candidate.full_name || 'employee'}…`)
+          setMessage('Verifying your identity. Please keep looking at the camera…')
 
           const stableLongEnough = detectedAt - stableSince >= config.face_stability_seconds * 1000
           const enoughFrames = stableFrames >= config.recognition_consistent_frames
@@ -783,12 +839,15 @@ function FaceTerminal() {
               stableEmployeeId = null
               stableFrames = 0
               stableSince = 0
+              setRecognitionStep('face_detected')
               setServiceState('ready')
-              setMessage('Identity changed during verification. Please face the camera again.')
+              setMessage('Identity could not be confirmed consistently. Please face the camera again.')
               await sleep(650)
               continue
             }
 
+            setEmployee({name:verified.full_name || 'Employee',code:verified.employee_code || ''})
+            setFeedback(null)
             try {
               const result = await attendanceApi.autoPunch({
                 employee_id:verified.employee_id!,
@@ -805,17 +864,42 @@ function FaceTerminal() {
               if(result.status === 'pending_admin_review') {
                 setLastPunch(null)
                 const capturedAt = result.observed_at || ''
-                setMessage(`Punch captured at ${capturedAt}. Waiting for administrator approval.`)
+                setFeedback({
+                  kind:'pending',
+                  title:'Administrator review required',
+                  detail:capturedAt
+                    ? `Your scan was captured at ${capturedAt}. An administrator must review it before attendance is finalized.`
+                    : 'Your scan was captured and is waiting for an administrator. Attendance is not yet finalized.',
+                })
+                setMessage('Your scan was captured and is waiting for administrator review.')
                 speak('Your punch was captured and sent for administrator approval')
+              } else if(result.event_type && result.occurred_at) {
+                const punchTime = result.occurred_at.replace('T',' ').slice(11,16)
+                const punchDateTime = result.occurred_at.replace('T',' ')
+                setLastPunch({type:result.event_type,time:result.occurred_at})
+                setRecentPunch({
+                  name:result.full_name,
+                  code:result.employee_code,
+                  type:result.event_type,
+                  time:punchTime || punchDateTime,
+                })
+                setFeedback({
+                  kind:'success',
+                  type:result.event_type,
+                  title:result.event_type==='IN'?'Checked In Successfully':'Checked Out Successfully',
+                  detail:`${punchDateTime}. Your attendance has been recorded.`,
+                  time:punchTime,
+                })
+                setMessage(`${result.event_type} successfully recorded.`)
+                speak(`${result.event_type} successfully recorded`)
               } else {
-                if(result.event_type && result.occurred_at) {
-                  setLastPunch({type:result.event_type,time:result.occurred_at})
-                  setMessage(`${result.full_name}: ${result.event_type} successfully recorded.`)
-                  speak(`${result.event_type} successfully recorded`)
-                } else {
-                  setLastPunch(null)
-                  setMessage(result.message || 'Attendance punch recorded.')
-                }
+                setLastPunch(null)
+                setFeedback({
+                  kind:'error',
+                  title:'Attendance could not be confirmed',
+                  detail:'The attendance service did not return a completed punch confirmation. Please ask an administrator to verify the record before trying again.',
+                })
+                setMessage('Attendance could not be confirmed. Please ask an administrator to verify the record.')
               }
             } catch (error) {
               lockEmployeeId = verified.employee_id
@@ -823,11 +907,16 @@ function FaceTerminal() {
               scanRequestedRef.current = false
               setScanInProgress(false)
               setScanArmed(false)
-              const detail = error instanceof Error ? error.message : 'Attendance could not be recorded.'
-              setServiceState('locked')
-              setMessage(detail)
-              if (detail.toLowerCase().includes('review')) speak('Attendance requires administrator review')
-              else if (detail.toLowerCase().includes('duplicate') || detail.toLowerCase().includes('wait')) speak('Please wait before punching again')
+              const failure = describePunchFailure(error)
+              if(failure.connectionLost) {
+                backendOnlineRef.current = false
+                setBackendStatus('offline')
+              }
+              setFeedback({kind:'error',title:failure.title,detail:failure.message})
+              setServiceState(failure.connectionLost?'offline':'locked')
+              setMessage(failure.message)
+              if (failure.kind==='review') speak('Attendance requires administrator review')
+              else if (failure.kind==='cooldown') speak('Please wait before punching again')
             }
             stableEmployeeId = null
             stableFrames = 0
@@ -835,9 +924,10 @@ function FaceTerminal() {
           }
           await sleep(650)
         } catch (error) {
-          const detail = error instanceof Error ? error.message : 'Terminal service is unavailable.'
+          backendOnlineRef.current = false
+          setBackendStatus('offline')
           setServiceState('offline')
-          setMessage(`Terminal connection problem: ${detail}`)
+          setMessage('The attendance service could not be reached. No new punch will be sent while it is offline.')
           await sleep(1800)
         }
       }
@@ -862,15 +952,17 @@ function FaceTerminal() {
           await videoRef.current.play().catch(()=>{})
         }
         await requestWakeLock()
+        setCameraStatus('ready')
         setCameraError('')
         setServiceState('ready')
-        setMessage('Camera active. Please approach the terminal.')
+        setMessage('Camera is ready. Please approach the terminal.')
         void runLoop()
       } catch (error) {
-        const detail = error instanceof Error ? error.message : 'Camera initialization failed.'
-        setCameraError(detail)
+        const failure = classifyCameraError(error)
+        setCameraStatus(failure.kind)
+        setCameraError(failure.message)
         setServiceState('offline')
-        setMessage(detail)
+        setMessage(failure.message)
       }
     }
 
@@ -890,7 +982,7 @@ function FaceTerminal() {
       streamRef.current = null
       try { window.speechSynthesis?.cancel() } catch {}
     }
-  },[])
+  },[cameraRetryKey])
 
   function startManualScan(){
     if(!manualScanButtonEnabled||!scanArmed||scanInProgress||serviceState==='offline')return
@@ -900,9 +992,20 @@ function FaceTerminal() {
     setScanInProgress(true)
     setEmployee(null)
     setLastPunch(null)
+    setFeedback(null)
+    setRecognitionStep('waiting')
     setServiceState('recognizing')
     setMessage('Scanning started. Please face the camera.')
     try{window.speechSynthesis?.cancel()}catch{}
+  }
+
+  function retryCamera(){
+    if(cameraStatus!=='permission' && cameraStatus!=='unavailable')return
+    setCameraError('')
+    setCameraStatus('starting')
+    setServiceState('starting')
+    setMessage('Restarting camera…')
+    setCameraRetryKey(value=>value+1)
   }
 
   async function toggleFullscreen(){
@@ -929,41 +1032,122 @@ function FaceTerminal() {
     return ()=>document.removeEventListener('fullscreenchange',onFullscreenChange)
   },[])
 
-  const stateLabel = serviceState === 'ready' ? 'READY'
-    : serviceState === 'recognizing' ? 'VERIFYING'
-    : serviceState === 'locked' ? 'PUNCH / REARM'
-    : serviceState === 'offline' ? 'OFFLINE' : 'STARTING'
+  const stateLabel = backendStatus==='offline' ? 'BACKEND OFFLINE'
+    : cameraStatus==='permission' ? 'CAMERA PERMISSION NEEDED'
+    : cameraStatus==='unavailable' ? 'CAMERA UNAVAILABLE'
+    : serviceState==='recognizing' ? 'VERIFYING EMPLOYEE'
+    : serviceState==='locked' ? 'PUNCH COMPLETE · WAITING TO REARM'
+    : serviceState==='ready' ? 'READY FOR EMPLOYEE' : 'STARTING'
+  const cameraLabel = cameraStatus==='ready' ? 'Camera ready'
+    : cameraStatus==='permission' ? 'Permission needed'
+    : cameraStatus==='unavailable' ? 'Camera unavailable' : 'Starting camera'
+  const backendLabel = backendStatus==='connected' ? 'Backend connected'
+    : backendStatus==='offline' ? 'Backend offline' : 'Checking backend'
+  const dateLabel = currentTime.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})
+  const timeLabel = currentTime.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'})
+  const isCameraReady = cameraStatus==='ready'
+  const terminalUnavailable = !isCameraReady || backendStatus==='offline'
 
   return <section ref={terminalRootRef} className={fullscreenMode?'terminal-page terminal-fullscreen-mode':'terminal-page'}>
-    <div className="page-heading"><div><div className="eyebrow">TOUCHLESS BIOMETRIC TERMINAL</div><h1>Automatic attendance</h1><p>{manualScanButtonEnabled?'Camera stays ready. Tap Scan employee when someone is in position.':'Approach the camera. Recognition, session validation and IN/OUT recording happen automatically.'}</p></div><div className="terminal-heading-actions"><span className={`phase-pill ${serviceState==='offline'?'terminal-offline':''}`}>Phase 16</span><button className="secondary-btn" onClick={toggleFullscreen}><Maximize2 size={15}/> Enter full screen mode</button></div></div>
+    <header className="terminal-header">
+      <div className="terminal-brand">
+        <div className="terminal-brand-mark"><ScanFace size={25}/></div>
+        <div><strong>AtendEase</strong><span>FACE ATTENDANCE TERMINAL</span></div>
+      </div>
+      <div className="terminal-header-actions">
+        <div className="terminal-clock"><strong>{timeLabel}</strong><span>{dateLabel}</span></div>
+        <button className="secondary-btn terminal-fullscreen-toggle" onClick={toggleFullscreen}>
+          {fullscreenMode?<Minimize2 size={16}/>:<Maximize2 size={16}/>}
+          {fullscreenMode?'Exit full screen':'Full screen'}
+        </button>
+      </div>
+    </header>
+
+    <div className="terminal-company-bar">
+      <div><Building2 size={17}/><span>{companyName}</span></div>
+      <div className="terminal-connection-list">
+        <span className={`terminal-indicator ${cameraStatus==='ready'?'online':cameraStatus==='starting'?'checking':'offline'}`}>
+          <Camera size={14}/>{cameraLabel}
+        </span>
+        <span className={`terminal-indicator ${backendStatus==='connected'?'online':backendStatus==='checking'?'checking':'offline'}`}>
+          {backendStatus==='connected'?<Wifi size={14}/>:<WifiOff size={14}/>} {backendLabel}
+        </span>
+      </div>
+    </div>
+
+    <div className="terminal-intro">
+      <div><div className="eyebrow">EMPLOYEE SELF-SERVICE</div><h1>Welcome</h1><p>Look at the camera to record your attendance.</p></div>
+      <span className="terminal-live-pill"><i/> Terminal active</span>
+    </div>
+
     <div className="terminal-layout">
       <div className="panel terminal-camera">
-        <div className="camera-frame terminal-video">
-          <video ref={videoRef} autoPlay playsInline muted/>
-          <div className="camera-overlay"><ScanFace size={58}/><span>Look towards the camera</span></div>
+        <div className="terminal-section-heading">
+          <div><h2>Face scanner</h2><p>Stand in front of the camera and look straight ahead</p></div>
+          <span className="terminal-camera-live"><i/> LIVE</span>
         </div>
-        <div className={`terminal-state terminal-state-${serviceState}`}><span className="terminal-state-dot"/><strong>{stateLabel}</strong><span>{message}</span></div>
-        {cameraError&&<div className="inline-error">{cameraError}</div>}
-        <p className="attendance-disclaimer">Keep this page open in the foreground and keep the phone powered. Browser camera operation can pause when Android sleeps the screen or suspends the tab.</p>
+        <div className={`camera-frame terminal-video ${isCameraReady?'camera-is-ready':'camera-is-unavailable'}`}>
+          <video ref={videoRef} autoPlay playsInline muted/>
+          {isCameraReady
+            ? <div className="terminal-camera-guide" aria-hidden="true"><div/><span>{recognitionStep==='multiple'?'ONE FACE AT A TIME':recognitionStep==='recognizing'?'VERIFYING…':recognitionStep==='face_detected'?'FACE DETECTED':'POSITION YOUR FACE HERE'}</span></div>
+            : <div className="terminal-camera-cover">
+                {cameraStatus==='permission'?<ShieldCheck size={42}/>:<Camera size={42}/>}
+                <strong>{cameraStatus==='permission'?'Camera permission needed':cameraStatus==='unavailable'?'Camera unavailable':'Starting camera…'}</strong>
+                <span>{cameraStatus==='permission'?'Allow camera access in your browser settings, then retry.':cameraStatus==='unavailable'?'Check that the camera is available and not being used by another app.':'Connecting to the device camera.'}</span>
+              </div>}
+        </div>
+
+        <div className={`terminal-state terminal-state-${backendStatus==='offline'||cameraStatus==='permission'||cameraStatus==='unavailable'?'offline':serviceState}`} role="status" aria-live="polite">
+          <span className="terminal-state-dot"/>
+          <strong>{stateLabel}</strong>
+          <span>{message}</span>
+        </div>
+        {(cameraError||cameraStatus==='permission'||cameraStatus==='unavailable')&&
+          <div className="terminal-recovery">
+            <span>{cameraError || 'The camera is not ready yet.'}</span>
+            <button className="secondary-btn" onClick={retryCamera} disabled={cameraStatus==='starting'}>
+              <RefreshCw size={14}/> Retry camera
+            </button>
+          </div>}
+        {backendStatus==='offline'&&<div className="terminal-offline-note"><WifiOff size={15}/> Attendance is paused until the backend reconnects. No automatic punch retry is being sent.</div>}
+        <p className="attendance-disclaimer">Keep this page open in the foreground and keep the phone powered. Android may suspend camera access when the screen sleeps or the browser is sent to the background.</p>
       </div>
-      <div className="panel result-panel">
-        <div className="panel-heading"><div><h2>Terminal status</h2><p>YuNet face detection · SFace identity matching</p></div></div>
-        {employee ? <div className="recognition-success">
-          <div className="recognition-avatar"><UserRound size={28}/></div>
-          <span className="match-label">EMPLOYEE RECOGNIZED</span>
-          <h2>{employee.name}</h2><p>{employee.code}</p>
-          {lastPunch&&<div className="punch-action"><div className="punch-status">Last successful punch: <strong>{lastPunch.type}</strong><small>{lastPunch.time}</small></div></div>}
-        </div> : <div className="recognition-empty"><div className="empty-scan"><ScanFace size={34}/></div><strong>{serviceState==='offline'?'Terminal unavailable':'Waiting for employee'}</strong><p>{message}</p></div>}
-        {manualScanButtonEnabled&&<button className="primary-btn terminal-scan-button" disabled={!scanArmed||scanInProgress||serviceState==='offline'} onClick={startManualScan}>
-          <ScanFace size={17}/>{scanInProgress?'Scanning…':scanArmed?'Scan employee':'Waiting for camera area to clear'}
+
+      <div className="panel result-panel terminal-result-panel">
+        <div className="terminal-section-heading"><div><h2>Attendance confirmation</h2><p>IN or OUT is selected automatically from the employee’s current session</p></div><ShieldCheck size={20}/></div>
+
+        {employee
+          ? <div className={`terminal-result-card ${feedback?'terminal-result-'+feedback.kind:'terminal-result-processing'}`}>
+              <div className="terminal-result-icon">
+                {feedback?.kind==='success'?<CheckCircle2 size={32}/>:feedback?.kind==='pending'?<Clock3 size={32}/>:feedback?.kind==='error'?<AlertCircle size={32}/>:<ScanFace size={32}/>}
+              </div>
+              <span className="terminal-result-eyebrow">{feedback?.kind==='success'?'ATTENDANCE CONFIRMED':feedback?.kind==='pending'?'PENDING ADMIN REVIEW':feedback?.kind==='error'?'ATTENDANCE NOT CONFIRMED':'IDENTITY VERIFIED'}</span>
+              <h2>{feedback?.title || 'Processing attendance…'}</h2>
+              <div className="terminal-employee-identity"><strong>{employee.name}</strong><span>Employee ID · {employee.code}</span></div>
+              {feedback?.detail&&<p>{feedback.detail}</p>}
+              {feedback?.type&&<div className={`terminal-punch-type ${feedback.type.toLowerCase()}`}>{feedback.type==='IN'?'CHECKED IN':'CHECKED OUT'} <span>{feedback.time || ''}</span></div>}
+            </div>
+          : <div className="terminal-idle-state">
+              <div className="terminal-idle-icon"><ScanFace size={42}/></div>
+              <strong>{backendStatus==='offline'?'Attendance service offline':!isCameraReady?'Camera is not ready':recognitionStep==='multiple'?'Please scan one person at a time':recognitionStep==='recognizing'?'Verifying your identity':recognitionStep==='face_detected'?'Face detected':'Ready when you are'}</strong>
+              <p>{backendStatus==='offline'?'Please wait for the attendance service to reconnect.':!isCameraReady?'Use the camera recovery option to restore the preview.':recognitionStep==='multiple'?'Only one employee should stand in front of the camera.':recognitionStep==='recognizing'?'Keep your face visible while the terminal verifies your identity.':recognitionStep==='face_detected'?'Keep looking straight at the camera.':'Step in front of the camera to begin your attendance scan.'}</p>
+            </div>}
+
+        {manualScanButtonEnabled&&<button className="primary-btn terminal-scan-button" disabled={!scanArmed||scanInProgress||terminalUnavailable} onClick={startManualScan}>
+          <ScanFace size={19}/>{scanInProgress?'Scanning employee…':scanArmed?'Scan employee':'Waiting for camera area to clear'}
         </button>}
         {fullscreenMode&&<button className="secondary-btn terminal-exit-fullscreen" onClick={toggleFullscreen}><Minimize2 size={15}/> Exit full screen</button>}
-        <div className="system-foot"><ShieldCheck size={16}/> {manualScanButtonEnabled?'Manual scan mode is enabled. Tap Scan employee to begin recognition.':'Automatic walk-up scanning is enabled.'} The server selects IN or OUT from the employee session. Voice feedback is best-effort.</div>
+
+        {recentPunch&&<div className="terminal-recent-punch">
+          <div><span>LATEST CONFIRMED PUNCH</span><small>{recentPunch.time}</small></div>
+          <strong>{recentPunch.name}</strong>
+          <div className="terminal-recent-meta"><span>{recentPunch.code}</span><b className={recentPunch.type.toLowerCase()}>{recentPunch.type}</b></div>
+        </div>}
+        <div className="system-foot"><ShieldCheck size={16}/><span>Face verification and session validation are handled by the attendance server. Voice feedback is optional and may not be supported by every browser.</span></div>
       </div>
     </div>
   </section>
 }
-
 function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
   const [username,setUsername]=useState('')
   const [password,setPassword]=useState('')
