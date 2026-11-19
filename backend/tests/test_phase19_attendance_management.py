@@ -2,6 +2,7 @@ from datetime import date, datetime, time, timedelta
 from io import BytesIO, StringIO
 
 from openpyxl import load_workbook
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -181,6 +182,18 @@ def test_punch_log_filters_keep_valid_and_voided_records_and_order_by_timestamp(
     assert records[0]["record_status"] == "valid"
     assert records[0]["department"] == "Production"
 
+    time_filtered = query_punch_events(
+        db, work_date=target, employee_id=employee.id,
+        time_from=time(7, 30), time_to=time(8, 30),
+        event_type="IN", record_status="valid",
+    )
+    assert len(time_filtered) == 1
+    assert time_filtered[0]["id"] == valid_in.id
+    with pytest.raises(ValueError, match="Time To"):
+        query_punch_events(
+            db, work_date=target, time_from=time(17, 0), time_to=time(8, 0)
+        )
+
     voided_records = query_punch_events(
         db, work_date=target, employee_id=employee.id, record_status="voided"
     )
@@ -211,6 +224,22 @@ def test_future_day_is_upcoming_not_absent_and_preserves_calendar_status():
     result = api_main.attendance_day(future, db, type("Admin", (), {"company_id": 1})())
     assert result["employees"][0]["status"] == "holiday"
     assert result["employees"][0]["is_calendar_off"] is True
+    db.close()
+
+
+def test_night_shift_required_hours_still_use_the_existing_continuous_window_rule():
+    db = make_db()
+    _, production, _ = setup_company(db)
+    target = now_ist_naive().date() - timedelta(days=1)
+    employee = add_employee(db, "NIGHT-001", "Night Shift Employee", production)
+    add_punch(db, employee, "IN", datetime.combine(target, time(23, 0)))
+    add_punch(db, employee, "OUT", datetime.combine(target + timedelta(days=1), time(8, 30)))
+
+    row = build_attendance_rows(db, target, target)[0]
+    assert row["required_minutes"] == 7 * 60
+    assert row["total_minutes"] == 9 * 60 + 30
+    assert row["extra_minutes"] == 150
+    assert row["ot_hours"] == 2.5
     db.close()
 
 
