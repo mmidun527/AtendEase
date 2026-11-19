@@ -209,6 +209,84 @@ def create_monthly_workbook(report: dict, punch_events: list[dict]) -> BytesIO:
             for cell in daily[row_index]:
                 cell.fill = PatternFill("solid", fgColor="F3F6FA")
 
+    # Backward-compatible worksheets retained for users and integrations that
+    # consume the original "Monthly Summary" and "Daily Details" tab names.
+    legacy_summary = wb.create_sheet("Monthly Summary")
+    legacy_summary.append(["ATTENDEASE - MONTHLY ATTENDANCE REPORT"])
+    legacy_summary.append([month_label])
+    legacy_summary.append([])
+    legacy_summary.append([
+        "Employee ID", "Employee Name", "Department", "Scheduled Workdays",
+        "Days Present", "Present Days (Excl. Short Hours)", "Absent Days",
+        "Calendar Off Days", "Worked On Off Days", "Days With Extra Time",
+        "Incomplete Days", "Total Worked Hours", "Total Extra Minutes", "Total OT Hours",
+    ])
+    for row in report.get("summary", []):
+        legacy_summary.append([
+            row["employee_code"], row["full_name"], row.get("department") or "",
+            row["scheduled_workdays"], row["days_present"],
+            row.get("days_present_excluding_short", row["days_present"]),
+            row["absent_days"], row["calendar_off_days"], row["worked_on_off_days"],
+            row["days_with_extra_time"], row["incomplete_days"],
+            _duration_cell_value(row.get("total_worked_minutes", 0)),
+            row.get("total_extra_minutes", 0),
+            _duration_cell_value(row.get("total_ot_minutes", round(row.get("total_ot_hours", 0) * 60))),
+        ])
+    _style_sheet(
+        legacy_summary, 4,
+        title="ATTENDEASE - MONTHLY ATTENDANCE REPORT",
+        subtitle=month_label,
+    )
+    for row_index in range(5, legacy_summary.max_row + 1):
+        legacy_summary.cell(row_index, 12).number_format = DURATION_FORMAT
+        legacy_summary.cell(row_index, 14).number_format = DURATION_FORMAT
+
+    legacy_daily = wb.create_sheet("Daily Details")
+    legacy_daily.append(["DAILY ATTENDANCE DETAILS"])
+    legacy_daily.append([month_label])
+    legacy_daily.append([])
+    legacy_daily.append([
+        "Date", "Employee ID", "Employee Name", "Department", "Calendar Type",
+        "Calendar Note", "First IN", "Last OUT", "Session 1", "Session 2",
+        "Session 3", "Session 4", "Worked Hours", "Required Hours",
+        "Extra Minutes", "OT Hours", "Status",
+    ])
+    legacy_daily_statuses = []
+    for row in report.get("daily", []):
+        if not row.get("has_punch"):
+            continue
+        session_cells = []
+        for index in range(4):
+            if index >= len(row.get("sessions", [])):
+                session_cells.append("")
+            else:
+                session = row["sessions"][index]
+                session_cells.append(
+                    f"{_time(session.get('in_at'))} - "
+                    f"{_time(session.get('out_at')) or 'OPEN'}"
+                )
+        legacy_daily.append([
+            row["work_date"], row.get("employee_code", ""),
+            row.get("full_name", ""), row.get("department") or "",
+            row.get("calendar_day_type", ""), row.get("calendar_title") or "",
+            _time(row.get("first_in")), _time(row.get("last_out")),
+            *session_cells,
+            _duration_cell_value(row.get("total_minutes", 0)),
+            _duration_cell_value(row.get("required_minutes", 0)),
+            row.get("extra_minutes", 0),
+            _duration_cell_value(round(float(row.get("ot_hours", 0)) * 60)),
+            row.get("status", ""),
+        ])
+        legacy_daily_statuses.append(row.get("status"))
+    _style_sheet(legacy_daily, 4, title="DAILY ATTENDANCE DETAILS", subtitle=month_label)
+    for row_index, status in enumerate(legacy_daily_statuses, start=5):
+        legacy_daily.cell(row_index, 13).number_format = DURATION_FORMAT
+        legacy_daily.cell(row_index, 14).number_format = DURATION_FORMAT
+        legacy_daily.cell(row_index, 16).number_format = DURATION_FORMAT
+        if status == "short_hours":
+            for cell in legacy_daily[row_index]:
+                cell.fill = PatternFill("solid", fgColor=RED)
+
     log = wb.create_sheet("Punch Log")
     log.append(["PUNCH EVENT LOG"])
     log.append([subtitle])
