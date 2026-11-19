@@ -3,7 +3,8 @@ import type { ReactNode, FormEvent } from 'react'
 import {
   Activity, Users, Clock3, CalendarDays, FileSpreadsheet, Settings,
   ScanFace, ShieldCheck, Wifi, WifiOff, Building2, Plus, Search,
-  Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle
+  Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle,
+  Maximize2, Minimize2
 } from 'lucide-react'
 import { api, faceApi, attendanceApi, type Department, type Employee, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan } from './api'
 
@@ -1069,6 +1070,8 @@ function AdminSettingsPage() {
         <label>Consecutive consistent recognition frames<input type="number" min="2" max="10" value={rules.recognition_consistent_frames} onChange={e=>setRules({...rules,recognition_consistent_frames:Number(e.target.value)})}/></label>
         <label>Face disappearance before re-arm (seconds)<input type="number" min="1" max="15" value={rules.face_rearm_seconds} onChange={e=>setRules({...rules,face_rearm_seconds:Number(e.target.value)})}/><small>Terminal waits until the camera area is empty before another scan cycle.</small></label>
         <label className="check-label"><input type="checkbox" checked={rules.night_window_enabled} onChange={e=>setRules({...rules,night_window_enabled:e.target.checked})}/> Enable night-window qualification</label>
+        <label className="check-label manual-scan-setting"><input type="checkbox" checked={rules.manual_scan_button_enabled} onChange={e=>setRules({...rules,manual_scan_button_enabled:e.target.checked})}/> Require manual Scan button on Face Terminal</label>
+        <p className="field-hint">Enabled by default: the camera preview stays on, but attendance recognition starts only after the employee taps Scan. Turn this off to restore automatic walk-up punching.</p>
         <button className="primary-btn">Save rules</button>
       </form>}{ruleNotice&&<div className="report-notice">{ruleNotice}</div>}
       <p className="attendance-disclaimer">OT calculation: extra time below the minimum is zero; complete hours are counted and the configured remaining-minute threshold adds 0.5 hour.</p>
