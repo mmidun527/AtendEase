@@ -1374,7 +1374,7 @@ function App() {
 
   async function refresh() {
     try {
-      const [e, d, stats] = await Promise.all([
+      const [e, d, stats, all] = await Promise.all([
         api.employees({
           includeInactive: true,
           search,
