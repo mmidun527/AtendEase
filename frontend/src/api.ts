@@ -300,13 +300,17 @@ export type MonthlyPunchLogEntry = {
   is_voided:boolean
 }
 
+export type MonthlyDailyDetail = AttendanceRow & {
+  department: string
+}
+
 export type MonthlyReport = {
   year: number
   month: number
   month_name: string
   employee_count: number
   summary: MonthlyEmployeeSummary[]
-  daily: AttendanceRow[]
+  daily: MonthlyDailyDetail[]
   punch_log: MonthlyPunchLogEntry[]
 }
 
