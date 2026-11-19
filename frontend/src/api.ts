@@ -192,8 +192,9 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  uploadEnrollment: (id: number, images: Blob[]) => {
+  uploadEnrollment: (id: number, images: Blob[], replaceExisting = false) => {
     const form = new FormData()
+    form.append('replace_existing', String(replaceExisting))
 
     images.forEach((image, index) => {
       form.append('images', image, `capture-${index + 1}.jpg`)
