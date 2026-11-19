@@ -433,6 +433,8 @@ export type AttendanceEventFilters = {
   search?: string
   eventType?: 'IN' | 'OUT' | 'all'
   source?: string
+  timeFrom?: string
+  timeTo?: string
   recordStatus?: 'all' | 'valid' | 'voided'
   sort?: 'asc' | 'desc'
   employeeId?: number
@@ -489,6 +491,8 @@ export const attendanceApi = {
     if (filters.search?.trim()) params.set('search', filters.search.trim())
     if (filters.eventType && filters.eventType !== 'all') params.set('event_type', filters.eventType)
     if (filters.source && filters.source !== 'all') params.set('source', filters.source)
+    if (filters.timeFrom) params.set('time_from', filters.timeFrom)
+    if (filters.timeTo) params.set('time_to', filters.timeTo)
     if (filters.recordStatus && filters.recordStatus !== 'all') params.set('record_status', filters.recordStatus)
     if (filters.sort) params.set('sort', filters.sort)
     if (filters.employeeId) params.set('employee_id', String(filters.employeeId))
@@ -513,6 +517,8 @@ export const attendanceApi = {
     overtimeOnly?: boolean
     eventType?: 'IN' | 'OUT' | 'all'
     source?: string
+    timeFrom?: string
+    timeTo?: string
     recordStatus?: 'all' | 'valid' | 'voided'
     sort?: 'asc' | 'desc'
   } = {}) => {
@@ -527,6 +533,8 @@ export const attendanceApi = {
     if (filters.overtimeOnly) params.set('overtime_only', 'true')
     if (filters.eventType && filters.eventType !== 'all') params.set('event_type', filters.eventType)
     if (filters.source && filters.source !== 'all') params.set('source', filters.source)
+    if (filters.timeFrom) params.set('time_from', filters.timeFrom)
+    if (filters.timeTo) params.set('time_to', filters.timeTo)
     if (filters.recordStatus && filters.recordStatus !== 'all') params.set('record_status', filters.recordStatus)
     if (filters.sort) params.set('sort', filters.sort)
     return requestBlob(`/api/admin/attendance/export?${params.toString()}`)
