@@ -4,9 +4,9 @@ import {
   Activity, Users, Clock3, CalendarDays, FileSpreadsheet, Settings,
   ScanFace, ShieldCheck, Wifi, WifiOff, Building2, Plus, Search,
   Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle,
-  Maximize2, Minimize2
+  Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft
 } from 'lucide-react'
-import { api, faceApi, attendanceApi, type Department, type Employee, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
+import { api, faceApi, attendanceApi, type Department, type Employee, type EmployeeStatistics, type EmployeeProfile, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
 
 type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
@@ -1353,7 +1353,14 @@ function App() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [search, setSearch] = useState('')
-  const [showInactive, setShowInactive] = useState(false)
+  const [employeeDepartmentFilter, setEmployeeDepartmentFilter] = useState('all')
+  const [employeeStatusFilter, setEmployeeStatusFilter] = useState('all')
+  const [employeeFaceFilter, setEmployeeFaceFilter] = useState('all')
+  const [employeeStats, setEmployeeStats] = useState<EmployeeStatistics | null>(null)
+  const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null)
+  const [employeeProfile, setEmployeeProfile] = useState<EmployeeProfile | null>(null)
+  const [profileLoading, setProfileLoading] = useState(false)
+  const [employeeImportModal, setEmployeeImportModal] = useState(false)
   const [employeeModal, setEmployeeModal] = useState(false)
   const [departmentModal, setDepartmentModal] = useState(false)
   const [cameraEmployee, setCameraEmployee] = useState<Employee | null>(null)
@@ -1366,15 +1373,23 @@ function App() {
 
   async function refresh() {
     try {
-      const [e, d] = await Promise.all([
-        api.employees(showInactive),
+      const [e, d, stats] = await Promise.all([
+        api.employees({
+          includeInactive: true,
+          search,
+          departmentId: employeeDepartmentFilter === 'all' ? null : Number(employeeDepartmentFilter),
+          employmentStatus: employeeStatusFilter,
+          faceEnrollmentStatus: employeeFaceFilter,
+        }),
         api.departments(),
+        api.employeeStats(),
       ])
       setEmployees(e)
       setDepartments(d)
+      setEmployeeStats(stats)
       setError('')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load data')
+      setError(err instanceof Error ? err.message : 'Could not load employee data')
     }
   }
 
@@ -1382,17 +1397,31 @@ function App() {
     fetch('/api/health').then(r => r.json()).then(setHealth).catch(() => setHealth(null))
   }, [])
 
-  useEffect(() => { if(sessionToken && role === 'admin') refresh() }, [showInactive, sessionToken, role])
+  useEffect(() => { if(sessionToken && role === 'admin') refresh() }, [employeeDepartmentFilter, employeeStatusFilter, employeeFaceFilter, search, sessionToken, role])
 
-  const filtered = employees.filter(e =>
-    `${e.employee_code} ${e.full_name}`.toLowerCase().includes(search.toLowerCase())
-  )
-  const activeCount = employees.filter(e => e.is_active).length
-  const enrolledCount = employees.filter(e => e.enrollment_image_count > 0).length
+  useEffect(() => {
+    if (!selectedEmployee) { setEmployeeProfile(null); return }
+    let current = true
+    setProfileLoading(true)
+    api.employeeProfile(selectedEmployee.id).then(profile => { if(current) setEmployeeProfile(profile) })
+      .catch(err => { if(current) setError(err instanceof Error ? err.message : 'Could not load employee profile') })
+      .finally(() => { if(current) setProfileLoading(false) })
+    return () => { current = false }
+  }, [selectedEmployee?.id]
 
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
   if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management</footer></main></div>
+
+  async function downloadEmployeeFile(format:'csv'|'xlsx') {
+    try {
+      const blob=await api.exportEmployees(format,true)
+      downloadBlob(blob, format==='csv'?'attendease_employees.csv':'attendease_employees.xlsx')
+      setNotice(`Employee ${format.toUpperCase()} export downloaded.`)
+    } catch(err) {
+      setError(err instanceof Error?err.message:'Could not export employees')
+    }
+  }
 
   async function saveEmployee(payload: { employee_code: string; full_name: string; department_id: number | null }) {
     setLoading(true)
@@ -1445,13 +1474,15 @@ function App() {
     if(!editEmployeeName.trim()){setError('Employee name is required.');return}
     setSavingEmployeeEdit(true)
     try{
-      await api.updateEmployee(editingEmployee.id,{
+      const updated=await api.updateEmployee(editingEmployee.id,{
         full_name:editEmployeeName.trim(),
         department_id:editEmployeeDepartment?Number(editEmployeeDepartment):null,
       })
       setEditingEmployee(null)
+      if(selectedEmployee?.id===updated.id)setSelectedEmployee(updated)
       setNotice('Employee details updated.')
       await refresh()
+      if(selectedEmployee?.id===updated.id)setEmployeeProfile(await api.employeeProfile(updated.id))
     }catch(err){setError(err instanceof Error?err.message:'Could not update employee')}
     finally{setSavingEmployeeEdit(false)}
   }
@@ -1489,19 +1520,66 @@ function App() {
         onAddEmployee={()=>{setPage('Employees');setEmployeeModal(true)}}
       />}
 
-      {page === 'Employees' && <section>
-        <div className="page-heading"><div><div className="eyebrow">PEOPLE</div><h1>Employees</h1><p>Create employee records and register face enrollment images.</p></div><button className="primary-btn" onClick={() => setEmployeeModal(true)}><Plus size={17}/> Add employee</button></div>
-        <div className="toolbar"><div className="search-box"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search employee ID or name"/></div><label className="check-label"><input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)}/> Show inactive</label><button className="icon-btn" onClick={refresh} title="Refresh"><RefreshCw size={17}/></button></div>
-        <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>DEPARTMENT</th><th>FACE ENROLLMENT</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>
-          {filtered.map(employee => <tr key={employee.id}>
-            <td><div className="person-cell"><div className="avatar">{employee.full_name.slice(0,1).toUpperCase()}</div><div><strong>{employee.full_name}</strong><span>{employee.employee_code}</span></div></div></td>
-            <td>{departments.find(d => d.id === employee.department_id)?.name ?? '—'}</td>
-            <td><span className={employee.enrollment_image_count ? 'tag-green' : 'tag-amber'}>{employee.enrollment_image_count} / 10 images</span></td>
-            <td><span className={employee.is_active ? 'status-badge active' : 'status-badge inactive'}>{employee.is_active ? 'Active' : 'Inactive'}</span></td>
-            <td><div className="actions"><button className="small-btn" onClick={()=>openEmployeeEdit(employee)}>Edit details</button><button className="small-btn" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)}><Camera size={14}/> Capture face</button><button className="text-btn" onClick={() => toggleActive(employee)}>{employee.is_active ? 'Deactivate' : 'Reactivate'}</button></div></td>
-          </tr>)}
-          {filtered.length === 0 && <tr><td colSpan={5} className="empty-cell">No employees found. Add the first employee to get started.</td></tr>}
-        </tbody></table></div>
+      {page === 'Employees' && <section className="employee-management-page">
+        {selectedEmployee && employeeProfile ? <EmployeeProfilePanel
+          profile={employeeProfile}
+          loading={profileLoading}
+          onBack={()=>setSelectedEmployee(null)}
+          onEdit={()=>openEmployeeEdit(selectedEmployee)}
+          onEnroll={()=>setCameraEmployee(selectedEmployee)}
+          onToggleStatus={()=>toggleActive(selectedEmployee)}
+        /> : selectedEmployee && profileLoading ? <div className="employee-profile-loading"><button className="secondary-btn" onClick={()=>setSelectedEmployee(null)}><ArrowLeft size={15}/> Back to employees</button><div className="panel empty-state">Loading employee profile…</div></div> : <>
+          <div className="page-heading employee-page-heading">
+            <div><div className="eyebrow">PEOPLE & WORKFORCE</div><h1>Employee directory</h1><p>Manage employee records, face enrollment and attendance profiles.</p></div>
+            <div className="employee-header-actions">
+              <button className="secondary-btn" onClick={()=>setEmployeeImportModal(true)}><Upload size={15}/> Import</button>
+              <button className="secondary-btn" onClick={()=>downloadEmployeeFile('csv')}><Download size={15}/> CSV</button>
+              <button className="secondary-btn" onClick={()=>downloadEmployeeFile('xlsx')}><FileSpreadsheet size={15}/> Excel</button>
+              <button className="primary-btn" onClick={() => setEmployeeModal(true)}><Plus size={17}/> Add employee</button>
+            </div>
+          </div>
+
+          <div className="employee-stat-grid">
+            <EmployeeStat label="Total employees" value={employeeStats?.total_employees} note="All employee records"/>
+            <EmployeeStat label="Active employees" value={employeeStats?.active_employees} note="Eligible for attendance"/>
+            <EmployeeStat label="Inactive employees" value={employeeStats?.inactive_employees} note="Historical records retained"/>
+            <EmployeeStat label="Face enrollment complete" value={employeeStats?.face_enrolled_employees} note="Recognition template exists" tone="success"/>
+            <EmployeeStat label="Needs face enrollment" value={employeeStats?.employees_requiring_face_enrollment} note="Active employees not ready" tone="warning"/>
+          </div>
+
+          <div className="panel employee-directory-panel">
+            <div className="employee-directory-toolbar">
+              <div className="search-box employee-search"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search employee ID or name"/></div>
+              <select className="date-input employee-filter" value={employeeDepartmentFilter} onChange={e=>setEmployeeDepartmentFilter(e.target.value)}>
+                <option value="all">All departments</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+              <select className="date-input employee-filter" value={employeeStatusFilter} onChange={e=>setEmployeeStatusFilter(e.target.value)}>
+                <option value="all">All employees</option><option value="active">Active only</option><option value="inactive">Inactive only</option>
+              </select>
+              <select className="date-input employee-filter" value={employeeFaceFilter} onChange={e=>setEmployeeFaceFilter(e.target.value)}>
+                <option value="all">All face statuses</option><option value="complete">Enrollment complete</option><option value="needs_attention">Needs attention</option><option value="not_enrolled">Not enrolled</option>
+              </select>
+              <button className="icon-btn" onClick={refresh} title="Refresh directory" aria-label="Refresh directory"><RefreshCw size={17}/></button>
+            </div>
+            <div className="employee-results-heading"><div><h2>Employees</h2><p>{employees.length} records match the current filters</p></div><span className="event-count">{employees.length} shown</span></div>
+            <div className="table-wrap employee-table-wrap"><table className="employee-directory-table"><thead><tr><th>EMPLOYEE ID</th><th>EMPLOYEE</th><th>DEPARTMENT</th><th>FACE ENROLLMENT</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>
+              {employees.map(employee => <tr key={employee.id}>
+                <td><span className="employee-code-cell">{employee.employee_code}</span></td>
+                <td><button className="employee-name-link" onClick={()=>setSelectedEmployee(employee)}><span className="avatar">{employee.full_name.slice(0,1).toUpperCase()}</span><span><strong>{employee.full_name}</strong><small>Added {formatEmployeeDate(employee.created_at)}</small></span></button></td>
+                <td>{employee.department_name || 'Unassigned'}</td>
+                <td><FaceEnrollmentBadge status={employee.face_enrollment_status}/></td>
+                <td><span className={employee.is_active ? 'status-badge active' : 'status-badge inactive'}>{employee.is_active ? 'Active' : 'Inactive'}</span></td>
+                <td><div className="employee-row-actions">
+                  <button className="small-btn" onClick={()=>setSelectedEmployee(employee)} title="View employee profile"><Eye size={14}/><span>View</span></button>
+                  <button className="small-btn" onClick={()=>openEmployeeEdit(employee)} title="Edit employee details">Edit</button>
+                  <button className="small-btn" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)} title="Manage face enrollment"><Camera size={14}/><span>Face</span></button>
+                  <button className="text-btn" onClick={() => toggleActive(employee)}>{employee.is_active ? 'Deactivate' : 'Reactivate'}</button>
+                </div></td>
+              </tr>)}
+              {employees.length === 0 && <tr><td colSpan={6} className="empty-cell">{search || employeeDepartmentFilter !== 'all' || employeeStatusFilter !== 'all' || employeeFaceFilter !== 'all' ? 'No employees match these filters.' : 'No employees yet. Add your first employee to get started.'}</td></tr>}
+            </tbody></table></div>
+          </div>
+        </>}
       </section>}
 
       {page === 'Departments' && <section>
@@ -1522,9 +1600,15 @@ function App() {
       <footer>AttendEase · Employee Attendance Management · Phase 16</footer>
     </main>
 
-    {employeeModal && <EmployeeModal departments={departments} loading={loading} onClose={() => setEmployeeModal(false)} onSave={saveEmployee}/>}
+        {employeeImportModal && <EmployeeImportModal onClose={()=>setEmployeeImportModal(false)} onComplete={async()=>{setEmployeeImportModal(false);await refresh();setNotice('Employee import completed.')}}/>}
+    {employeeModal && <EmployeeModal departments={departments} loading={loading} onClose={() => setEmployeeModal(false)} onSave={saveEmployee}/>} 
     {departmentModal && <DepartmentModal loading={loading} onClose={() => setDepartmentModal(false)} onSave={saveDepartment}/>}
-    {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => setCameraEmployee(null)} onComplete={async () => { setCameraEmployee(null); setNotice('Face template created successfully. Employee is ready for recognition.'); await refresh() }}/>}
+        {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => setCameraEmployee(null)} onComplete={async () => {
+      const employeeId=cameraEmployee.id
+      setCameraEmployee(null); setNotice('Face template created successfully. Employee is ready for recognition.')
+      await refresh()
+      if(selectedEmployee?.id===employeeId){const profile=await api.employeeProfile(employeeId);setEmployeeProfile(profile);setSelectedEmployee(profile.employee)}
+    }}/>} 
     {editingEmployee&&<Modal title="Edit employee" subtitle={`${editingEmployee.employee_code} · Update employee details`} onClose={()=>!savingEmployeeEdit&&setEditingEmployee(null)}>
       <form className="dialog-form" onSubmit={saveEmployeeEdit}>
         <label>Employee name<input value={editEmployeeName} onChange={e=>setEditEmployeeName(e.target.value)} required maxLength={160}/></label>
@@ -1537,6 +1621,129 @@ function App() {
       <div className="form-actions"><button className="secondary-btn" onClick={()=>setConfirmEmployee(null)}>Cancel</button><button className="primary-btn" onClick={confirmToggleActive}>{confirmEmployee.is_active?'Deactivate employee':'Reactivate employee'}</button></div>
     </Modal>}
   </div>
+}
+
+function formatEmployeeDate(value: string) {
+  if (!value) return '—'
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? value.slice(0,10) : parsed.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})
+}
+
+function formatMinutes(value: number) {
+  const safe = Math.max(0, Math.round(value || 0))
+  return \`\${Math.floor(safe / 60)}h \${String(safe % 60).padStart(2,'0')}m\`
+}
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function EmployeeStat({label,value,note,tone=''}:{label:string;value?:number;note:string;tone?:string}) {
+  return <article className={\`employee-stat-card \${tone}\`}><span>{label}</span><strong>{value ?? '—'}</strong><small>{note}</small></article>
+}
+
+function FaceEnrollmentBadge({status}:{status:Employee['face_enrollment_status']}) {
+  const labels = {complete:'Enrollment complete',needs_attention:'Needs attention',not_enrolled:'Not enrolled'}
+  return <span className={\`face-enrollment-badge \${status}\`}><i/>{labels[status]}</span>
+}
+
+function EmployeeProfilePanel({profile,loading,onBack,onEdit,onEnroll,onToggleStatus}:{profile:EmployeeProfile;loading:boolean;onBack:()=>void;onEdit:()=>void;onEnroll:()=>void;onToggleStatus:()=>void}) {
+  const employee=profile.employee
+  const summary=profile.attendance_summary
+  return <div className="employee-profile-page">
+    <div className="employee-profile-topbar"><button className="secondary-btn" onClick={onBack}><ArrowLeft size={15}/> Back to employees</button><span>Employee profile</span></div>
+    <section className="panel employee-profile-hero">
+      <div className="employee-profile-identity"><div className="employee-profile-avatar">{employee.full_name.slice(0,1).toUpperCase()}</div><div><div className="eyebrow">EMPLOYEE RECORD</div><h1>{employee.full_name}</h1><p>{employee.employee_code} · {employee.department_name || 'Unassigned department'}</p><div className="employee-profile-badges"><span className={employee.is_active?'status-badge active':'status-badge inactive'}>{employee.is_active?'Active':'Inactive'}</span><FaceEnrollmentBadge status={employee.face_enrollment_status}/></div></div></div>
+      <div className="employee-profile-actions"><button className="secondary-btn" onClick={onEdit}>Edit details</button><button className="secondary-btn" onClick={onEnroll} disabled={!employee.is_active}><Camera size={15}/>{employee.recognition_ready?'Update face':'Start enrollment'}</button><button className="secondary-btn" onClick={onToggleStatus}>{employee.is_active?'Deactivate':'Reactivate'}</button></div>
+    </section>
+    <div className="employee-profile-facts">
+      <div><span>Employee ID</span><strong>{employee.employee_code}</strong></div>
+      <div><span>Department</span><strong>{employee.department_name||'Unassigned'}</strong></div>
+      <div><span>Date added</span><strong>{formatEmployeeDate(employee.created_at)}</strong></div>
+      <div><span>Face enrollment</span><strong>{employee.recognition_ready?'Ready for recognition':employee.enrollment_image_count?'Images saved · template missing':'Not enrolled'}</strong></div>
+    </div>
+    <div className="employee-profile-section-heading"><div><h2>Attendance overview</h2><p>Attendance calculation for the latest {summary.history_days} calendar days</p></div></div>
+    <div className="employee-profile-kpis">
+      <div><span>Attendance rate</span><strong>{summary.attendance_rate.toFixed(1)}%</strong></div>
+      <div><span>Days present</span><strong>{summary.days_present}</strong></div>
+      <div><span>Absent days</span><strong>{summary.absent_days}</strong></div>
+      <div><span>Scheduled days</span><strong>{summary.scheduled_days}</strong></div>
+      <div><span>Total worked</span><strong>{formatMinutes(summary.total_worked_minutes)}</strong></div>
+    </div>
+    <section className="panel employee-history-panel">
+      <div className="panel-heading"><div><h2>Attendance history</h2><p>Daily attendance, work hours and shift status. Non-working days are retained for context.</p></div><span className="event-count">{profile.history.length} days</span></div>
+      {loading?<div className="empty-cell">Updating attendance history…</div>:<div className="table-wrap"><table className="employee-history-table"><thead><tr><th>DATE</th><th>STATUS</th><th>FIRST IN</th><th>LAST OUT</th><th>WORKED</th><th>REQUIRED</th><th>EXTRA MINUTES</th><th>SESSIONS</th></tr></thead><tbody>
+        {profile.history.map(row=><tr key={row.work_date}>
+          <td>{formatEmployeeDate(row.work_date)}</td>
+          <td><span className={\`attendance-status \${row.status}\`}>{row.status.replace(/_/g,' ')}</span></td>
+          <td>{row.first_in?.slice(11,16)||'—'}</td><td>{row.last_out?.slice(11,16)|| (row.open_session?'Open':'—')}</td>
+          <td>{formatMinutes(row.worked_minutes)}</td><td>{formatMinutes(row.required_minutes)}</td><td className={row.extra_minutes<0?'short-hours-value':''}>{row.extra_minutes>0?'+':''}{row.extra_minutes}</td><td>{row.sessions}</td>
+        </tr>)}
+        {!profile.history.length&&<tr><td colSpan={8} className="empty-cell">No attendance history found.</td></tr>}
+      </tbody></table></div>}
+    </section>
+  </div>
+}
+
+function EmployeeImportModal({onClose,onComplete}:{onClose:()=>void;onComplete:()=>void}) {
+  const [file,setFile]=useState<File|null>(null)
+  const [preview,setPreview]=useState<EmployeeImportPreview|null>(null)
+  const [result,setResult]=useState<EmployeeImportResult|null>(null)
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
+
+  async function downloadTemplate(){
+    setBusy(true);setError('')
+    try{downloadBlob(await api.employeeImportTemplate(),'attendease_employee_template.csv')}
+    catch(e){setError(e instanceof Error?e.message:'Could not download template')}
+    finally{setBusy(false)}
+  }
+  async function previewImport(){
+    if(!file)return
+    setBusy(true);setError('');setNotice('');setResult(null)
+    try{setPreview(await api.previewEmployeeImport(file))}
+    catch(e){setError(e instanceof Error?e.message:'Could not preview import')}
+    finally{setBusy(false)}
+  }
+  async function confirmImport(){
+    if(!file||!preview||preview.valid_rows===0)return
+    setBusy(true);setError('')
+    try{
+      const imported=await api.importEmployees(file)
+      setResult(imported)
+      setNotice(\`Imported \${imported.imported_count} employee(s); \${imported.failed_count} row(s) skipped.\`)
+      onComplete()
+    }catch(e){setError(e instanceof Error?e.message:'Import failed')}
+    finally{setBusy(false)}
+  }
+  return <Modal title="Import employees" subtitle="Upload a CSV or Excel file, review every row, then import valid records." onClose={busy?()=>{}:onClose}>
+    <div className="employee-import-help"><p><strong>Required columns:</strong> Employee ID and Employee Name. Department is optional and must match an existing active department.</p><button className="text-action" type="button" onClick={downloadTemplate} disabled={busy}><Download size={14}/> Download sample CSV template</button></div>
+    <label className="employee-file-picker">Employee file<input type="file" accept=".csv,.xlsx" onChange={e=>{setFile(e.target.files?.[0]||null);setPreview(null);setResult(null);setError('')}}/></label>
+    {file&&<div className="employee-selected-file"><FileSpreadsheet size={16}/><span>{file.name}</span><small>{(file.size/1024).toFixed(1)} KB</small></div>}
+    {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
+    {preview&&<div className="employee-import-preview">
+      <div className="employee-import-counts"><span><strong>{preview.total_rows}</strong>Total rows</span><span><strong>{preview.valid_rows}</strong>Valid</span><span><strong>{preview.invalid_rows}</strong>Invalid</span><span><strong>{preview.warning_rows}</strong>Warnings</span></div>
+      <div className="table-wrap"><table className="employee-import-table"><thead><tr><th>ROW</th><th>EMPLOYEE ID</th><th>NAME</th><th>DEPARTMENT</th><th>VALIDATION</th></tr></thead><tbody>
+        {preview.rows.map(row=><tr key={row.row_number}><td>{row.row_number}</td><td>{row.employee_code||'—'}</td><td>{row.full_name||'—'}</td><td>{row.department_name||'—'}</td><td>{row.errors.map(message=><small className="import-error" key={message}>{message}</small>)}{row.warnings.map(message=><small className="import-warning" key={message}>{message}</small>)}{!row.errors.length&&!row.warnings.length&&<span className="import-valid">Ready to import</span>}</td></tr>)}
+      </tbody></table></div>
+      {preview.invalid_rows>0&&<p className="employee-import-note">Invalid rows will be skipped. Valid rows can still be imported.</p>}
+      {preview.warning_rows>0&&<p className="employee-import-note">Name matches are warnings only. Review that these are different people before importing.</p>}
+    </div>}
+    {result&&<div className="employee-import-result"><strong>{result.imported_count} employees imported</strong>{result.failed_count>0&&<span>{result.failed_count} rows failed validation or could not be imported.</span>}{result.warnings.length>0&&<span>{result.warnings.length} possible duplicate-name warning(s) were found.</span>}</div>}
+    <div className="form-actions">
+      <button className="secondary-btn" type="button" onClick={onClose} disabled={busy}>Close</button>
+      <button className="secondary-btn" type="button" onClick={previewImport} disabled={!file||busy}>{busy?'Processing…':'Preview import'}</button>
+      <button className="primary-btn" type="button" onClick={confirmImport} disabled={!file||!preview||preview.valid_rows===0||busy||!!result}>{busy?'Importing…':\`Import \${preview?.valid_rows||0} valid rows\`}</button>
+    </div>
+  </Modal>
 }
 
 function Stat({icon,label,value,note,tone}:{icon:ReactNode;label:string;value:string;note:string;tone:string}) {
