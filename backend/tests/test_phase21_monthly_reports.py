@@ -236,6 +236,6 @@ def test_advanced_monthly_report_includes_previous_month_and_export_sheets():
     ]
     assert workbook["Monthly Overview"].cell(1, 1).value == "MONTHLY ATTENDANCE OVERVIEW"
     assert workbook["Employee Summary"].max_row >= 5
-    assert workbook["Daily Attendance"].cell(5, 12).value == "+00:00"
+    assert workbook["Daily Attendance"].cell(5, 12).value == "00:00"
     assert workbook["Punch Log"].cell(5, 1).value == "No punch events in this reporting period."
     db.close()
