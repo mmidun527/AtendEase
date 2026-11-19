@@ -891,3 +891,9 @@ footer{color:#a0acba;font-size:10px}
   .report-department-bar{grid-template-columns:minmax(90px,125px) minmax(50px,1fr) 48px;gap:8px}
   .report-comparison-card,.report-chart-panel{padding:13px}
 }
+
+
+/* Keep the advanced monthly KPI layout ahead of the generic report grid. */
+.attendance-stats.report-stats.advanced-report-stats{grid-template-columns:repeat(7,minmax(0,1fr))}
+@media(max-width:1200px){.attendance-stats.report-stats.advanced-report-stats{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:760px){.attendance-stats.report-stats.advanced-report-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
