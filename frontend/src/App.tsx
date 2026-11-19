@@ -240,11 +240,18 @@ function AttendancePage() {
 function FaceTerminal() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream|null>(null)
+  const terminalRootRef = useRef<HTMLElement|null>(null)
+  const scanRequestedRef = useRef(false)
+  const scanDeadlineRef = useRef(0)
   const [cameraError,setCameraError] = useState('')
   const [serviceState,setServiceState] = useState<'starting'|'ready'|'recognizing'|'locked'|'offline'>('starting')
   const [message,setMessage] = useState('Starting camera and loading terminal settings…')
   const [employee,setEmployee] = useState<{name:string;code:string}|null>(null)
   const [lastPunch,setLastPunch] = useState<{type:'IN'|'OUT';time:string}|null>(null)
+  const [manualScanButtonEnabled,setManualScanButtonEnabled] = useState(true)
+  const [scanInProgress,setScanInProgress] = useState(false)
+  const [scanArmed,setScanArmed] = useState(true)
+  const [fullscreenMode,setFullscreenMode] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -254,7 +261,7 @@ function FaceTerminal() {
     let stableEmployeeId: number | null = null
     let stableFrames = 0
     let stableSince = 0
-    let config = {face_stability_seconds:2,recognition_consistent_frames:3,face_rearm_seconds:3,punch_cooldown_minutes:2}
+    let config = {face_stability_seconds:2,recognition_consistent_frames:3,face_rearm_seconds:3,punch_cooldown_minutes:2,manual_scan_button_enabled:true}
     let configLoaded = false
     let previousPreviewPixels: Uint8ClampedArray | null = null
     let lastPresenceCheckAt = 0
@@ -370,10 +377,31 @@ function FaceTerminal() {
             // running and retry tenant settings until the backend becomes reachable.
             config = await settingsApi.terminalConfig()
             configLoaded = true
+            setManualScanButtonEnabled(config.manual_scan_button_enabled)
+            setScanArmed(true)
             setCameraError('')
-            setMessage('Camera active. Please approach the terminal.')
+            setMessage(config.manual_scan_button_enabled
+              ? 'Camera ready. Press Scan employee to begin.'
+              : 'Camera active. Please approach the terminal.')
           }
-          if (lockEmployeeId === null && stableEmployeeId === null && !shouldCheckPresence()) {
+          if (config.manual_scan_button_enabled && lockEmployeeId === null && !scanRequestedRef.current) {
+            await sleep(220)
+            continue
+          }
+          if (config.manual_scan_button_enabled && scanRequestedRef.current && Date.now() >= scanDeadlineRef.current) {
+            scanRequestedRef.current = false
+            setScanInProgress(false)
+            setScanArmed(true)
+            stableEmployeeId = null
+            stableFrames = 0
+            stableSince = 0
+            setEmployee(null)
+            setServiceState('ready')
+            setMessage('No employee was verified. Press Scan employee to try again.')
+            continue
+          }
+
+          if (lockEmployeeId === null && stableEmployeeId === null && !scanRequestedRef.current && !shouldCheckPresence()) {
             await sleep(250)
             continue
           }
@@ -398,8 +426,10 @@ function FaceTerminal() {
                 stableSince = 0
                 setEmployee(null)
                 setLastPunch(null)
+                setScanArmed(true)
+                setScanInProgress(false)
                 setServiceState('ready')
-                setMessage('Ready. Please approach the camera.')
+                setMessage(config.manual_scan_button_enabled ? 'Ready. Press Scan employee to scan.' : 'Ready. Please approach the camera.')
               } else {
                 setServiceState('locked')
                 setMessage('Punch recorded. Please leave the camera area.')
@@ -496,6 +526,9 @@ function FaceTerminal() {
               })
               lockEmployeeId = verified.employee_id
               absenceSince = null
+              scanRequestedRef.current = false
+              setScanInProgress(false)
+              setScanArmed(false)
               setEmployee({name:result.full_name,code:result.employee_code})
               setServiceState('locked')
               if(result.status === 'pending_admin_review') {
@@ -516,6 +549,9 @@ function FaceTerminal() {
             } catch (error) {
               lockEmployeeId = verified.employee_id
               absenceSince = null
+              scanRequestedRef.current = false
+              setScanInProgress(false)
+              setScanArmed(false)
               const detail = error instanceof Error ? error.message : 'Attendance could not be recorded.'
               setServiceState('locked')
               setMessage(detail)
@@ -585,13 +621,50 @@ function FaceTerminal() {
     }
   },[])
 
+  function startManualScan(){
+    if(!manualScanButtonEnabled||!scanArmed||scanInProgress||serviceState==='offline')return
+    scanRequestedRef.current = true
+    scanDeadlineRef.current = Date.now() + 20000
+    setScanArmed(false)
+    setScanInProgress(true)
+    setEmployee(null)
+    setLastPunch(null)
+    setServiceState('recognizing')
+    setMessage('Scanning started. Please face the camera.')
+    try{window.speechSynthesis?.cancel()}catch{}
+  }
+
+  async function toggleFullscreen(){
+    if(fullscreenMode){
+      setFullscreenMode(false)
+      try{if(document.fullscreenElement)await document.exitFullscreen()}catch{}
+      return
+    }
+    setFullscreenMode(true)
+    try{
+      const root=terminalRootRef.current as (HTMLElement & {requestFullscreen?:()=>Promise<void>})|null
+      if(root?.requestFullscreen)await root.requestFullscreen()
+    }catch{
+      // CSS full-window mode is retained as a fallback for browsers without Fullscreen API support.
+    }
+  }
+
+  useEffect(()=>{
+    const onFullscreenChange=()=>{
+      if(document.fullscreenElement===terminalRootRef.current)setFullscreenMode(true)
+      else if(document.fullscreenElement===null)setFullscreenMode(false)
+    }
+    document.addEventListener('fullscreenchange',onFullscreenChange)
+    return ()=>document.removeEventListener('fullscreenchange',onFullscreenChange)
+  },[])
+
   const stateLabel = serviceState === 'ready' ? 'READY'
     : serviceState === 'recognizing' ? 'VERIFYING'
     : serviceState === 'locked' ? 'PUNCH / REARM'
     : serviceState === 'offline' ? 'OFFLINE' : 'STARTING'
 
-  return <section>
-    <div className="page-heading"><div><div className="eyebrow">TOUCHLESS BIOMETRIC TERMINAL</div><h1>Automatic attendance</h1><p>Approach the camera. Recognition, session validation and IN/OUT recording happen automatically.</p></div><span className={`phase-pill ${serviceState==='offline'?'terminal-offline':''}`}>Phase 16</span></div>
+  return <section ref={terminalRootRef} className={fullscreenMode?'terminal-page terminal-fullscreen-mode':'terminal-page'}>
+    <div className="page-heading"><div><div className="eyebrow">TOUCHLESS BIOMETRIC TERMINAL</div><h1>Automatic attendance</h1><p>{manualScanButtonEnabled?'Camera stays ready. Tap Scan employee when someone is in position.':'Approach the camera. Recognition, session validation and IN/OUT recording happen automatically.'}</p></div><div className="terminal-heading-actions"><span className={`phase-pill ${serviceState==='offline'?'terminal-offline':''}`}>Phase 16</span><button className="secondary-btn" onClick={toggleFullscreen}><Maximize2 size={15}/> Enter full screen mode</button></div></div>
     <div className="terminal-layout">
       <div className="panel terminal-camera">
         <div className="camera-frame terminal-video">
@@ -610,7 +683,11 @@ function FaceTerminal() {
           <h2>{employee.name}</h2><p>{employee.code}</p>
           {lastPunch&&<div className="punch-action"><div className="punch-status">Last successful punch: <strong>{lastPunch.type}</strong><small>{lastPunch.time}</small></div></div>}
         </div> : <div className="recognition-empty"><div className="empty-scan"><ScanFace size={34}/></div><strong>{serviceState==='offline'?'Terminal unavailable':'Waiting for employee'}</strong><p>{message}</p></div>}
-        <div className="system-foot"><ShieldCheck size={16}/> The server selects IN or OUT from the employee's session. No touch action is required. Voice feedback is best-effort and depends on browser audio permissions.</div>
+        {manualScanButtonEnabled&&<button className="primary-btn terminal-scan-button" disabled={!scanArmed||scanInProgress||serviceState==='offline'} onClick={startManualScan}>
+          <ScanFace size={17}/>{scanInProgress?'Scanning…':scanArmed?'Scan employee':'Waiting for camera area to clear'}
+        </button>}
+        {fullscreenMode&&<button className="secondary-btn terminal-exit-fullscreen" onClick={toggleFullscreen}><Minimize2 size={15}/> Exit full screen</button>}
+        <div className="system-foot"><ShieldCheck size={16}/> {manualScanButtonEnabled?'Manual scan mode is enabled. Tap Scan employee to begin recognition.':'Automatic walk-up scanning is enabled.'} The server selects IN or OUT from the employee session. Voice feedback is best-effort.</div>
       </div>
     </div>
   </section>
