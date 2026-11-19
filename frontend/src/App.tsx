@@ -1271,7 +1271,8 @@ function DailyAttendanceOverview({
     <section className="overview-panel overview-action-panel">
       <div className="overview-panel-heading"><div><h2>Action required</h2><p>Items that may need your attention</p></div><AlertCircle size={19}/></div>
       {loading&&!data?<div className="overview-empty">Checking for pending actions…</div>
-      :data?.action_required.total===0?<div className="overview-all-clear"><CheckCircle2 size={19}/><span><strong>All caught up.</strong> No pending actions.</span></div>
+      :!data?<div className="overview-empty">Dashboard actions are unavailable. Retry loading the overview.</div>
+      :data.action_required.total===0?<div className="overview-all-clear"><CheckCircle2 size={19}/><span><strong>All caught up.</strong> No pending actions.</span></div>
       :<div className="overview-required-list">
         {requiredItems.map(item=><button className="overview-required-item" key={item.label} onClick={()=>onNavigate(item.destination)}>
           <span className="overview-required-count">{item.count}</span>
