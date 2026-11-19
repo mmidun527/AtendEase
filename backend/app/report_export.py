@@ -145,8 +145,13 @@ def create_monthly_workbook(report: dict, punch_events: list[dict]) -> BytesIO:
             row["employee_code"], row["full_name"], row.get("department") or "Unassigned",
             "Active" if row.get("is_active", True) else "Inactive",
             row["scheduled_workdays"], row.get("present_scheduled_days", row["days_present"]),
-            row["absent_days"], row["attendance_percentage"], row["days_present"],
-            row["days_present_excluding_short"], row["short_hours_days"],
+            row["absent_days"],
+            row.get("attendance_percentage", round(
+                row.get("present_scheduled_days", row["days_present"]) / row["scheduled_workdays"] * 100, 1
+            ) if row["scheduled_workdays"] else 0),
+            row["days_present"],
+            row["days_present_excluding_short"],
+            row.get("short_hours_days", max(0, row["days_present"] - row["days_present_excluding_short"])),
             row.get("days_with_records", row["days_present"]),
             _duration_cell_value(row["total_worked_minutes"]),
             _duration_cell_value(row.get("total_ot_minutes", round(row["total_ot_hours"] * 60))),
