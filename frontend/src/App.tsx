@@ -3,7 +3,8 @@ import type { ReactNode, FormEvent } from 'react'
 import {
   Activity, Users, Clock3, CalendarDays, FileSpreadsheet, Settings,
   ScanFace, ShieldCheck, Wifi, WifiOff, Building2, Plus, Search,
-  Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle
+  Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle,
+  Maximize2, Minimize2
 } from 'lucide-react'
 import { api, faceApi, attendanceApi, type Department, type Employee, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan } from './api'
 
@@ -27,14 +28,19 @@ const nav = [
 
 function MonthlyReportsPage() {
   const now=new Date()
-  const [month,setMonth]=useState(`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`)
+  const [month,setMonth]=useState(String(now.getFullYear())+'-'+String(now.getMonth()+1).padStart(2,'0'))
   const [report,setReport]=useState<MonthlyReport|null>(null)
+  const [tab,setTab]=useState<'summary'|'daily'|'punches'>('summary')
   const [loading,setLoading]=useState(false)
   const [exporting,setExporting]=useState(false)
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
+  const [search,setSearch]=useState('')
+  const [dailyStatus,setDailyStatus]=useState('all')
+  const [punchEmployee,setPunchEmployee]=useState('all')
   const [year,monthNumber]=month.split('-').map(Number)
-  async function load() {
+
+  async function load(){
     if(!year||!monthNumber)return
     setLoading(true);setError('');setNotice('')
     try{setReport(await reportsApi.monthly(year,monthNumber))}
@@ -42,49 +48,112 @@ function MonthlyReportsPage() {
     finally{setLoading(false)}
   }
   useEffect(()=>{load()},[month])
-  async function download() {
+
+  async function download(){
     setExporting(true);setError('');setNotice('')
     try{
       const blob=await reportsApi.exportMonthly(year,monthNumber)
       const url=URL.createObjectURL(blob)
       const anchor=document.createElement('a')
-      anchor.href=url;anchor.download=`attendance_${year}_${String(monthNumber).padStart(2,'0')}.xlsx`
+      anchor.href=url;anchor.download='attendance_'+year+'_'+String(monthNumber).padStart(2,'0')+'.xlsx'
       document.body.appendChild(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(url)
       setNotice('Excel report downloaded.')
     }catch(e){setError(e instanceof Error?e.message:'Could not export report')}
     finally{setExporting(false)}
   }
-  const worked=(minutes:number)=>`${Math.floor(minutes/60)}h ${String(minutes%60).padStart(2,'0')}m`
-  const totals=report?.summary.reduce((a,x)=>({
-    days:a.days+x.days_present, scheduled:a.scheduled+x.scheduled_workdays,
-    absent:a.absent+x.absent_days, off:a.off+x.calendar_off_days,
-    workedOff:a.workedOff+x.worked_on_off_days, otDays:a.otDays+x.days_with_extra_time,
-    incomplete:a.incomplete+x.incomplete_days, worked:a.worked+x.total_worked_minutes,
-    ot:a.ot+x.total_ot_hours
-  }),{days:0,scheduled:0,absent:0,off:0,workedOff:0,otDays:0,incomplete:0,worked:0,ot:0})
-  return <section>
-    <div className="page-heading"><div><div className="eyebrow">REPORTING & EXPORTS</div><h1>Monthly reports</h1><p>Employee-wise working hours and overtime with configurable attendance and overtime rules.</p></div><div className="report-controls"><input className="date-input" type="month" value={month} onChange={e=>setMonth(e.target.value)}/><button className="primary-btn" onClick={download} disabled={!report||exporting}>{exporting?'Preparing...':<><FileSpreadsheet size={15}/> Export Excel</>}</button></div></div>
+
+  const worked=(minutes:number)=>String(Math.floor(minutes/60))+':'+String(minutes%60).padStart(2,'0')
+  const signedMinutes=(minutes:number)=>minutes>0?'+'+minutes:String(minutes)
+  const summaryTotals=report?.summary.reduce((a,x)=>({
+    scheduled:a.scheduled+x.scheduled_workdays,
+    present:a.present+x.days_present,
+    absent:a.absent+x.absent_days,
+    off:a.off+x.calendar_off_days,
+    worked:a.worked+x.total_worked_minutes,
+    extra:a.extra+x.total_extra_minutes,
+    ot:a.ot+x.total_ot_hours,
+  }),{scheduled:0,present:0,absent:0,off:0,worked:0,extra:0,ot:0})
+
+  const dailyRows=(report?.daily||[]).filter(row=>row.has_punch)
+    .filter(row=>dailyStatus==='all'||row.status===dailyStatus)
+    .filter(row=>(row.employee_code+' '+row.full_name).toLowerCase().includes(search.toLowerCase()))
+    .sort((a,b)=>a.work_date.localeCompare(b.work_date)||a.employee_code.localeCompare(b.employee_code))
+  const punchGroups=new Map<string,MonthlyReport['punch_log']>()
+  for(const event of (report?.punch_log||[]).filter(x=>punchEmployee==='all'||String(x.employee_id)===punchEmployee)){
+    const key=event.employee_code+' · '+event.full_name
+    const group=punchGroups.get(key)||[]
+    group.push(event);punchGroups.set(key,group)
+  }
+  const punchGroupEntries=Array.from(punchGroups.entries()).sort((a,b)=>a[0].localeCompare(b[0]))
+  const punchEmployees=Array.from(new Map((report?.punch_log||[]).map(x=>[x.employee_id,{id:x.employee_id,label:x.employee_code+' · '+x.full_name}])).values()).sort((a,b)=>a.label.localeCompare(b.label))
+
+  return <section className="page-stack">
+    <div className="page-heading">
+      <div><div className="eyebrow">REPORTING & EXPORTS</div><h1>Monthly reports</h1><p>Explore the same Monthly Summary, Daily Details and Punch Log included in the Excel export.</p></div>
+      <div className="report-controls"><input className="date-input" type="month" value={month} onChange={e=>setMonth(e.target.value)}/><button className="primary-btn" onClick={download} disabled={!report||exporting}>{exporting?'Preparing...':<><FileSpreadsheet size={15}/> Export Excel</>}</button></div>
+    </div>
     {(error||notice)&&<div className={error?'inline-error':'report-notice'}>{error||notice}</div>}
     <div className="attendance-stats report-stats">
       <div className="attendance-stat"><span>Employees</span><strong>{report?.employee_count??'—'}</strong></div>
-      <div className="attendance-stat"><span>Present days</span><strong>{totals?.days??'—'}</strong></div>
-      <div className="attendance-stat"><span>Scheduled days</span><strong>{totals?.scheduled??'—'}</strong></div>
-      <div className="attendance-stat"><span>Absence days</span><strong>{totals?.absent??'—'}</strong></div>
-      <div className="attendance-stat"><span>Calendar off days</span><strong>{totals?.off??'—'}</strong></div>
-      <div className="attendance-stat"><span>Extra-time days</span><strong>{totals?.otDays??'—'}</strong></div>
-      <div className="attendance-stat"><span>Worked hours</span><strong>{totals?worked(totals.worked):'—'}</strong></div>
-      <div className="attendance-stat"><span>Total OT</span><strong>{totals?totals.ot.toFixed(1):'—'}h</strong></div>
+      <div className="attendance-stat"><span>Present days</span><strong>{summaryTotals?.present??'—'}</strong></div>
+      <div className="attendance-stat"><span>Scheduled days</span><strong>{summaryTotals?.scheduled??'—'}</strong></div>
+      <div className="attendance-stat"><span>Absence days</span><strong>{summaryTotals?.absent??'—'}</strong></div>
+      <div className="attendance-stat"><span>Positive extra minutes</span><strong>{summaryTotals?.extra??'—'}</strong></div>
+      <div className="attendance-stat"><span>Total OT</span><strong>{summaryTotals?worked(Math.round(summaryTotals.ot*60)):'—'}</strong></div>
     </div>
-    <div className="panel attendance-panel">
-      <div className="panel-heading"><div><h2>Employee monthly summary</h2><p>{report?`${report.month_name} ${report.year}`:'Loading report...'}</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
-      <div className="table-wrap"><table className="attendance-table monthly-table"><thead><tr><th>Employee</th><th>Department</th><th>Scheduled</th><th>Present</th><th>Present (Excl. Short)</th><th>Absent</th><th>Calendar Off</th><th>Worked Off</th><th>Extra-time</th><th>Incomplete</th><th>Worked</th><th>OT Hours</th></tr></thead><tbody>
-        {report?.summary.map(row=><tr key={row.employee_id}><td><strong>{row.full_name}</strong><small>{row.employee_code}{!row.is_active?' · Inactive':''}</small></td><td>{row.department||'—'}</td><td>{row.scheduled_workdays}</td><td>{row.days_present}</td><td>{row.days_present_excluding_short}</td><td>{row.absent_days}</td><td>{row.calendar_off_days}</td><td>{row.worked_on_off_days}</td><td>{row.days_with_extra_time}</td><td>{row.incomplete_days}</td><td>{worked(row.total_worked_minutes)}</td><td><strong>{row.total_ot_hours.toFixed(1)}</strong></td></tr>)}
-        {report&&report.summary.length===0&&<tr><td colSpan={12} className="empty-cell">No employees found.</td></tr>}
-        {!report&&<tr><td colSpan={12} className="empty-cell">{loading?'Loading report...':'No report data'}</td></tr>}
+    <div className="report-tabs" role="tablist" aria-label="Monthly report sections">
+      <button role="tab" aria-selected={tab==='summary'} className={tab==='summary'?'active':''} onClick={()=>setTab('summary')}>Monthly Summary <span>{report?.summary.length??0}</span></button>
+      <button role="tab" aria-selected={tab==='daily'} className={tab==='daily'?'active':''} onClick={()=>setTab('daily')}>Daily Details <span>{dailyRows.length}</span></button>
+      <button role="tab" aria-selected={tab==='punches'} className={tab==='punches'?'active':''} onClick={()=>setTab('punches')}>Punch Log <span>{report?.punch_log.length??0}</span></button>
+    </div>
+
+    {tab==='summary'&&<div className="panel attendance-panel report-section">
+      <div className="panel-heading"><div><h2>Monthly Summary</h2><p>{report?report.month_name+' '+report.year:'Loading report...'}. Extra Minutes is the sum of positive daily values only.</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
+      <div className="table-wrap"><table className="attendance-table monthly-table"><thead><tr>
+        <th>Employee ID</th><th>Employee Name</th><th>Department</th><th>Scheduled Workdays</th><th>Days Present</th><th>Present Excl. Short</th><th>Absent Days</th><th>Calendar Off</th><th>Worked Off Days</th><th>Days With Extra Time</th><th>Incomplete Days</th><th>Total Worked Hours</th><th>Total Extra Minutes</th><th>Total OT Hours</th>
+      </tr></thead><tbody>
+        {report?.summary.map(row=><tr key={row.employee_id}>
+          <td>{row.employee_code}</td><td><strong>{row.full_name}</strong>{!row.is_active&&<small>Inactive</small>}</td><td>{row.department||'—'}</td>
+          <td>{row.scheduled_workdays}</td><td>{row.days_present}</td><td>{row.days_present_excluding_short}</td><td>{row.absent_days}</td><td>{row.calendar_off_days}</td><td>{row.worked_on_off_days}</td><td>{row.days_with_extra_time}</td><td>{row.incomplete_days}</td><td>{worked(row.total_worked_minutes)}</td><td><strong>{row.total_extra_minutes}</strong></td><td>{worked(Math.round(row.total_ot_hours*60))}</td>
+        </tr>)}
+        {report&&report.summary.length===0&&<tr><td colSpan={14} className="empty-cell">No employees found.</td></tr>}
+        {!report&&<tr><td colSpan={14} className="empty-cell">{loading?'Loading report...':'No report data'}</td></tr>}
       </tbody></table></div>
-    </div>
-    <div className="report-policy-note"><ShieldCheck size={16}/><div><strong>Overtime calculation policy</strong><p>OT is calculated per day: below one full extra hour = 0; otherwise count whole hours and add 0.5 when the remaining minutes are 30 or more. Monthly OT is the sum of daily OT values. Days without punches count as absent only when the date is a scheduled workday. Dates explicitly entered as holidays, weekly offs or company-closed days are excluded from scheduled-day absence counts. A punch on a closed date is shown separately; special holiday overtime or pay multipliers are not inferred.</p></div></div>
-    <p className="attendance-disclaimer">The export contains Monthly Summary, Daily Details (including no-punch dates) and Punch Log worksheets. Attendance dates follow the configured day-start time in Settings. Unmarked dates are treated as scheduled workdays; add company weekly offs and holidays in Settings → Calendar & audit trail. The green serial-number highlights in the reference workbook remain manual validation markings, not automatic attendance rules.</p>
+      <div className="report-policy-note"><ShieldCheck size={16}/><div><strong>Extra Minutes rule</strong><p>Daily Details shows zero when a session is open. After all sessions for a day are closed, it shows positive or negative extra minutes. Monthly Summary adds only positive daily extra minutes and ignores short-hour deficits and open sessions.</p></div></div>
+    </div>}
+
+    {tab==='daily'&&<div className="panel attendance-panel report-section">
+      <div className="panel-heading"><div><h2>Daily Details</h2><p>One row per employee/date with a punch, matching the Excel Daily Details worksheet. Open sessions show 0 Extra Minutes.</p></div><span className="event-count">{dailyRows.length} rows</span></div>
+      <div className="report-filters"><input className="date-input report-search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search employee ID or name"/><select className="date-input" value={dailyStatus} onChange={e=>setDailyStatus(e.target.value)}><option value="all">All statuses</option><option value="completed">Completed</option><option value="short_hours">Short hours</option><option value="in_progress">Open session</option><option value="worked_on_off_day">Worked on off day</option></select></div>
+      <div className="table-wrap"><table className="attendance-table daily-details-table"><thead><tr>
+        <th>Date</th><th>Employee ID</th><th>Employee Name</th><th>Department</th><th>Calendar Type</th><th>Calendar Note</th><th>First IN</th><th>Last OUT</th><th>Session 1</th><th>Session 2</th><th>Session 3</th><th>Session 4</th><th>Worked Hours</th><th>Required Hours</th><th>Extra Minutes</th><th>OT Hours</th><th>Status</th>
+      </tr></thead><tbody>
+        {dailyRows.map(row=><tr key={String(row.employee_id)+'-'+row.work_date} className={row.status==='short_hours'?'short-hours-row':''}>
+          <td>{row.work_date}</td><td>{row.employee_code}</td><td><strong>{row.full_name}</strong></td><td>{row.department||'—'}</td><td>{row.calendar_day_type}</td><td>{row.calendar_title||'—'}</td>
+          <td>{row.first_in?.slice(11,16)||'—'}</td><td>{row.last_out?.slice(11,16)||(row.open_session?'OPEN':'—')}</td>
+          {[0,1,2,3].map(index=><td key={index}>{row.sessions[index]?<span className="session-cell">{row.sessions[index].in_at.slice(11,16)} - {row.sessions[index].out_at?row.sessions[index].out_at.slice(11,16):'OPEN'}</span>:'—'}</td>)}
+          <td>{worked(row.total_minutes)}</td><td>{worked(row.required_minutes)}</td><td className={row.extra_minutes<0?'short-hours-value':''}>{signedMinutes(row.extra_minutes)}</td><td>{worked(Math.round(row.ot_hours*60))}</td><td><span className={'attendance-status '+row.status}>{row.status.replace(/_/g,' ')}</span></td>
+        </tr>)}
+        {!dailyRows.length&&<tr><td colSpan={17} className="empty-cell">{loading?'Loading daily details…':'No punch activity for this month and filter.'}</td></tr>}
+      </tbody></table></div>
+    </div>}
+
+    {tab==='punches'&&<div className="panel attendance-panel report-section">
+      <div className="panel-heading"><div><h2>Punch Log</h2><p>All monthly punch events grouped by employee, including match score, source and void status.</p></div><span className="event-count">{report?.punch_log.length??0} events</span></div>
+      <div className="report-filters"><select className="date-input" value={punchEmployee} onChange={e=>setPunchEmployee(e.target.value)}><option value="all">All employees</option>{punchEmployees.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}</select></div>
+      {punchGroupEntries.map(([group,events])=><div className="punch-employee-group" key={group}>
+        <div className="punch-group-heading"><strong>{group}</strong><span>{events.length} events</span></div>
+        <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date</th><th>Time</th><th>Employee ID</th><th>Employee Name</th><th>Event</th><th>Match Score (%)</th><th>Source</th><th>Record Status</th></tr></thead><tbody>
+          {events.slice().sort((a,b)=>a.occurred_at.localeCompare(b.occurred_at)).map(event=><tr key={event.id}>
+            <td>{event.occurred_at.slice(0,10)}</td><td>{event.occurred_at.slice(11,19)}</td><td>{event.employee_code}</td><td>{event.full_name}</td>
+            <td><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span></td>
+            <td>{event.confidence===null?'—':(event.confidence*100).toFixed(1)}</td><td>{event.source}</td><td>{event.is_voided?'VOIDED':'Valid'}</td>
+          </tr>)}
+        </tbody></table></div>
+      </div>)}
+      {!punchGroupEntries.length&&<div className="empty-cell">No punch events for this month.</div>}
+    </div>}
+    <p className="attendance-disclaimer">This page mirrors the three Excel worksheets: Monthly Summary, Daily Details and Punch Log. Download Excel remains available for offline review and payroll preparation.</p>
   </section>
 }
 
@@ -172,11 +241,18 @@ function AttendancePage() {
 function FaceTerminal() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream|null>(null)
+  const terminalRootRef = useRef<HTMLElement|null>(null)
+  const scanRequestedRef = useRef(false)
+  const scanDeadlineRef = useRef(0)
   const [cameraError,setCameraError] = useState('')
   const [serviceState,setServiceState] = useState<'starting'|'ready'|'recognizing'|'locked'|'offline'>('starting')
   const [message,setMessage] = useState('Starting camera and loading terminal settings…')
   const [employee,setEmployee] = useState<{name:string;code:string}|null>(null)
   const [lastPunch,setLastPunch] = useState<{type:'IN'|'OUT';time:string}|null>(null)
+  const [manualScanButtonEnabled,setManualScanButtonEnabled] = useState(true)
+  const [scanInProgress,setScanInProgress] = useState(false)
+  const [scanArmed,setScanArmed] = useState(true)
+  const [fullscreenMode,setFullscreenMode] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -186,7 +262,7 @@ function FaceTerminal() {
     let stableEmployeeId: number | null = null
     let stableFrames = 0
     let stableSince = 0
-    let config = {face_stability_seconds:2,recognition_consistent_frames:3,face_rearm_seconds:3,punch_cooldown_minutes:2}
+    let config = {face_stability_seconds:2,recognition_consistent_frames:3,face_rearm_seconds:3,punch_cooldown_minutes:2,manual_scan_button_enabled:true}
     let configLoaded = false
     let previousPreviewPixels: Uint8ClampedArray | null = null
     let lastPresenceCheckAt = 0
@@ -302,10 +378,31 @@ function FaceTerminal() {
             // running and retry tenant settings until the backend becomes reachable.
             config = await settingsApi.terminalConfig()
             configLoaded = true
+            setManualScanButtonEnabled(config.manual_scan_button_enabled)
+            setScanArmed(true)
             setCameraError('')
-            setMessage('Camera active. Please approach the terminal.')
+            setMessage(config.manual_scan_button_enabled
+              ? 'Camera ready. Press Scan employee to begin.'
+              : 'Camera active. Please approach the terminal.')
           }
-          if (lockEmployeeId === null && stableEmployeeId === null && !shouldCheckPresence()) {
+          if (config.manual_scan_button_enabled && lockEmployeeId === null && !scanRequestedRef.current) {
+            await sleep(220)
+            continue
+          }
+          if (config.manual_scan_button_enabled && scanRequestedRef.current && Date.now() >= scanDeadlineRef.current) {
+            scanRequestedRef.current = false
+            setScanInProgress(false)
+            setScanArmed(true)
+            stableEmployeeId = null
+            stableFrames = 0
+            stableSince = 0
+            setEmployee(null)
+            setServiceState('ready')
+            setMessage('No employee was verified. Press Scan employee to try again.')
+            continue
+          }
+
+          if (lockEmployeeId === null && stableEmployeeId === null && !scanRequestedRef.current && !shouldCheckPresence()) {
             await sleep(250)
             continue
           }
@@ -330,8 +427,10 @@ function FaceTerminal() {
                 stableSince = 0
                 setEmployee(null)
                 setLastPunch(null)
+                setScanArmed(true)
+                setScanInProgress(false)
                 setServiceState('ready')
-                setMessage('Ready. Please approach the camera.')
+                setMessage(config.manual_scan_button_enabled ? 'Ready. Press Scan employee to scan.' : 'Ready. Please approach the camera.')
               } else {
                 setServiceState('locked')
                 setMessage('Punch recorded. Please leave the camera area.')
@@ -428,6 +527,9 @@ function FaceTerminal() {
               })
               lockEmployeeId = verified.employee_id
               absenceSince = null
+              scanRequestedRef.current = false
+              setScanInProgress(false)
+              setScanArmed(false)
               setEmployee({name:result.full_name,code:result.employee_code})
               setServiceState('locked')
               if(result.status === 'pending_admin_review') {
@@ -448,6 +550,9 @@ function FaceTerminal() {
             } catch (error) {
               lockEmployeeId = verified.employee_id
               absenceSince = null
+              scanRequestedRef.current = false
+              setScanInProgress(false)
+              setScanArmed(false)
               const detail = error instanceof Error ? error.message : 'Attendance could not be recorded.'
               setServiceState('locked')
               setMessage(detail)
@@ -517,13 +622,50 @@ function FaceTerminal() {
     }
   },[])
 
+  function startManualScan(){
+    if(!manualScanButtonEnabled||!scanArmed||scanInProgress||serviceState==='offline')return
+    scanRequestedRef.current = true
+    scanDeadlineRef.current = Date.now() + 20000
+    setScanArmed(false)
+    setScanInProgress(true)
+    setEmployee(null)
+    setLastPunch(null)
+    setServiceState('recognizing')
+    setMessage('Scanning started. Please face the camera.')
+    try{window.speechSynthesis?.cancel()}catch{}
+  }
+
+  async function toggleFullscreen(){
+    if(fullscreenMode){
+      setFullscreenMode(false)
+      try{if(document.fullscreenElement)await document.exitFullscreen()}catch{}
+      return
+    }
+    setFullscreenMode(true)
+    try{
+      const root=terminalRootRef.current as (HTMLElement & {requestFullscreen?:()=>Promise<void>})|null
+      if(root?.requestFullscreen)await root.requestFullscreen()
+    }catch{
+      // CSS full-window mode is retained as a fallback for browsers without Fullscreen API support.
+    }
+  }
+
+  useEffect(()=>{
+    const onFullscreenChange=()=>{
+      if(document.fullscreenElement===terminalRootRef.current)setFullscreenMode(true)
+      else if(document.fullscreenElement===null)setFullscreenMode(false)
+    }
+    document.addEventListener('fullscreenchange',onFullscreenChange)
+    return ()=>document.removeEventListener('fullscreenchange',onFullscreenChange)
+  },[])
+
   const stateLabel = serviceState === 'ready' ? 'READY'
     : serviceState === 'recognizing' ? 'VERIFYING'
     : serviceState === 'locked' ? 'PUNCH / REARM'
     : serviceState === 'offline' ? 'OFFLINE' : 'STARTING'
 
-  return <section>
-    <div className="page-heading"><div><div className="eyebrow">TOUCHLESS BIOMETRIC TERMINAL</div><h1>Automatic attendance</h1><p>Approach the camera. Recognition, session validation and IN/OUT recording happen automatically.</p></div><span className={`phase-pill ${serviceState==='offline'?'terminal-offline':''}`}>Phase 16</span></div>
+  return <section ref={terminalRootRef} className={fullscreenMode?'terminal-page terminal-fullscreen-mode':'terminal-page'}>
+    <div className="page-heading"><div><div className="eyebrow">TOUCHLESS BIOMETRIC TERMINAL</div><h1>Automatic attendance</h1><p>{manualScanButtonEnabled?'Camera stays ready. Tap Scan employee when someone is in position.':'Approach the camera. Recognition, session validation and IN/OUT recording happen automatically.'}</p></div><div className="terminal-heading-actions"><span className={`phase-pill ${serviceState==='offline'?'terminal-offline':''}`}>Phase 16</span><button className="secondary-btn" onClick={toggleFullscreen}><Maximize2 size={15}/> Enter full screen mode</button></div></div>
     <div className="terminal-layout">
       <div className="panel terminal-camera">
         <div className="camera-frame terminal-video">
@@ -542,7 +684,11 @@ function FaceTerminal() {
           <h2>{employee.name}</h2><p>{employee.code}</p>
           {lastPunch&&<div className="punch-action"><div className="punch-status">Last successful punch: <strong>{lastPunch.type}</strong><small>{lastPunch.time}</small></div></div>}
         </div> : <div className="recognition-empty"><div className="empty-scan"><ScanFace size={34}/></div><strong>{serviceState==='offline'?'Terminal unavailable':'Waiting for employee'}</strong><p>{message}</p></div>}
-        <div className="system-foot"><ShieldCheck size={16}/> The server selects IN or OUT from the employee's session. No touch action is required. Voice feedback is best-effort and depends on browser audio permissions.</div>
+        {manualScanButtonEnabled&&<button className="primary-btn terminal-scan-button" disabled={!scanArmed||scanInProgress||serviceState==='offline'} onClick={startManualScan}>
+          <ScanFace size={17}/>{scanInProgress?'Scanning…':scanArmed?'Scan employee':'Waiting for camera area to clear'}
+        </button>}
+        {fullscreenMode&&<button className="secondary-btn terminal-exit-fullscreen" onClick={toggleFullscreen}><Minimize2 size={15}/> Exit full screen</button>}
+        <div className="system-foot"><ShieldCheck size={16}/> {manualScanButtonEnabled?'Manual scan mode is enabled. Tap Scan employee to begin recognition.':'Automatic walk-up scanning is enabled.'} The server selects IN or OUT from the employee session. Voice feedback is best-effort.</div>
       </div>
     </div>
   </section>
@@ -575,7 +721,7 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
   }
   return <div className="auth-screen"><form className="auth-card" onSubmit={submit}>
     <div className="brand-mark auth-mark"><ScanFace size={25}/></div>
-    <div className="eyebrow">ATTENDEASE · PHASE 13</div><h1>{registering?'Register company account':developerMode?'Developer sign in':'Sign in'}</h1>
+    <div className="eyebrow">ATTENDEASE · PHASE 16</div><h1>{registering?'Register company account':developerMode?'Developer sign in':'Sign in'}</h1>
     <p>{registering?'Create an account for your company. The first account must be Admin.':developerMode?'Authorized developer access.':'Sign in with your company account.'}</p>
     {registering&&<><label>Company name<input value={company} onChange={e=>setCompany(e.target.value)} required/></label><label>Role<select value={role} onChange={e=>setRole(e.target.value as 'admin'|'terminal')}><option value="admin">Admin</option><option value="terminal" disabled>Terminal (create from company Settings)</option></select></label></>}
     <label>Username<input autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} required/></label>
@@ -924,6 +1070,8 @@ function AdminSettingsPage() {
         <label>Consecutive consistent recognition frames<input type="number" min="2" max="10" value={rules.recognition_consistent_frames} onChange={e=>setRules({...rules,recognition_consistent_frames:Number(e.target.value)})}/></label>
         <label>Face disappearance before re-arm (seconds)<input type="number" min="1" max="15" value={rules.face_rearm_seconds} onChange={e=>setRules({...rules,face_rearm_seconds:Number(e.target.value)})}/><small>Terminal waits until the camera area is empty before another scan cycle.</small></label>
         <label className="check-label"><input type="checkbox" checked={rules.night_window_enabled} onChange={e=>setRules({...rules,night_window_enabled:e.target.checked})}/> Enable night-window qualification</label>
+        <label className="check-label manual-scan-setting"><input type="checkbox" checked={rules.manual_scan_button_enabled} onChange={e=>setRules({...rules,manual_scan_button_enabled:e.target.checked})}/> Require manual Scan button on Face Terminal</label>
+        <p className="field-hint">Enabled by default: the camera preview stays on, but attendance recognition starts only after the employee taps Scan. Turn this off to restore automatic walk-up punching.</p>
         <button className="primary-btn">Save rules</button>
       </form>}{ruleNotice&&<div className="report-notice">{ruleNotice}</div>}
       <p className="attendance-disclaimer">OT calculation: extra time below the minimum is zero; complete hours are counted and the configured remaining-minute threshold adds 0.5 hour.</p>

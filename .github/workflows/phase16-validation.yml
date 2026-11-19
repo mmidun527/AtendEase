@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [phase-16-pending-punch-ui-refresh]
+    branches: [phase-16-attendance-detail-terminal-options]
 
 jobs:
   backend:
