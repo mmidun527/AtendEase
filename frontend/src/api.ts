@@ -510,6 +510,7 @@ export const attendanceApi = {
     employeeId?: number | null
     search?: string
     status?: string
+    overtimeOnly?: boolean
     eventType?: 'IN' | 'OUT' | 'all'
     source?: string
     recordStatus?: 'all' | 'valid' | 'voided'
@@ -523,6 +524,7 @@ export const attendanceApi = {
     if (filters.employeeId) params.set('employee_id', String(filters.employeeId))
     if (filters.search?.trim()) params.set('search', filters.search.trim())
     if (filters.status && filters.status !== 'all') params.set('status', filters.status)
+    if (filters.overtimeOnly) params.set('overtime_only', 'true')
     if (filters.eventType && filters.eventType !== 'all') params.set('event_type', filters.eventType)
     if (filters.source && filters.source !== 'all') params.set('source', filters.source)
     if (filters.recordStatus && filters.recordStatus !== 'all') params.set('record_status', filters.recordStatus)
