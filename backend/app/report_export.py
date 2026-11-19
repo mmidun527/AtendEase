@@ -192,7 +192,7 @@ def create_monthly_workbook(report: dict, punch_events: list[dict]) -> BytesIO:
             _time(row.get("first_in")), _time(row.get("last_out")),
             session_text,
             _duration_cell_value(row.get("total_minutes", round(row.get("total_hours", 0) * 60))),
-            _duration_cell_value(row.get("required_minutes", round(row.get("required_hours", 0) * 60)),
+            _duration_cell_value(row.get("required_minutes", round(row.get("required_hours", 0) * 60))),
             _signed_duration(row.get("extra_minutes", 0)),
             _duration_cell_value(round(float(row.get("ot_hours", 0)) * 60)),
             row.get("calendar_title") or row.get("calendar_day_type", ""),
