@@ -1818,23 +1818,14 @@ function FaceCaptureModal({employee,onClose,onComplete}:{employee:Employee;onClo
     if (captures.length < 5) return
     setSaving(true);setCameraError('')
     try {
-      try {
-        await faceApi.createTemplate(employee.id)
-        onComplete()
-        return
-      } catch (templateError) {
-        // A 422 means there are not enough saved captures yet. Other errors
-        // (e.g. missing ONNX models) should be shown without uploading again.
-        const message = templateError instanceof Error ? templateError.message : ''
-        if (!message.toLowerCase().includes('at least 5')) throw templateError
-      }
-      const result=await api.uploadEnrollment(employee.id,captures)
+      const replaceExisting = employee.enrollment_image_count > 0 || employee.recognition_ready
+      const result=await api.uploadEnrollment(employee.id,captures,replaceExisting)
       if (result.saved_count===captures.length) {
         await faceApi.createTemplate(employee.id)
         onComplete()
       }
     } catch(err) {
-      setCameraError(err instanceof Error?err.message:'Upload failed')
+      setCameraError(err instanceof Error?err.message:'Face enrollment failed')
     } finally {setSaving(false)}
   }
 
@@ -1849,7 +1840,7 @@ function FaceCaptureModal({employee,onClose,onComplete}:{employee:Employee;onClo
       <button className="secondary-btn" onClick={capture} disabled={captures.length>=5}><Camera size={15}/> Capture image</button>
       <button className="primary-btn" onClick={submit} disabled={captures.length<5||saving}>{saving?'Uploading...':'Save 5 images'}</button>
     </div>
-    <p className="privacy-note"><ShieldCheck size={14}/> Images are sent to the private backend enrollment folder. They are not yet converted into recognition templates. Obtain employee notice/authorization and restrict access.</p>
+    <p className="privacy-note"><ShieldCheck size={14}/> Captures are processed into a recognition template and stored in the company’s private enrollment area. Obtain employee notice/authorization and restrict access.</p>
   </Modal>
 }
 
