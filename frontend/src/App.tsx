@@ -1402,9 +1402,10 @@ function App() {
   useEffect(() => {
     if (!selectedEmployee) { setEmployeeProfile(null); return }
     let current = true
+    setEmployeeProfile(null)
     setProfileLoading(true)
     api.employeeProfile(selectedEmployee.id).then(profile => { if(current) setEmployeeProfile(profile) })
-      .catch(err => { if(current) setError(err instanceof Error ? err.message : 'Could not load employee profile') })
+      .catch(err => { if(current) { setError(err instanceof Error ? err.message : 'Could not load employee profile'); setSelectedEmployee(null) } })
       .finally(() => { if(current) setProfileLoading(false) })
     return () => { current = false }
   }, [selectedEmployee?.id]
@@ -1455,10 +1456,14 @@ function App() {
     const employee=confirmEmployee
     const action=employee.is_active?'deactivate':'reactivate'
     try {
-      await api.updateEmployee(employee.id,{is_active:!employee.is_active})
+      const updated=await api.updateEmployee(employee.id,{is_active:!employee.is_active})
       setConfirmEmployee(null)
       setNotice(`Employee ${action}d.`)
       await refresh()
+      if(selectedEmployee?.id===updated.id){
+        setSelectedEmployee(updated)
+        setEmployeeProfile(await api.employeeProfile(updated.id))
+      }
     } catch(err) {
       setError(err instanceof Error?err.message:'Update failed')
     }
