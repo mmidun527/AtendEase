@@ -4,8 +4,6 @@ Current release: **Phase 16 / 0.16.0**.
 
 Phase 13, Phase 14 and Phase 15 sections below are retained as historical release notes.
 
-Phase 13 and Phase 14 sections below are retained as historical release notes.
-
 Phase 5 builds on Phase 4. It applies the overtime rounding rule found in the company's `JUNE-2026 PUNCH (Completed)` workbook and adds a monthly report screen plus Excel export.
 
 ## Main workflow
