@@ -88,19 +88,30 @@ def attendance_work_date(db: Session, timestamp: datetime) -> date:
     return timestamp.date() if timestamp.time() >= boundary else timestamp.date() - timedelta(days=1)
 
 
-def employee_day_summary(db: Session, employee: models.Employee, work_date: date):
+def employee_day_summary(
+    db: Session,
+    employee: models.Employee,
+    work_date: date,
+    *,
+    settings_override=None,
+    events_override=None,
+    day_info_override=None,
+):
     # Include the previous date so an overnight session that started yesterday
     # is paired correctly, and two following dates for overnight OUT punches.
-    settings = db.query(models.AttendanceSettings).first()
+    settings = settings_override if settings_override is not None else db.query(models.AttendanceSettings).first()
     day_start = settings.attendance_day_start if settings else time(0, 0)
     start = datetime.combine(work_date - timedelta(days=1), day_start)
     end = datetime.combine(work_date + timedelta(days=2), day_start)
-    events = db.query(models.PunchEvent).filter(
-        models.PunchEvent.employee_id == employee.id,
-        models.PunchEvent.is_voided.is_(False),
-        models.PunchEvent.occurred_at >= start,
-        models.PunchEvent.occurred_at <= end,
-    ).order_by(models.PunchEvent.occurred_at.asc(), models.PunchEvent.id.asc()).all()
+    if events_override is None:
+        events = db.query(models.PunchEvent).filter(
+            models.PunchEvent.employee_id == employee.id,
+            models.PunchEvent.is_voided.is_(False),
+            models.PunchEvent.occurred_at >= start,
+            models.PunchEvent.occurred_at <= end,
+        ).order_by(models.PunchEvent.occurred_at.asc(), models.PunchEvent.id.asc()).all()
+    else:
+        events = [event for event in events_override if start <= event.occurred_at <= end]
 
     open_in = None
     sessions = []
@@ -138,7 +149,7 @@ def employee_day_summary(db: Session, employee: models.Employee, work_date: date
     # extra-minutes value until its OUT time is known.
     extra_minutes = 0 if open_session else total_minutes - required_minutes
     ot_hours = calculate_excel_overtime(extra_minutes, settings)
-    day_info = calendar_day_info(db, work_date)
+    day_info = day_info_override if day_info_override is not None else calendar_day_info(db, work_date)
     has_punch = bool(all_sessions)
     if not has_punch:
         status = "absent" if day_info["is_scheduled_workday"] else day_info["calendar_day_type"]
