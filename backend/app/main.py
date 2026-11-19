@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text, inspect, update
 from sqlalchemy.orm import Session
@@ -725,6 +725,7 @@ def update_employee(
 async def upload_face_enrollment_images(
     employee_id: int,
     images: list[UploadFile] = File(...),
+    replace_existing: bool = Form(False),
     db: Session = Depends(get_db), admin=Depends(require_admin)
 ):
     """
@@ -741,14 +742,23 @@ async def upload_face_enrollment_images(
     if len(images) > MAX_IMAGES_PER_EMPLOYEE:
         raise HTTPException(status_code=413, detail=f"Maximum {MAX_IMAGES_PER_EMPLOYEE} images per upload")
 
-    current_count = db.query(models.FaceEnrollmentImage).filter(
+    existing_records = db.query(models.FaceEnrollmentImage).filter(
         models.FaceEnrollmentImage.employee_id == employee_id
-    ).count()
+    ).all()
+    current_count = 0 if replace_existing else len(existing_records)
     if current_count + len(images) > MAX_IMAGES_PER_EMPLOYEE:
         raise HTTPException(
             status_code=409,
             detail=f"Employee can have at most {MAX_IMAGES_PER_EMPLOYEE} enrollment images in this phase"
         )
+
+    replaced_size = sum(int(record.file_size or 0) for record in existing_records) if replace_existing else 0
+    old_image_paths = []
+    if replace_existing:
+        for record in existing_records:
+            old_path = (PRIVATE_DATA_DIR / record.stored_filename).resolve()
+            if old_path.is_relative_to(ENROLLMENT_DIR.resolve()):
+                old_image_paths.append(old_path)
 
     saved_paths: list[Path] = []
     records: list[models.FaceEnrollmentImage] = []
@@ -792,10 +802,28 @@ async def upload_face_enrollment_images(
         company = db.get(models.Company, admin.company_id)
         sizes = db.query(models.FaceEnrollmentImage.file_size).filter(models.FaceEnrollmentImage.company_id == admin.company_id).all()
         used_bytes = sum(int(row[0] or 0) for row in sizes)
-        if company and used_bytes + sum(record.file_size for record in records) > company.storage_limit_mb * 1024 * 1024:
+        if company and used_bytes - replaced_size + sum(record.file_size for record in records) > company.storage_limit_mb * 1024 * 1024:
             raise HTTPException(status_code=413, detail="Company face-enrollment storage limit reached. Upgrade your subscription or remove old enrollment images.")
+        if replace_existing:
+            for old_record in existing_records:
+                db.delete(old_record)
+            # Do not keep an old recognition template associated with replaced
+            # images. If processing fails, the employee is correctly marked
+            # as needing attention until a new template is built successfully.
+            for old_template in db.query(models.FaceTemplate).filter(
+                models.FaceTemplate.employee_id == employee.id
+            ).all():
+                db.delete(old_template)
         db.add_all(records)
+        if replace_existing:
+            _audit(
+                db, admin.username, "employee.face_enrollment_replaced", "employee",
+                str(employee.id), "Face enrollment images replaced",
+                {"saved_count": len(records)},
+            )
         db.commit()
+        for old_path in old_image_paths:
+            old_path.unlink(missing_ok=True)
     except Exception:
         db.rollback()
         for path in saved_paths:
@@ -806,10 +834,11 @@ async def upload_face_enrollment_images(
             await upload.close()
 
     return {
-        "message": "Enrollment images saved for processing in the next phase",
+        "message": "Enrollment images saved. Build the updated face template to finish enrollment.",
         "employee_code": employee.employee_code,
         "saved_count": len(records),
         "recognition_ready": False,
+        "replaced_existing": replace_existing,
     }
 
 
