@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { api, faceApi, attendanceApi, type Department, type Employee, type EmployeeStatistics, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
 import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
+import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyReportUtils.js'
 
 type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
@@ -28,133 +29,382 @@ const nav = [
 
 
 function MonthlyReportsPage() {
-  const now=new Date()
-  const [month,setMonth]=useState(String(now.getFullYear())+'-'+String(now.getMonth()+1).padStart(2,'0'))
-  const [report,setReport]=useState<MonthlyReport|null>(null)
-  const [tab,setTab]=useState<'summary'|'daily'|'punches'>('summary')
-  const [loading,setLoading]=useState(false)
-  const [exporting,setExporting]=useState(false)
-  const [error,setError]=useState('')
-  const [notice,setNotice]=useState('')
-  const [search,setSearch]=useState('')
-  const [dailyStatus,setDailyStatus]=useState('all')
-  const [punchEmployee,setPunchEmployee]=useState('all')
-  const [year,monthNumber]=month.split('-').map(Number)
+  const now = new Date()
+  const [month, setMonth] = useState(String(now.getFullYear()) + '-' + String(now.getMonth() + 1).padStart(2, '0'))
+  const [report, setReport] = useState<MonthlyReport | null>(null)
+  const [tab, setTab] = useState<'overview' | 'departments' | 'employees' | 'daily' | 'punches'>('overview')
+  const [loading, setLoading] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [departmentFilter, setDepartmentFilter] = useState('all')
+  const [employeeFilter, setEmployeeFilter] = useState('all')
+  const [dailySearch, setDailySearch] = useState('')
+  const [dailyStatus, setDailyStatus] = useState('all')
+  const [departments, setDepartments] = useState<Department[]>([])
+  const [allEmployees, setAllEmployees] = useState<Employee[]>([])
+  const [directoryError, setDirectoryError] = useState('')
+  const [directoryLoaded, setDirectoryLoaded] = useState(false)
+  const [punchEmployee, setPunchEmployee] = useState('all')
+  const [year, monthNumber] = month.split('-').map(Number)
 
-  async function load(){
-    if(!year||!monthNumber)return
-    setLoading(true);setError('');setNotice('')
-    try{setReport(await reportsApi.monthly(year,monthNumber))}
-    catch(e){setError(e instanceof Error?e.message:'Could not load monthly report')}
-    finally{setLoading(false)}
+  const departmentId = departmentFilter === 'all'
+    ? undefined
+    : departmentFilter === 'unassigned' ? 0 : Number(departmentFilter)
+  const employeeId = employeeFilter === 'all' ? undefined : Number(employeeFilter)
+
+  async function load() {
+    if (!year || !monthNumber) return
+    setLoading(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await reportsApi.monthly(year, monthNumber, departmentId, employeeId)
+      setReport(result)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load monthly report')
+    } finally {
+      setLoading(false)
+    }
   }
-  useEffect(()=>{load()},[month])
 
-  async function download(){
-    setExporting(true);setError('');setNotice('')
-    try{
-      const blob=await reportsApi.exportMonthly(year,monthNumber)
-      const url=URL.createObjectURL(blob)
-      const anchor=document.createElement('a')
-      anchor.href=url;anchor.download='attendance_'+year+'_'+String(monthNumber).padStart(2,'0')+'.xlsx'
-      document.body.appendChild(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(url)
-      setNotice('Excel report downloaded.')
-    }catch(e){setError(e instanceof Error?e.message:'Could not export report')}
-    finally{setExporting(false)}
+  useEffect(() => {
+    void load()
+  }, [month, departmentFilter, employeeFilter])
+
+  useEffect(() => {
+    let active = true
+    Promise.all([api.departments(), api.employees({ includeInactive: true })])
+      .then(([departmentRows, employeeRows]) => {
+        if (!active) return
+        setDepartments(departmentRows)
+        setAllEmployees(employeeRows)
+        setDirectoryLoaded(true)
+      })
+      .catch(e => {
+        if (!active) return
+        setDirectoryError(e instanceof Error ? e.message : 'Could not load employee and department filters')
+      })
+    return () => { active = false }
+  }, [])
+
+  async function download() {
+    if (!report) return
+    setExporting(true)
+    setError('')
+    setNotice('')
+    try {
+      const blob = await reportsApi.exportMonthly(year, monthNumber, departmentId, employeeId)
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      const suffix = employeeId !== undefined ? '_employee_' + employeeId
+        : departmentId !== undefined ? '_department_' + departmentId : ''
+      anchor.download = 'attendance_' + year + '_' + String(monthNumber).padStart(2, '0') + suffix + '.xlsx'
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      URL.revokeObjectURL(url)
+      setNotice('Monthly Excel workbook downloaded.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not export report')
+    } finally {
+      setExporting(false)
+    }
   }
 
-  const worked=(minutes:number)=>String(Math.floor(minutes/60))+':'+String(minutes%60).padStart(2,'0')
-  const signedMinutes=(minutes:number)=>minutes>0?'+'+minutes:String(minutes)
-  const summaryTotals=report?.summary.reduce((a,x)=>({
-    scheduled:a.scheduled+x.scheduled_workdays,
-    present:a.present+x.days_present,
-    absent:a.absent+x.absent_days,
-    off:a.off+x.calendar_off_days,
-    worked:a.worked+x.total_worked_minutes,
-    extra:a.extra+x.total_extra_minutes,
-    ot:a.ot+x.total_ot_hours,
-  }),{scheduled:0,present:0,absent:0,off:0,worked:0,extra:0,ot:0})
-
-  const dailyRows=(report?.daily||[]).filter(row=>row.has_punch)
-    .filter(row=>dailyStatus==='all'||row.status===dailyStatus)
-    .filter(row=>(row.employee_code+' '+row.full_name).toLowerCase().includes(search.toLowerCase()))
-    .sort((a,b)=>a.work_date.localeCompare(b.work_date)||a.employee_code.localeCompare(b.employee_code))
-  const punchGroups=new Map<string,MonthlyReport['punch_log']>()
-  for(const event of (report?.punch_log||[]).filter(x=>punchEmployee==='all'||String(x.employee_id)===punchEmployee)){
-    const key=event.employee_code+' · '+event.full_name
-    const group=punchGroups.get(key)||[]
-    group.push(event);punchGroups.set(key,group)
+  const worked = formatDurationMinutes
+  const signedTime = formatSignedDurationMinutes
+  const percentage = (value: number) => (Number.isFinite(value) ? value : 0).toFixed(1) + '%'
+  const change = (current: number, previous: number | undefined, suffix = '') => {
+    if (previous === undefined || previous === null || !Number.isFinite(previous)) return 'No previous data'
+    const difference = current - previous
+    const sign = difference > 0 ? '+' : difference < 0 ? '−' : ''
+    return sign + Math.abs(difference).toFixed(1) + suffix
   }
-  const punchGroupEntries=Array.from(punchGroups.entries()).sort((a,b)=>a[0].localeCompare(b[0]))
-  const punchEmployees=Array.from(new Map((report?.punch_log||[]).map(x=>[x.employee_id,{id:x.employee_id,label:x.employee_code+' · '+x.full_name}])).values()).sort((a,b)=>a.label.localeCompare(b.label))
+  const displayDate = (value: string, weekday = false) => new Date(value + 'T00:00:00').toLocaleDateString(undefined, {
+    weekday: weekday ? 'short' : undefined,
+    day: '2-digit',
+    month: 'short',
+  })
+  const statusLabel = (status: string) => ({
+    completed: 'Completed',
+    in_progress: 'In progress',
+    short_hours: 'Short hours',
+    absent: 'Absent',
+    upcoming: 'Upcoming',
+    worked_on_off_day: 'Worked on off day',
+    holiday: 'Holiday',
+    weekly_off: 'Weekly off',
+    company_closed: 'Company closed',
+  } as Record<string, string>)[status] || status.replace(/_/g, ' ')
 
-  return <section className="page-stack">
-    <div className="page-heading">
-      <div><div className="eyebrow">REPORTING & EXPORTS</div><h1>Monthly reports</h1><p>Explore the same Monthly Summary, Daily Details and Punch Log included in the Excel export.</p></div>
-      <div className="report-controls"><input className="date-input" type="month" value={month} onChange={e=>setMonth(e.target.value)}/><button className="primary-btn" onClick={download} disabled={!report||exporting}>{exporting?'Preparing...':<><FileSpreadsheet size={15}/> Export Excel</>}</button></div>
-    </div>
-    {(error||notice)&&<div className={error?'inline-error':'report-notice'}>{error||notice}</div>}
-    <div className="attendance-stats report-stats">
-      <div className="attendance-stat"><span>Employees</span><strong>{report?.employee_count??'—'}</strong></div>
-      <div className="attendance-stat"><span>Present days</span><strong>{summaryTotals?.present??'—'}</strong></div>
-      <div className="attendance-stat"><span>Scheduled days</span><strong>{summaryTotals?.scheduled??'—'}</strong></div>
-      <div className="attendance-stat"><span>Absence days</span><strong>{summaryTotals?.absent??'—'}</strong></div>
-      <div className="attendance-stat"><span>Positive extra minutes</span><strong>{summaryTotals?.extra??'—'}</strong></div>
-      <div className="attendance-stat"><span>Total OT</span><strong>{summaryTotals?worked(Math.round(summaryTotals.ot*60)):'—'}</strong></div>
-    </div>
-    <div className="report-tabs" role="tablist" aria-label="Monthly report sections">
-      <button role="tab" aria-selected={tab==='summary'} className={tab==='summary'?'active':''} onClick={()=>setTab('summary')}>Monthly Summary <span>{report?.summary.length??0}</span></button>
-      <button role="tab" aria-selected={tab==='daily'} className={tab==='daily'?'active':''} onClick={()=>setTab('daily')}>Daily Details <span>{dailyRows.length}</span></button>
-      <button role="tab" aria-selected={tab==='punches'} className={tab==='punches'?'active':''} onClick={()=>setTab('punches')}>Punch Log <span>{report?.punch_log.length??0}</span></button>
-    </div>
+  const summary = report?.company_summary
+  const previous = report?.previous_month.company_summary
+  const selectedEmployee = report?.summary.find(row => String(row.employee_id) === employeeFilter)
+  const employeeOptions = allEmployees
+    .filter(employee => departmentFilter === 'all'
+      || (departmentFilter === 'unassigned' ? employee.department_id == null : employee.department_id === Number(departmentFilter)))
+    .slice()
+    .sort((a, b) => (a.employee_code || '').localeCompare(b.employee_code || ''))
+  const punchGroups = new Map<string, MonthlyReport['punch_log']>()
+  for (const event of (report?.punch_log || []).filter(row => punchEmployee === 'all' || String(row.employee_id) === punchEmployee)) {
+    const key = event.employee_code + ' · ' + event.full_name
+    const rows = punchGroups.get(key) || []
+    rows.push(event)
+    punchGroups.set(key, rows)
+  }
+  const punchGroupEntries = Array.from(punchGroups.entries()).sort((a, b) => a[0].localeCompare(b[0]))
+  const punchEmployees = Array.from(new Map<number, { id: number; label: string }>((report?.punch_log || []).map(row => [
+    row.employee_id,
+    { id: row.employee_id, label: row.employee_code + ' · ' + row.full_name },
+  ] as [number, { id: number; label: string }])).values()).sort((a, b) => a.label.localeCompare(b.label))
 
-    {tab==='summary'&&<div className="panel attendance-panel report-section">
-      <div className="panel-heading"><div><h2>Monthly Summary</h2><p>{report?report.month_name+' '+report.year:'Loading report...'}. Extra Minutes is the sum of positive daily values only.</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
-      <div className="table-wrap"><table className="attendance-table monthly-table"><thead><tr>
-        <th>Employee ID</th><th>Employee Name</th><th>Department</th><th>Scheduled Workdays</th><th>Days Present</th><th>Present Excl. Short</th><th>Absent Days</th><th>Calendar Off</th><th>Worked Off Days</th><th>Days With Extra Time</th><th>Incomplete Days</th><th>Total Worked Hours</th><th>Total Extra Minutes</th><th>Total OT Hours</th>
-      </tr></thead><tbody>
-        {report?.summary.map(row=><tr key={row.employee_id}>
-          <td>{row.employee_code}</td><td><strong>{row.full_name}</strong>{!row.is_active&&<small>Inactive</small>}</td><td>{row.department||'—'}</td>
-          <td>{row.scheduled_workdays}</td><td>{row.days_present}</td><td>{row.days_present_excluding_short}</td><td>{row.absent_days}</td><td>{row.calendar_off_days}</td><td>{row.worked_on_off_days}</td><td>{row.days_with_extra_time}</td><td>{row.incomplete_days}</td><td>{worked(row.total_worked_minutes)}</td><td><strong>{row.total_extra_minutes}</strong></td><td>{worked(Math.round(row.total_ot_hours*60))}</td>
-        </tr>)}
-        {report&&report.summary.length===0&&<tr><td colSpan={14} className="empty-cell">No employees found.</td></tr>}
-        {!report&&<tr><td colSpan={14} className="empty-cell">{loading?'Loading report...':'No report data'}</td></tr>}
-      </tbody></table></div>
-      <div className="report-policy-note"><ShieldCheck size={16}/><div><strong>Extra Minutes rule</strong><p>Daily Details shows zero when a session is open. After all sessions for a day are closed, it shows positive or negative extra minutes. Monthly Summary adds only positive daily extra minutes and ignores short-hour deficits and open sessions.</p></div></div>
-    </div>}
+  const dailyRows = (report?.daily || [])
+    .filter(row => row.is_scheduled_workday || row.has_punch)
+    .filter(row => dailyStatus === 'all' || row.status === dailyStatus)
+    .filter(row => (row.employee_code + ' ' + row.full_name + ' ' + (row.department || '')).toLowerCase().includes(dailySearch.trim().toLowerCase()))
+    .sort((a, b) => a.work_date.localeCompare(b.work_date) || a.employee_code.localeCompare(b.employee_code))
+  const employeeDailyRows = (report?.daily || [])
+    .filter(row => row.employee_id === selectedEmployee?.employee_id)
+    .filter(row => row.is_scheduled_workday || row.has_punch)
+    .sort((a, b) => a.work_date.localeCompare(b.work_date))
+  const maxDepartmentAttendance = Math.max(1, ...(report?.departments || []).map(row => row.attendance_percentage))
+  const maxDailyAttendance = Math.max(1, ...(report?.daily_trend || []).map(row => row.attendance_percentage))
+  const maxDailyOvertime = Math.max(1, ...(report?.daily_trend || []).map(row => row.overtime_minutes))
+  const presentAbsentTotal = (summary?.present_days || 0) + (summary?.absent_days || 0)
+  const presentShare = presentAbsentTotal ? (summary?.present_days || 0) / presentAbsentTotal * 100 : 0
+  const absentShare = presentAbsentTotal ? (summary?.absent_days || 0) / presentAbsentTotal * 100 : 0
+  const maxDistribution = Math.max(1, ...(report?.attendance_distribution || []).map(row => row.count))
 
-    {tab==='daily'&&<div className="panel attendance-panel report-section">
-      <div className="panel-heading"><div><h2>Daily Details</h2><p>One row per employee/date with a punch, matching the Excel Daily Details worksheet. Open sessions show 0 Extra Minutes.</p></div><span className="event-count">{dailyRows.length} rows</span></div>
-      <div className="report-filters"><input className="date-input report-search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search employee ID or name"/><select className="date-input" value={dailyStatus} onChange={e=>setDailyStatus(e.target.value)}><option value="all">All statuses</option><option value="completed">Completed</option><option value="short_hours">Short hours</option><option value="in_progress">Open session</option><option value="worked_on_off_day">Worked on off day</option></select></div>
-      <div className="table-wrap"><table className="attendance-table daily-details-table"><thead><tr>
-        <th>Date</th><th>Employee ID</th><th>Employee Name</th><th>Department</th><th>Calendar Type</th><th>Calendar Note</th><th>First IN</th><th>Last OUT</th><th>Session 1</th><th>Session 2</th><th>Session 3</th><th>Session 4</th><th>Worked Hours</th><th>Required Hours</th><th>Extra Minutes</th><th>OT Hours</th><th>Status</th>
-      </tr></thead><tbody>
-        {dailyRows.map(row=><tr key={String(row.employee_id)+'-'+row.work_date} className={row.status==='short_hours'?'short-hours-row':''}>
-          <td>{row.work_date}</td><td>{row.employee_code}</td><td><strong>{row.full_name}</strong></td><td>{row.department||'—'}</td><td>{row.calendar_day_type}</td><td>{row.calendar_title||'—'}</td>
-          <td>{row.first_in?.slice(11,16)||'—'}</td><td>{row.last_out?.slice(11,16)||(row.open_session?'OPEN':'—')}</td>
-          {[0,1,2,3].map(index=><td key={index}>{row.sessions[index]?<span className="session-cell">{row.sessions[index].in_at.slice(11,16)} - {row.sessions[index].out_at?row.sessions[index].out_at.slice(11,16):'OPEN'}</span>:'—'}</td>)}
-          <td>{worked(row.total_minutes)}</td><td>{worked(row.required_minutes)}</td><td className={row.extra_minutes<0?'short-hours-value':''}>{signedMinutes(row.extra_minutes)}</td><td>{worked(Math.round(row.ot_hours*60))}</td><td><span className={'attendance-status '+row.status}>{row.status.replace(/_/g,' ')}</span></td>
-        </tr>)}
-        {!dailyRows.length&&<tr><td colSpan={17} className="empty-cell">{loading?'Loading daily details…':'No punch activity for this month and filter.'}</td></tr>}
-      </tbody></table></div>
-    </div>}
+  function selectDepartment(id: number | null) {
+    setDepartmentFilter(id === null ? 'unassigned' : String(id))
+    setEmployeeFilter('all')
+  }
 
-    {tab==='punches'&&<div className="panel attendance-panel report-section">
-      <div className="panel-heading"><div><h2>Punch Log</h2><p>All monthly punch events grouped by employee, including match score, source and void status.</p></div><span className="event-count">{report?.punch_log.length??0} events</span></div>
-      <div className="report-filters"><select className="date-input" value={punchEmployee} onChange={e=>setPunchEmployee(e.target.value)}><option value="all">All employees</option>{punchEmployees.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}</select></div>
-      {punchGroupEntries.map(([group,events])=><div className="punch-employee-group" key={group}>
-        <div className="punch-group-heading"><strong>{group}</strong><span>{events.length} events</span></div>
-        <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date</th><th>Time</th><th>Employee ID</th><th>Employee Name</th><th>Event</th><th>Match Score (%)</th><th>Source</th><th>Record Status</th></tr></thead><tbody>
-          {events.slice().sort((a,b)=>a.occurred_at.localeCompare(b.occurred_at)).map(event=><tr key={event.id}>
-            <td>{event.occurred_at.slice(0,10)}</td><td>{event.occurred_at.slice(11,19)}</td><td>{event.employee_code}</td><td>{event.full_name}</td>
-            <td><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span></td>
-            <td>{event.confidence===null?'—':(event.confidence*100).toFixed(1)}</td><td>{event.source}</td><td>{event.is_voided?'VOIDED':'Valid'}</td>
+  function renderDailyTable(rows: MonthlyReport['daily']) {
+    return <div className="table-wrap">
+      <table className="attendance-table monthly-individual-table">
+        <thead><tr><th>Date</th><th>Day</th><th>Status</th><th>IN Time</th><th>OUT Time</th><th>Sessions</th><th>Working Hours</th><th>Required Hours</th><th>Extra / Short</th></tr></thead>
+        <tbody>
+          {rows.map(row => <tr key={row.employee_id + '-' + row.work_date} className={row.status === 'short_hours' ? 'short-hours-row' : row.status === 'upcoming' ? 'upcoming-row' : ''}>
+            <td>{row.work_date}</td>
+            <td>{displayDate(row.work_date, true)}</td>
+            <td><span className={'attendance-status ' + row.status}>{statusLabel(row.status)}</span></td>
+            <td>{row.first_in?.slice(11, 16) || '—'}</td>
+            <td>{row.last_out?.slice(11, 16) || (row.open_session ? 'In progress' : '—')}</td>
+            <td><span className="report-session-summary">{row.sessions.length ? row.sessions.map(session => session.in_at.slice(11, 16) + '–' + (session.out_at ? session.out_at.slice(11, 16) : 'OPEN')).join(' · ') : '—'}</span></td>
+            <td>{worked(row.total_minutes)}</td>
+            <td>{worked(row.required_minutes)}</td>
+            <td className={row.extra_minutes < 0 ? 'short-hours-value' : ''}>{row.open_session ? '—' : signedTime(row.extra_minutes)}</td>
           </tr>)}
-        </tbody></table></div>
-      </div>)}
-      {!punchGroupEntries.length&&<div className="empty-cell">No punch events for this month.</div>}
-    </div>}
-    <p className="attendance-disclaimer">This page mirrors the three Excel worksheets: Monthly Summary, Daily Details and Punch Log. Download Excel remains available for offline review and payroll preparation.</p>
+          {!rows.length && <tr><td colSpan={9} className="empty-cell">No scheduled or recorded attendance dates for this selection.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  }
+
+  return <section className="page-stack monthly-report-page">
+    <div className="page-heading">
+      <div>
+        <div className="eyebrow">REPORTING & ANALYTICS</div>
+        <h1>Monthly reports</h1>
+        <p>{report?.company_name || sessionStorage.getItem('attendease_company_name') || 'Company workspace'} · Review attendance performance, compare departments and inspect employee records.</p>
+      </div>
+      <div className="report-controls">
+        <input className="date-input" type="month" value={month} onChange={event => setMonth(event.target.value)} aria-label="Reporting month" />
+        <button className="primary-btn" onClick={download} disabled={!report || loading || exporting}>
+          <FileSpreadsheet size={15} /> {exporting ? 'Preparing…' : 'Export Excel'}
+        </button>
+      </div>
+    </div>
+
+    <div className="monthly-report-filters">
+      <label>Department
+        <select className="date-input" value={departmentFilter} onChange={event => { setDepartmentFilter(event.target.value); setEmployeeFilter('all') }}>
+          <option value="all">All departments</option>
+          {departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}
+          {allEmployees.some(employee => employee.department_id == null) && <option value="unassigned">Unassigned</option>}
+        </select>
+      </label>
+      <label>Employee
+        <select className="date-input" value={employeeFilter} onChange={event => setEmployeeFilter(event.target.value)} disabled={!directoryLoaded && !allEmployees.length}>
+          <option value="all">All employees</option>
+          {employeeOptions.map(employee => <option key={employee.id} value={employee.id}>{employee.employee_code} · {employee.full_name}</option>)}
+        </select>
+      </label>
+      <button className="secondary-btn" onClick={() => { setDepartmentFilter('all'); setEmployeeFilter('all'); setDailyStatus('all'); setDailySearch('') }}>
+        Reset filters
+      </button>
+      <button className="secondary-btn" onClick={() => void load()} disabled={loading}><RefreshCw size={14} /> Refresh</button>
+    </div>
+
+    {(error || notice || directoryError) && <div className={error || directoryError ? 'inline-error' : 'report-notice'}>{error || directoryError || notice}</div>}
+    {loading && <div className="report-loading-line"><span /> Updating monthly report…</div>}
+    {!report && loading && <div className="panel monthly-empty-state">Loading attendance data for {month}…</div>}
+    {!report && !loading && !error && <div className="panel monthly-empty-state">No monthly report is available for this selection.</div>}
+
+    {report && <>
+      <div className="attendance-stats report-stats advanced-report-stats">
+        <div className="attendance-stat"><span>Active employees</span><strong>{summary?.active_employee_count ?? 0}</strong><small>{summary?.employees_attended ?? 0} attended</small></div>
+        <div className="attendance-stat"><span>Present days</span><strong>{summary?.present_days ?? 0}</strong><small>Scheduled days with attendance</small></div>
+        <div className="attendance-stat"><span>Absent days</span><strong>{summary?.absent_days ?? 0}</strong><small>Only completed dates</small></div>
+        <div className="attendance-stat"><span>Scheduled days</span><strong>{summary?.scheduled_workdays ?? 0}</strong><small>Employee working days</small></div>
+        <div className="attendance-stat"><span>Attendance rate</span><strong>{percentage(summary?.attendance_percentage ?? 0)}</strong><small>{report.as_of_date ? 'Through ' + report.as_of_date : 'Selected month'}</small></div>
+        <div className="attendance-stat"><span>Overtime</span><strong>{worked(summary?.total_overtime_minutes ?? 0)}</strong><small>Approved calculation rules</small></div>
+        <div className="attendance-stat"><span>Short-hours days</span><strong>{summary?.short_hours_occurrences ?? 0}</strong><small>{worked(summary?.total_short_minutes ?? 0)} short</small></div>
+      </div>
+
+      <div className="report-tabs advanced-report-tabs" role="tablist" aria-label="Monthly report sections">
+        <button role="tab" aria-selected={tab === 'overview'} className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}>Overview</button>
+        <button role="tab" aria-selected={tab === 'departments'} className={tab === 'departments' ? 'active' : ''} onClick={() => setTab('departments')}>Departments <span>{report.departments.length}</span></button>
+        <button role="tab" aria-selected={tab === 'employees'} className={tab === 'employees' ? 'active' : ''} onClick={() => setTab('employees')}>Employees <span>{report.summary.length}</span></button>
+        <button role="tab" aria-selected={tab === 'daily'} className={tab === 'daily' ? 'active' : ''} onClick={() => setTab('daily')}>Daily attendance <span>{dailyRows.length}</span></button>
+        <button role="tab" aria-selected={tab === 'punches'} className={tab === 'punches' ? 'active' : ''} onClick={() => setTab('punches')}>Punch log <span>{report.punch_log.length}</span></button>
+      </div>
+
+      {tab === 'overview' && <>
+        <div className="report-comparison-grid">
+          <div className="panel report-comparison-card">
+            <div className="panel-heading"><div><h2>Month-over-month performance</h2><p>{report.month_name} {report.year} compared with {report.previous_month.month_name} {report.previous_month.year}</p></div></div>
+            <div className="report-comparison-metrics">
+              <div><span>Attendance</span><strong>{percentage(summary?.attendance_percentage || 0)}</strong><small>{change(summary?.attendance_percentage || 0, previous?.attendance_percentage, ' pp')} vs previous month</small></div>
+              <div><span>Present days</span><strong>{summary?.present_days || 0}</strong><small>{change(summary?.present_days || 0, previous?.present_days)} days</small></div>
+              <div><span>Absent days</span><strong>{summary?.absent_days || 0}</strong><small>{change(summary?.absent_days || 0, previous?.absent_days)} days</small></div>
+              <div><span>Overtime</span><strong>{worked(summary?.total_overtime_minutes || 0)}</strong><small>{previous ? change((summary?.total_overtime_hours || 0), previous.total_overtime_hours, ' h') + ' vs previous month' : 'No previous data'}</small></div>
+              <div><span>Short-hours occurrences</span><strong>{summary?.short_hours_occurrences || 0}</strong><small>{change(summary?.short_hours_occurrences || 0, previous?.short_hours_occurrences)} days</small></div>
+            </div>
+          </div>
+          <div className="panel report-comparison-card">
+            <div className="panel-heading"><div><h2>Attendance distribution</h2><p>Active employees grouped by monthly attendance percentage</p></div></div>
+            <div className="report-distribution-list">
+              {report.attendance_distribution.map(item => <div className="report-distribution-row" key={item.label}>
+                <span>{item.label}</span><div className="report-progress-track"><i style={{ width: (item.count / maxDistribution * 100) + '%' }} /></div><strong>{item.count}</strong>
+              </div>)}
+            </div>
+          </div>
+        </div>
+
+        <div className="panel report-chart-panel">
+          <div className="panel-heading"><div><h2>Daily attendance trend</h2><p>Present employees versus scheduled employees, through {report.as_of_date}</p></div><span className="event-count">{report.daily_trend.length} days</span></div>
+          {report.daily_trend.length ? <div className="report-trend-chart" role="img" aria-label="Daily attendance percentages">
+            {report.daily_trend.map(point => <div className="report-trend-column" key={point.work_date} title={displayDate(point.work_date) + ': ' + point.present + ' present / ' + point.scheduled + ' scheduled (' + percentage(point.attendance_percentage) + ')'}>
+              <div className="report-trend-bar-track"><i style={{ height: (point.attendance_percentage > 0 ? Math.max(4, point.attendance_percentage) : 0) + '%' }} /></div>
+              <span>{Number(point.work_date.slice(8, 10))}</span>
+            </div>)}
+          </div> : <div className="monthly-empty-state">No completed dates are available for the selected month yet.</div>}
+        </div>
+
+        <div className="report-comparison-grid">
+          <div className="panel report-chart-panel">
+            <div className="panel-heading"><div><h2>Present vs absent days</h2><p>Scheduled employee-days with attendance compared with completed scheduled absences</p></div></div>
+            <div className="report-presence-comparison">
+              <div className="report-presence-track"><i style={{ width: presentShare + '%' }} /><b style={{ width: absentShare + '%' }} /></div>
+              <div><span><i className="present-key" /> Present <strong>{summary?.present_days || 0}</strong></span><span><i className="absent-key" /> Absent <strong>{summary?.absent_days || 0}</strong></span></div>
+            </div>
+          </div>
+          <div className="panel report-chart-panel">
+            <div className="panel-heading"><div><h2>Daily overtime trend</h2><p>Approved overtime accumulated per reporting date</p></div></div>
+            {report.daily_trend.some(point => point.overtime_minutes > 0) ? <div className="report-trend-chart report-overtime-chart" role="img" aria-label="Daily overtime minutes">
+              {report.daily_trend.map(point => <div className="report-trend-column" key={point.work_date} title={displayDate(point.work_date) + ': ' + worked(point.overtime_minutes) + ' overtime'}>
+                <div className="report-trend-bar-track"><i style={{ height: (point.overtime_minutes > 0 ? Math.max(4, point.overtime_minutes / maxDailyOvertime * 100) : 0) + '%' }} /></div>
+                <span>{Number(point.work_date.slice(8, 10))}</span>
+              </div>)}
+            </div> : <div className="monthly-empty-state">No overtime recorded for the selected reporting dates.</div>}
+          </div>
+        </div>
+
+        <div className="panel report-chart-panel">
+          <div className="panel-heading"><div><h2>Department attendance comparison</h2><p>Attendance percentage by department, including employees without a department</p></div><button className="secondary-btn" onClick={() => setTab('departments')}>View details</button></div>
+          {report.departments.length ? <div className="report-department-bars">
+            {report.departments.map(item => <button key={String(item.department_id)} className="report-department-bar" onClick={() => selectDepartment(item.department_id)}>
+              <span>{item.department}</span><div className="report-progress-track"><i style={{ width: (item.attendance_percentage / maxDepartmentAttendance * 100) + '%' }} /></div><strong>{percentage(item.attendance_percentage)}</strong>
+            </button>)}
+          </div> : <div className="monthly-empty-state">No department attendance data is available.</div>}
+        </div>
+      </>}
+
+      {tab === 'departments' && <div className="panel attendance-panel report-section">
+        <div className="panel-heading"><div><h2>Department-wise monthly summary</h2><p>Department performance uses the same attendance, calendar and overtime rules as employee reports.</p></div><span className="event-count">{report.departments.length} departments</span></div>
+        <div className="table-wrap"><table className="attendance-table monthly-table">
+          <thead><tr><th>Department</th><th>Employees</th><th>Attended</th><th>Present Days</th><th>Absent Days</th><th>Scheduled Days</th><th>Attendance</th><th>Overtime</th><th>Short-Hours Days</th><th>Average Worked / Employee</th><th>Action</th></tr></thead>
+          <tbody>
+            {report.departments.map(item => {
+              const old = report.previous_month.departments.find(row => row.department_id === item.department_id && row.department === item.department)
+              return <tr key={String(item.department_id)}>
+                <td><strong>{item.department}</strong></td><td>{item.total_employees}</td><td>{item.employees_attended}</td><td>{item.present_days}</td><td>{item.absent_days}</td><td>{item.scheduled_workdays}</td>
+                <td><strong>{percentage(item.attendance_percentage)}</strong><small>{old ? change(item.attendance_percentage, old.attendance_percentage, ' pp') + ' vs prior' : 'No prior data'}</small></td>
+                <td>{worked(item.total_overtime_minutes)}</td><td>{item.short_hours_occurrences}</td><td>{worked(item.average_worked_minutes)}</td>
+                <td><button className="table-link-button" onClick={() => selectDepartment(item.department_id)}>View report</button></td>
+              </tr>
+            })}
+            {!report.departments.length && <tr><td colSpan={11} className="empty-cell">No department records for this month.</td></tr>}
+          </tbody>
+        </table></div>
+        <div className="report-policy-note"><ShieldCheck size={16} /><div><strong>Department coverage</strong><p>Employees without a department are included under “Unassigned”. Company totals include them as well.</p></div></div>
+      </div>}
+
+      {tab === 'employees' && <div className="panel attendance-panel report-section">
+        <div className="panel-heading"><div><h2>{selectedEmployee ? 'Individual monthly report' : 'Employee monthly summary'}</h2><p>{selectedEmployee ? selectedEmployee.full_name + ' · ' + selectedEmployee.employee_code : 'Choose an employee in the filters above, or use View report in the table.'}</p></div></div>
+        {selectedEmployee ? <>
+          <div className="employee-report-summary">
+            <div><span>Department</span><strong>{selectedEmployee.department || 'Unassigned'}</strong></div>
+            <div><span>Scheduled workdays</span><strong>{selectedEmployee.scheduled_workdays}</strong></div>
+            <div><span>Present days</span><strong>{selectedEmployee.present_scheduled_days}</strong></div>
+            <div><span>Absent days</span><strong>{selectedEmployee.absent_days}</strong></div>
+            <div><span>Attendance</span><strong>{percentage(selectedEmployee.attendance_percentage)}</strong></div>
+            <div><span>Working hours</span><strong>{worked(selectedEmployee.total_worked_minutes)}</strong></div>
+            <div><span>Overtime</span><strong>{worked(selectedEmployee.total_ot_minutes)}</strong></div>
+            <div><span>Short time</span><strong>{worked(selectedEmployee.total_short_minutes)}</strong></div>
+            <div><span>Short-hours days</span><strong>{selectedEmployee.short_hours_days}</strong></div>
+            <div><span>Days with records</span><strong>{selectedEmployee.days_with_records}</strong></div>
+          </div>
+          <div className="panel-heading report-subheading"><div><h2>Daily attendance breakdown</h2><p>{report.month_name} {report.year} · scheduled dates and off-days with recorded punches</p></div><span className="event-count">{employeeDailyRows.length} days</span></div>
+          {renderDailyTable(employeeDailyRows)}
+        </> : <>
+          <div className="table-wrap"><table className="attendance-table monthly-table">
+            <thead><tr><th>Employee ID</th><th>Employee Name</th><th>Department</th><th>Scheduled</th><th>Present</th><th>Absent</th><th>Attendance</th><th>Working Hours</th><th>Overtime</th><th>Short Hours</th><th>Action</th></tr></thead>
+            <tbody>
+              {report.summary.map(row => <tr key={row.employee_id}>
+                <td>{row.employee_code}</td><td><strong>{row.full_name}</strong>{!row.is_active && <small>Inactive</small>}</td><td>{row.department || 'Unassigned'}</td>
+                <td>{row.scheduled_workdays}</td><td>{row.present_scheduled_days}</td><td>{row.absent_days}</td><td>{percentage(row.attendance_percentage)}</td>
+                <td>{worked(row.total_worked_minutes)}</td><td>{worked(row.total_ot_minutes)}</td><td>{row.short_hours_days}</td>
+                <td><button className="table-link-button" onClick={() => setEmployeeFilter(String(row.employee_id))}>View report</button></td>
+              </tr>)}
+              {!report.summary.length && <tr><td colSpan={11} className="empty-cell">No employee reports for this selection.</td></tr>}
+            </tbody>
+          </table></div>
+        </>}
+      </div>}
+
+      {tab === 'daily' && <div className="panel attendance-panel report-section">
+        <div className="panel-heading"><div><h2>Daily attendance records</h2><p>Scheduled dates are shown even when no punch exists. Future scheduled days are marked upcoming, not absent.</p></div><span className="event-count">{dailyRows.length} rows</span></div>
+        <div className="report-filters">
+          <input className="date-input report-search" value={dailySearch} onChange={event => setDailySearch(event.target.value)} placeholder="Search employee, ID or department" />
+          <select className="date-input" value={dailyStatus} onChange={event => setDailyStatus(event.target.value)}>
+            <option value="all">All statuses</option><option value="completed">Completed</option><option value="in_progress">In progress</option><option value="short_hours">Short hours</option><option value="absent">Absent</option><option value="upcoming">Upcoming</option><option value="worked_on_off_day">Worked on off day</option><option value="holiday">Holiday</option><option value="weekly_off">Weekly off</option><option value="company_closed">Company closed</option>
+          </select>
+        </div>
+        {renderDailyTable(dailyRows)}
+      </div>}
+
+      {tab === 'punches' && <div className="panel attendance-panel report-section">
+        <div className="panel-heading"><div><h2>Punch event log</h2><p>All selected-month punch events, grouped by employee, including voided events for traceability.</p></div><span className="event-count">{report.punch_log.length} events</span></div>
+        <div className="report-filters"><select className="date-input" value={punchEmployee} onChange={event => setPunchEmployee(event.target.value)}><option value="all">All employees</option>{punchEmployees.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}</select></div>
+        {punchGroupEntries.map(([group, events]) => <div className="punch-employee-group" key={group}>
+          <div className="punch-group-heading"><strong>{group}</strong><span>{events.length} events</span></div>
+          <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date</th><th>Time</th><th>Employee ID</th><th>Employee Name</th><th>Event</th><th>Match Score (%)</th><th>Source</th><th>Record Status</th></tr></thead><tbody>
+            {events.slice().sort((a, b) => a.occurred_at.localeCompare(b.occurred_at)).map(event => <tr key={event.id}>
+              <td>{event.occurred_at.slice(0, 10)}</td><td>{event.occurred_at.slice(11, 19)}</td><td>{event.employee_code}</td><td>{event.full_name}</td>
+              <td><span className={'punch-pill ' + event.event_type.toLowerCase()}>{event.event_type}</span></td>
+              <td>{event.confidence === null ? '—' : (event.confidence * 100).toFixed(1)}</td><td>{event.source}</td><td>{event.is_voided ? 'VOIDED' : 'Valid'}</td>
+            </tr>)}
+          </tbody></table></div>
+        </div>)}
+        {!punchGroupEntries.length && <div className="empty-cell">No punch events for this reporting period.</div>}
+      </div>}
+      <p className="attendance-disclaimer">Reports use the canonical employee-day calculation and company calendar. Attendance figures are shown through the completed reporting date; scheduled future days are not counted as absences.</p>
+    </>}
   </section>
 }
 

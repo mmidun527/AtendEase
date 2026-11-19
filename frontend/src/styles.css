@@ -819,3 +819,94 @@ footer{color:#a0acba;font-size:10px}
   .terminal-fullscreen-mode .terminal-intro{padding:12px 2px}
   .terminal-fullscreen-mode .terminal-video{min-height:210px;max-height:44dvh}
 }
+
+
+/* Phase 21 — advanced monthly reporting */
+.monthly-report-page{min-width:0}
+.monthly-report-filters{display:flex;align-items:end;gap:12px;flex-wrap:wrap;padding:14px 16px;border:1px solid #e5ebf1;border-radius:13px;background:#fff}
+.monthly-report-filters label{display:flex;flex-direction:column;gap:6px;min-width:185px;color:#65758a;font-size:10px;font-weight:750}
+.monthly-report-filters .date-input{min-width:185px}
+.advanced-report-stats{grid-template-columns:repeat(7,minmax(0,1fr))}
+.advanced-report-stats .attendance-stat{min-width:0}
+.advanced-report-stats .attendance-stat strong{font-size:23px}
+.advanced-report-stats .attendance-stat small{display:block;margin-top:5px;color:#8794a4;font-size:9px;line-height:1.35}
+.advanced-report-tabs{display:flex;gap:5px;overflow-x:auto;white-space:nowrap}
+.advanced-report-tabs button{flex:0 0 auto}
+.report-loading-line{display:flex;align-items:center;gap:9px;color:#7c8b9b;font-size:11px}
+.report-loading-line span{width:8px;height:8px;border-radius:50%;background:#26865f;animation:report-loading-pulse 1s infinite}
+@keyframes report-loading-pulse{50%{opacity:.25}}
+.monthly-empty-state{padding:25px;text-align:center;color:#8290a0;font-size:12px}
+.report-comparison-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(300px,.85fr);gap:16px}
+.report-comparison-card,.report-chart-panel{padding:18px;border:1px solid #e6ecf2;border-radius:15px;background:#fff;box-shadow:0 8px 24px #1a375108}
+.report-comparison-card .panel-heading,.report-chart-panel .panel-heading{margin-bottom:14px}
+.report-comparison-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.report-comparison-metrics>div{padding:11px 10px;border:1px solid #edf0f4;border-radius:10px;min-width:0}
+.report-comparison-metrics span{display:block;color:#8090a1;font-size:9px;font-weight:700}
+.report-comparison-metrics strong{display:block;margin-top:7px;color:#263d53;font:800 18px Manrope,sans-serif}
+.report-comparison-metrics small{display:block;margin-top:5px;color:#748599;font-size:9px;line-height:1.4}
+.report-distribution-list{display:flex;flex-direction:column;gap:13px;padding-top:5px}
+.report-distribution-row{display:grid;grid-template-columns:105px minmax(50px,1fr) 24px;align-items:center;gap:9px;color:#68798d;font-size:10px}
+.report-distribution-row strong{text-align:right;color:#30465b;font-size:11px}
+.report-progress-track{height:9px;overflow:hidden;border-radius:10px;background:#edf1f5}
+.report-progress-track i{display:block;height:100%;border-radius:10px;background:linear-gradient(90deg,#55b98a,#25865f)}
+.report-trend-chart{height:185px;display:flex;align-items:stretch;gap:5px;overflow-x:auto;padding:8px 4px 0}
+.report-trend-column{min-width:17px;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:7px}
+.report-trend-bar-track{height:145px;width:100%;max-width:23px;display:flex;align-items:flex-end;overflow:hidden;border-radius:5px 5px 2px 2px;background:#f0f3f6}
+.report-trend-bar-track i{display:block;width:100%;min-height:0;border-radius:5px 5px 0 0;background:linear-gradient(180deg,#73cda1,#25865f)}
+.report-trend-column span{color:#8290a0;font-size:8px}
+.report-department-bars{display:flex;flex-direction:column;gap:13px}
+.report-department-bar{display:grid;grid-template-columns:minmax(130px,190px) minmax(70px,1fr) 55px;gap:12px;align-items:center;width:100%;padding:0;border:0;background:transparent;text-align:left;cursor:pointer}
+.report-department-bar span{overflow:hidden;color:#43576c;font-size:11px;text-overflow:ellipsis;white-space:nowrap}
+.report-department-bar strong{text-align:right;color:#2c455b;font-size:11px}
+.report-department-bar:hover span{color:#188457}
+.report-subheading{margin-top:20px;padding-top:17px;border-top:1px solid #edf0f4}
+.employee-report-summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;margin:14px 0 18px}
+.employee-report-summary>div{padding:11px;border:1px solid #edf0f4;border-radius:10px;background:#fbfcfd;min-width:0}
+.employee-report-summary span{display:block;color:#8391a0;font-size:9px;font-weight:700}
+.employee-report-summary strong{display:block;margin-top:6px;color:#2d455b;font:750 16px Manrope,sans-serif;overflow-wrap:anywhere}
+.report-session-summary{display:block;min-width:120px;max-width:260px;color:#64778c;font-size:10px;line-height:1.55}
+.table-link-button{border:0;background:transparent;color:#167b53;font:700 10px 'DM Sans',sans-serif;cursor:pointer;padding:5px 2px}
+.table-link-button:hover{text-decoration:underline}
+.monthly-individual-table{min-width:980px}
+.monthly-individual-table th,.monthly-individual-table td{white-space:nowrap}
+.monthly-individual-table td:nth-child(6){white-space:normal}
+.monthly-individual-table td:nth-child(3){min-width:110px}
+.upcoming-row{background:#f9fbfd}
+.monthly-table td small{display:block;color:#94a0ae;font-size:9px;margin-top:3px}
+.monthly-report-page .report-section{min-width:0}
+@media(max-width:1200px){
+  .advanced-report-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .report-comparison-grid{grid-template-columns:1fr}
+  .report-comparison-metrics{grid-template-columns:repeat(5,minmax(0,1fr))}
+  .employee-report-summary{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:760px){
+  .monthly-report-filters{align-items:stretch}
+  .monthly-report-filters label,.monthly-report-filters .date-input{width:100%;min-width:0}
+  .monthly-report-filters .secondary-btn{flex:1}
+  .advanced-report-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .advanced-report-stats .attendance-stat strong{font-size:20px}
+  .report-comparison-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .employee-report-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .report-department-bar{grid-template-columns:minmax(90px,125px) minmax(50px,1fr) 48px;gap:8px}
+  .report-comparison-card,.report-chart-panel{padding:13px}
+}
+
+
+/* Keep the advanced monthly KPI layout ahead of the generic report grid. */
+.attendance-stats.report-stats.advanced-report-stats{grid-template-columns:repeat(7,minmax(0,1fr))}
+@media(max-width:1200px){.attendance-stats.report-stats.advanced-report-stats{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:760px){.attendance-stats.report-stats.advanced-report-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+
+.report-presence-comparison{display:flex;flex-direction:column;gap:13px;padding:12px 2px}
+.report-presence-track{height:20px;display:flex;overflow:hidden;border-radius:8px;background:#edf1f5}
+.report-presence-track i{display:block;height:100%;background:#35a875}
+.report-presence-track b{display:block;height:100%;background:#e5a14c}
+.report-presence-comparison>div:last-child{display:flex;gap:22px;flex-wrap:wrap}
+.report-presence-comparison>div:last-child span{display:flex;align-items:center;gap:7px;color:#718195;font-size:10px}
+.report-presence-comparison>div:last-child strong{color:#2f455b}
+.report-presence-comparison>div:last-child i{display:inline-block;width:8px;height:8px;border-radius:50%}
+.report-presence-comparison .present-key{background:#35a875}
+.report-presence-comparison .absent-key{background:#e5a14c}
+.report-overtime-chart .report-trend-bar-track i{background:linear-gradient(180deg,#e7b96b,#c48b35)}

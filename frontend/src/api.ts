@@ -542,14 +542,15 @@ export const attendanceApi = {
 }
 
 // Monthly Reports APIs
-
 export type MonthlyEmployeeSummary = {
   employee_id: number
   employee_code: string
   full_name: string
+  department_id: number | null
   department: string
   is_active: boolean
   days_present: number
+  present_scheduled_days: number
   days_present_excluding_short: number
   short_hours_days: number
   scheduled_workdays: number
@@ -558,63 +559,125 @@ export type MonthlyEmployeeSummary = {
   worked_on_off_days: number
   days_with_extra_time: number
   incomplete_days: number
+  days_with_records: number
   total_worked_minutes: number
   total_worked_hours: number
   total_extra_minutes: number
+  total_short_minutes: number
+  total_ot_minutes: number
   total_ot_hours: number
+  attendance_percentage: number
 }
 
 export type MonthlyPunchLogEntry = {
-  id:number
-  employee_id:number
-  employee_code:string
-  full_name:string
-  event_type:'IN'|'OUT'
-  occurred_at:string
-  confidence:number|null
-  source:string
-  is_voided:boolean
+  id: number
+  employee_id: number
+  employee_code: string
+  full_name: string
+  event_type: 'IN' | 'OUT'
+  occurred_at: string
+  confidence: number | null
+  source: string
+  is_voided: boolean
 }
 
 export type MonthlyDailyDetail = AttendanceRow & {
   department: string
+  department_id: number | null
+  is_active: boolean
+  is_upcoming: boolean
+}
+
+export type MonthlyCompanySummary = {
+  active_employee_count: number
+  employees_attended: number
+  present_days: number
+  absent_days: number
+  scheduled_workdays: number
+  attendance_percentage: number
+  total_overtime_minutes: number
+  total_overtime_hours: number
+  total_worked_minutes: number
+  short_hours_occurrences: number
+  total_short_minutes: number
+}
+
+export type MonthlyDepartmentSummary = {
+  department_id: number | null
+  department: string
+  total_employees: number
+  employees_attended: number
+  present_days: number
+  absent_days: number
+  scheduled_workdays: number
+  attendance_percentage: number
+  total_overtime_minutes: number
+  total_overtime_hours: number
+  short_hours_occurrences: number
+  average_worked_minutes: number
+}
+
+export type MonthlyTrendPoint = {
+  work_date: string
+  scheduled: number
+  present: number
+  absent: number
+  overtime_minutes: number
+  overtime_hours: number
+  attendance_percentage: number
 }
 
 export type MonthlyReport = {
   year: number
   month: number
   month_name: string
+  company_name: string
+  as_of_date: string
   employee_count: number
   summary: MonthlyEmployeeSummary[]
   daily: MonthlyDailyDetail[]
   punch_log: MonthlyPunchLogEntry[]
+  company_summary: MonthlyCompanySummary
+  departments: MonthlyDepartmentSummary[]
+  daily_trend: MonthlyTrendPoint[]
+  attendance_distribution: { label: string; count: number }[]
+  previous_month: {
+    year: number
+    month: number
+    month_name: string
+    as_of_date: string
+    company_summary: MonthlyCompanySummary
+    departments: MonthlyDepartmentSummary[]
+  }
+  filters: {
+    department_id: number | null
+    employee_id: number | null
+  }
+}
+
+function monthlyReportParams(year: number, month: number, departmentId?: number, employeeId?: number): URLSearchParams {
+  const params = new URLSearchParams({ year: String(year), month: String(month) })
+  if (departmentId !== undefined) params.set('department_id', String(departmentId))
+  if (employeeId !== undefined) params.set('employee_id', String(employeeId))
+  return params
 }
 
 export const reportsApi = {
-  monthly: (year: number, month: number) =>
+  monthly: (year: number, month: number, departmentId?: number, employeeId?: number) =>
     request<MonthlyReport>(
-      `/api/reports/monthly?year=${year}&month=${month}`
+      `/api/reports/monthly?${monthlyReportParams(year, month, departmentId, employeeId).toString()}`
     ),
 
-  exportMonthly: async (year: number, month: number) => {
+  exportMonthly: async (year: number, month: number, departmentId?: number, employeeId?: number) => {
     const token = sessionStorage.getItem('attendease_admin_token') || ''
-
     const response = await fetch(
-      apiUrl(`/api/reports/monthly/export?year=${year}&month=${month}`),
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      }
+      apiUrl(`/api/reports/monthly/export?${monthlyReportParams(year, month, departmentId, employeeId).toString()}`),
+      { headers: { Authorization: `Bearer ${token}` } },
     )
-
     if (!response.ok) {
       const data = await response.json().catch(() => ({}))
-      throw new Error(
-        data.detail || `Export failed (${response.status})`
-      )
+      throw new Error(data.detail || `Export failed (${response.status})`)
     }
-
     return response.blob()
   },
 }
