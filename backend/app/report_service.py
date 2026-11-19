@@ -15,6 +15,7 @@ def build_monthly_report(db: Session, year: int, month: int):
         day_rows = []
         for day in range(1, last_day + 1):
             row = employee_day_summary(db, employee, date(year, month, day))
+            row["department"] = employee.department.name if employee.department else ""
             row["has_punch"] = bool(row["sessions"]) or row["open_session"]
             row["is_absent"] = row["work_date"] <= today.isoformat() and row["is_scheduled_workday"] and not row["has_punch"]
             row["is_calendar_off"] = not row["is_scheduled_workday"]
