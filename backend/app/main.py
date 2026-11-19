@@ -27,6 +27,7 @@ from .database import Base, engine, get_db, SessionLocal
 from . import models
 from .report_service import build_monthly_report
 from .report_export import create_monthly_workbook
+from .attendance_management import build_attendance_rows, build_attendance_analytics, query_punch_events, export_rows
 from fastapi.responses import StreamingResponse
 from .attendance_service import now_ist_naive, next_punch_for_employee, employee_day_summary, refresh_daily_record, attendance_work_date
 from .face_service import build_template, recognize, detect_face_count, FaceModelUnavailable, FaceProcessingError
@@ -1165,20 +1166,37 @@ def attendance_day(work_date: date | None = None, db: Session = Depends(get_db),
     ).order_by(models.Employee.employee_code).all()
 
     rows = [employee_day_summary(db, employee, selected_date) for employee in employees]
+    employee_by_id = {employee.id: employee for employee in employees}
     today_ist = now_ist_naive().date()
-    if selected_date > today_ist:
-        for row in rows:
-            if not row["has_punch"] and row["is_scheduled_workday"]:
-                row["status"] = "upcoming"
+    for row in rows:
+        employee = employee_by_id[row["employee_id"]]
+        row["department_id"] = employee.department_id
+        row["department"] = employee.department.name if employee.department else "Unassigned"
+        row["is_absent"] = (
+            selected_date <= today_ist
+            and row["is_scheduled_workday"]
+            and not row["has_punch"]
+        )
+        row["is_calendar_off"] = not row["is_scheduled_workday"]
+        row["is_upcoming"] = (
+            selected_date > today_ist
+            and row["is_scheduled_workday"]
+            and not row["has_punch"]
+        )
+        row["is_completed_attendance_date"] = selected_date <= today_ist
+        if row["is_upcoming"]:
+            row["status"] = "upcoming"
+
     present = sum(1 for row in rows if row["has_punch"])
-    today_ist = now_ist_naive().date()
-    absent = sum(1 for row in rows if selected_date <= today_ist and row["is_scheduled_workday"] and not row["has_punch"])
+    absent = sum(1 for row in rows if row["is_absent"])
     calendar_off = sum(1 for row in rows if not row["is_scheduled_workday"])
     completed = sum(1 for row in rows if row["status"] == "completed")
     in_progress = sum(1 for row in rows if row["status"] == "in_progress")
+    short_hours = sum(1 for row in rows if row["status"] == "short_hours")
+    employees_with_overtime = sum(1 for row in rows if row["ot_hours"] > 0)
     total_ot = round(sum(row["ot_hours"] for row in rows), 2)
 
-    # Refresh persisted daily calculations for the selected date.
+    # Persist using the same canonical calculation service as before.
     for employee in employees:
         refresh_daily_record(db, employee, selected_date)
 
@@ -1193,6 +1211,8 @@ def attendance_day(work_date: date | None = None, db: Session = Depends(get_db),
             "scheduled_workdays": len(employees) - calendar_off,
             "completed": completed,
             "in_progress": in_progress,
+            "short_hours": short_hours,
+            "employees_with_overtime": employees_with_overtime,
             "total_ot_hours": total_ot,
         },
     }
@@ -1202,36 +1222,159 @@ def attendance_day(work_date: date | None = None, db: Session = Depends(get_db),
 def attendance_events(
     work_date: date | None = None,
     employee_id: int | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    department_id: int | None = None,
+    search: str | None = None,
+    event_type: str | None = None,
+    source: str | None = None,
+    time_from: time | None = None,
+    time_to: time | None = None,
+    record_status: str = "all",
+    sort: str = "desc",
     limit: int = 300,
-    db: Session = Depends(get_db), admin=Depends(require_admin)
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
 ):
-    selected_date = work_date or attendance_work_date(db, now_ist_naive())
-    cfg = db.query(models.AttendanceSettings).first()
-    boundary = cfg.attendance_day_start if cfg else time(0, 0)
-    start = datetime.combine(selected_date, boundary)
-    end = datetime.combine(selected_date + timedelta(days=1), boundary)
-    query = db.query(models.PunchEvent, models.Employee).join(
-        models.Employee, models.PunchEvent.employee_id == models.Employee.id
-    ).filter(
-        models.PunchEvent.occurred_at >= start,
-        models.PunchEvent.occurred_at < end,
+    try:
+        return query_punch_events(
+            db,
+            work_date=work_date,
+            start_date=start_date,
+            end_date=end_date,
+            employee_id=employee_id,
+            department_id=department_id,
+            search=search,
+            event_type=event_type,
+            source=source,
+            time_from=time_from,
+            time_to=time_to,
+            record_status=record_status,
+            sort=sort,
+            limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/admin/attendance/analytics")
+def attendance_analytics(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    department_id: int | None = None,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+):
+    today = now_ist_naive().date()
+    selected_end = end_date or today
+    selected_start = start_date or (selected_end - timedelta(days=29))
+    if selected_end < selected_start:
+        raise HTTPException(status_code=422, detail="End date must be on or after start date.")
+    if (selected_end - selected_start).days > 365:
+        raise HTTPException(status_code=422, detail="Analytics range cannot exceed 366 calendar days.")
+    return build_attendance_analytics(db, selected_start, selected_end, department_id)
+
+
+@app.get("/api/admin/attendance/export")
+def export_attendance(
+    scope: str = "daily",
+    format: str = "xlsx",
+    work_date: date | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    department_id: int | None = None,
+    employee_id: int | None = None,
+    search: str | None = None,
+    status: str | None = None,
+    overtime_only: bool = False,
+    event_type: str | None = None,
+    source: str | None = None,
+    time_from: time | None = None,
+    time_to: time | None = None,
+    record_status: str = "all",
+    sort: str = "desc",
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+):
+    if scope not in {"daily", "punches"}:
+        raise HTTPException(status_code=422, detail="Export scope must be daily or punches.")
+    if format not in {"csv", "xlsx"}:
+        raise HTTPException(status_code=422, detail="Export format must be csv or xlsx.")
+    today = now_ist_naive().date()
+    default_date = work_date or attendance_work_date(db, now_ist_naive())
+    selected_start = start_date or default_date
+    selected_end = end_date or selected_start
+    if selected_end < selected_start:
+        raise HTTPException(status_code=422, detail="End date must be on or after start date.")
+    try:
+        if scope == "daily":
+            rows = build_attendance_rows(
+                db, selected_start, selected_end,
+                department_id=department_id,
+                employee_id=employee_id,
+                search=search,
+                status=status,
+            )
+            if overtime_only:
+                rows = [row for row in rows if float(row["ot_hours"]) > 0]
+            headers = [
+                "Work Date", "Employee ID", "Employee Name", "Department",
+                "First IN", "Last OUT", "Working Hours (HH:MM)",
+                "Required Hours (HH:MM)", "Extra Minutes", "Overtime Hours",
+                "Attendance Status",
+            ]
+            values = []
+            for row in rows:
+                def hhmm(minutes):
+                    minutes = max(0, int(minutes or 0))
+                    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+                values.append([
+                    row["work_date"], row["employee_code"], row["full_name"],
+                    row["department"], row["first_in"] or "", row["last_out"] or "",
+                    hhmm(row["total_minutes"]), hhmm(row["required_minutes"]),
+                    int(row["extra_minutes"]), round(float(row["ot_hours"]), 2),
+                    row["status"].replace("_", " "),
+                ])
+            filename = f"attendease_attendance_{selected_start.isoformat()}_{selected_end.isoformat()}"
+            sheet_name = "Daily Attendance"
+        else:
+            rows = query_punch_events(
+                db,
+                start_date=selected_start,
+                end_date=selected_end,
+                employee_id=employee_id,
+                department_id=department_id,
+                search=search,
+                event_type=event_type,
+                source=source,
+                time_from=time_from,
+                time_to=time_to,
+                record_status=record_status,
+                sort=sort,
+                limit=5000,
+            )
+            headers = [
+                "Employee ID", "Employee Name", "Department", "Event",
+                "Date & Time", "Punch Source", "Match Score (%)", "Record Status",
+            ]
+            values = [[
+                row["employee_code"], row["full_name"], row["department"],
+                row["event_type"], row["occurred_at"], row["source"],
+                round(row["confidence"] * 100, 1) if row["confidence"] is not None else "",
+                row["record_status"],
+            ] for row in rows]
+            filename = f"attendease_punch_log_{selected_start.isoformat()}_{selected_end.isoformat()}"
+            sheet_name = "Punch Log"
+        output, media_type, download_name = export_rows(
+            rows, format, headers, values, filename, sheet_name
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return StreamingResponse(
+        output,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{download_name}"'},
     )
-    if employee_id is not None:
-        query = query.filter(models.PunchEvent.employee_id == employee_id)
-    records = query.order_by(models.PunchEvent.occurred_at.desc()).limit(min(max(limit, 1), 1000)).all()
-    return [{
-        "id": event.id,
-        "employee_id": employee.id,
-        "employee_code": employee.employee_code,
-        "full_name": employee.full_name,
-        "event_type": event.event_type,
-        "occurred_at": event.occurred_at.isoformat(sep=" ", timespec="seconds"),
-        "confidence": event.confidence,
-        "source": event.source,
-        "is_voided": event.is_voided,
-    } for event, employee in records]
-
-
 
 
 # ---------------- PHASE 17: COMPANY DAILY OVERVIEW ----------------
@@ -2123,6 +2266,36 @@ def correct_attendance_event(
         if new_work_date != old_work_date:
             refresh_daily_record(db, employee, new_work_date)
     return {"message": "Punch corrected and audit entry recorded.", "event_id": event.id}
+
+
+@app.get("/api/admin/attendance/events/{event_id}/corrections")
+def attendance_event_correction_history(
+    event_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(require_admin),
+):
+    event = db.query(models.PunchEvent).filter(models.PunchEvent.id == event_id).first()
+    if event is None:
+        raise HTTPException(status_code=404, detail="Punch event not found.")
+    history = db.query(models.AuditLog).filter(
+        models.AuditLog.entity_type == "punch_event",
+        models.AuditLog.entity_id == str(event_id),
+        models.AuditLog.action == "attendance.corrected",
+    ).order_by(models.AuditLog.created_at.desc()).all()
+    output = []
+    for item in history:
+        try:
+            details = _json.loads(item.details or "{}")
+        except (TypeError, ValueError):
+            details = {}
+        output.append({
+            "actor": item.actor_username,
+            "created_at": item.created_at.isoformat(sep=" ", timespec="seconds"),
+            "reason": item.reason,
+            "before": details.get("before", {}),
+            "after": details.get("after", {}),
+        })
+    return {"history": output}
 
 
 @app.get("/api/admin/calendar")
