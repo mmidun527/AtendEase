@@ -1643,10 +1643,10 @@ def _advanced_monthly_report_or_http_error(
 def monthly_attendance_report(
     year: int,
     month: int,
-    department_id: int | None = None,
-    employee_id: int | None = None,
     db: Session = Depends(get_db),
     admin=Depends(require_admin),
+    department_id: int | None = None,
+    employee_id: int | None = None,
 ):
     report = _advanced_monthly_report_or_http_error(
         db, year, month, department_id, employee_id
@@ -1667,10 +1667,10 @@ def monthly_attendance_report(
 def export_monthly_attendance_report(
     year: int,
     month: int,
-    department_id: int | None = None,
-    employee_id: int | None = None,
     db: Session = Depends(get_db),
     admin=Depends(require_admin),
+    department_id: int | None = None,
+    employee_id: int | None = None,
 ):
     report = _advanced_monthly_report_or_http_error(
         db, year, month, department_id, employee_id
