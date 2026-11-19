@@ -131,10 +131,13 @@ def create_monthly_workbook(report: dict, punch_events: list[dict]) -> BytesIO:
     departments = _add_table_sheet(
         wb, "Department Summary", "DEPARTMENT SUMMARY", subtitle,
         ["Department", "Employees", "Employees Attended", "Present Days", "Absent Days",
-         "Scheduled Employee Days", "Attendance %", "Overtime Minutes",
-         "Short-Hours Days", "Average Worked Minutes", "Previous Month Attendance %"],
+         "Scheduled Employee Days", "Attendance %", "Overtime",
+         "Short-Hours Days", "Average Worked / Employee", "Previous Month Attendance %"],
         department_rows,
     )
+    for row_index in range(5, departments.max_row + 1):
+        departments.cell(row_index, 8).number_format = DURATION_FORMAT
+        departments.cell(row_index, 10).number_format = DURATION_FORMAT
 
     employee_rows = []
     for row in report.get("summary", []):
