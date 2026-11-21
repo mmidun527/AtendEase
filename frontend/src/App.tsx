@@ -1758,6 +1758,12 @@ function AdminSettingsPage() {
     { id: 'activity' as SettingsSection, label: 'Activity history', description: 'Administrator audit log', icon: History },
   ]
 
+  function changeSection(next: SettingsSection) {
+    if (next === section) return
+    if (hasUnsavedChanges && !window.confirm('You have unsaved attendance changes. Discard them and continue?')) return
+    setSection(next)
+  }
+
   async function load() {
     setLoading(true)
     setError('')
@@ -1769,8 +1775,10 @@ function AdminSettingsPage() {
       ])
       setDays(calendarEntries)
       setAudit(auditEntries)
-      setRules(attendanceRules)
-      setSavedRules(attendanceRules)
+      if (!hasUnsavedChanges || !rules) {
+        setRules(attendanceRules)
+        setSavedRules(attendanceRules)
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load company settings')
     } finally {
@@ -1921,7 +1929,7 @@ function AdminSettingsPage() {
             role="tab"
             aria-selected={section === item.id}
             className={'settings-nav-item' + (section === item.id ? ' active' : '')}
-            onClick={() => setSection(item.id)}
+            onClick={() => changeSection(item.id)}
           >
             <span className="settings-nav-icon"><Icon size={17} /></span>
             <span className="settings-nav-copy"><strong>{item.label}</strong><small>{item.description}</small></span>
@@ -1953,14 +1961,14 @@ function AdminSettingsPage() {
               <div className="settings-overview-label">Standard shift</div>
               <strong>{rules ? rules.standard_required_hours + ' hours' : '—'}</strong>
               <p>Required hours for the standard attendance shift.</p>
-              <button type="button" className="settings-card-link" onClick={() => setSection('attendance')}>Manage attendance rules <ArrowRightLeft size={14} /></button>
+              <button type="button" className="settings-card-link" onClick={() => changeSection('attendance')}>Manage attendance rules <ArrowRightLeft size={14} /></button>
             </article>
             <article className="settings-overview-card">
               <span className="settings-overview-icon settings-violet"><CalendarDays size={18} /></span>
               <div className="settings-overview-label">Calendar entries</div>
               <strong>{days.length}</strong>
               <p>Special dates configured for {monthTitle}.</p>
-              <button type="button" className="settings-card-link" onClick={() => setSection('calendar')}>Open working calendar <ArrowRightLeft size={14} /></button>
+              <button type="button" className="settings-card-link" onClick={() => changeSection('calendar')}>Open working calendar <ArrowRightLeft size={14} /></button>
             </article>
           </div>
           <div className="settings-overview-bottom">
@@ -1972,9 +1980,9 @@ function AdminSettingsPage() {
             </div>
             <div className="settings-card settings-overview-shortcuts">
               <div className="settings-card-heading"><span className="settings-card-heading-icon"><Settings size={17} /></span><div><h3>Quick access</h3><p>Go straight to a settings category.</p></div></div>
-              <button type="button" onClick={() => setSection('attendance')}>Shift & attendance rules <ArrowRightLeft size={14} /></button>
-              <button type="button" onClick={() => setSection('calendar')}>Working calendar <ArrowRightLeft size={14} /></button>
-              <button type="button" onClick={() => setSection('accounts')}>Manage user accounts <ArrowRightLeft size={14} /></button>
+              <button type="button" onClick={() => changeSection('attendance')}>Shift & attendance rules <ArrowRightLeft size={14} /></button>
+              <button type="button" onClick={() => changeSection('calendar')}>Working calendar <ArrowRightLeft size={14} /></button>
+              <button type="button" onClick={() => changeSection('accounts')}>Manage user accounts <ArrowRightLeft size={14} /></button>
             </div>
           </div>
         </>}
