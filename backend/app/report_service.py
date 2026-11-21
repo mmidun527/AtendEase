@@ -301,9 +301,13 @@ def aggregate_monthly_analytics(
     }
 
     department_rows = []
-    if daily and any("department_id" in row for row in daily):
+    reporting_daily = [
+        row for row in daily
+        if row.get("work_date", "") <= as_of_date.isoformat()
+    ]
+    if reporting_daily and any("department_id" in row for row in reporting_daily):
         departments: dict[tuple[int | None, str], list[dict]] = {}
-        for day_row in daily:
+        for day_row in reporting_daily:
             if day_row.get("employee_id") not in active_ids:
                 continue
             key = (
