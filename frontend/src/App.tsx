@@ -2240,7 +2240,7 @@ function DepartmentManagementPage({
     try {
       await api.reactivateDepartment(department.id)
       setNotice(department.name + ' reactivated.')
-      await reloadSelected()
+      await onDataChanged()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not reactivate department')
     } finally {
