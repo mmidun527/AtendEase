@@ -1717,98 +1717,425 @@ function SessionReviewPage() {
 }
 
 function AdminSettingsPage() {
-  const today=new Date()
-  const [month,setMonth]=useState(`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}`)
-  const [days,setDays]=useState<CalendarEntry[]>([])
-  const [audit,setAudit]=useState<AuditEntry[]>([])
-  const [day,setDay]=useState('')
-  const [title,setTitle]=useState('')
-  const [kind,setKind]=useState('holiday')
-  const [error,setError]=useState('')
-  const [notice,setNotice]=useState('')
-  const [loading,setLoading]=useState(false)
-  const [rules,setRules]=useState<AttendanceSettings|null>(null)
-  const [ruleNotice,setRuleNotice]=useState('')
-  const [newCompany,setNewCompany]=useState('Current company')
-  const [newUsername,setNewUsername]=useState('')
-  const [newPassword,setNewPassword]=useState('')
-  const [newRole,setNewRole]=useState<'admin'|'terminal'>('terminal')
-  const [accountNotice,setAccountNotice]=useState('')
-  const [removeCalendarEntry,setRemoveCalendarEntry]=useState<CalendarEntry|null>(null)
-  const [year,monthNum]=month.split('-').map(Number)
+  type SettingsSection = 'overview' | 'attendance' | 'calendar' | 'accounts' | 'activity'
+  const today = new Date()
+  const [section, setSection] = useState<SettingsSection>('overview')
+  const [month, setMonth] = useState(String(today.getFullYear()) + '-' + String(today.getMonth() + 1).padStart(2, '0'))
+  const [days, setDays] = useState<CalendarEntry[]>([])
+  const [audit, setAudit] = useState<AuditEntry[]>([])
+  const [day, setDay] = useState('')
+  const [title, setTitle] = useState('')
+  const [kind, setKind] = useState('holiday')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [rules, setRules] = useState<AttendanceSettings | null>(null)
+  const [savedRules, setSavedRules] = useState<AttendanceSettings | null>(null)
+  const [ruleNotice, setRuleNotice] = useState('')
+  const [newCompany, setNewCompany] = useState(sessionStorage.getItem('attendease_company_name') || 'Current company')
+  const [newUsername, setNewUsername] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [newRole, setNewRole] = useState<'admin' | 'terminal'>('terminal')
+  const [accountNotice, setAccountNotice] = useState('')
+  const [removeCalendarEntry, setRemoveCalendarEntry] = useState<CalendarEntry | null>(null)
+  const [savingRules, setSavingRules] = useState(false)
+  const [savingCalendar, setSavingCalendar] = useState(false)
+  const [creatingAccount, setCreatingAccount] = useState(false)
+  const [removingCalendar, setRemovingCalendar] = useState(false)
+  const [year, monthNum] = month.split('-').map(Number)
+
+  const companyName = sessionStorage.getItem('attendease_company_name') || 'Company workspace'
+  const adminUsername = sessionStorage.getItem('attendease_admin_username') || 'Signed-in administrator'
+  const hasUnsavedChanges = Boolean(
+    rules && savedRules && JSON.stringify(rules) !== JSON.stringify(savedRules)
+  )
+
+  const settingsSections = [
+    { id: 'overview' as SettingsSection, label: 'Company', description: 'Workspace overview', icon: Building2 },
+    { id: 'attendance' as SettingsSection, label: 'Shifts & attendance', description: 'Working hours and rules', icon: Clock3 },
+    { id: 'calendar' as SettingsSection, label: 'Working calendar', description: 'Holidays and closed days', icon: CalendarDays },
+    { id: 'accounts' as SettingsSection, label: 'Accounts', description: 'Admin and terminal access', icon: Users },
+    { id: 'activity' as SettingsSection, label: 'Activity history', description: 'Administrator audit log', icon: History },
+  ]
+
   async function load() {
-    setLoading(true);setError('')
-    try {const [c,a,r]=await Promise.all([adminApi.calendar(year,monthNum),adminApi.audit(),settingsApi.get()]);setDays(c);setAudit(a);setRules(r)}
-    catch(e){setError(e instanceof Error?e.message:'Could not load admin data')}
-    finally{setLoading(false)}
+    setLoading(true)
+    setError('')
+    try {
+      const [calendarEntries, auditEntries, attendanceRules] = await Promise.all([
+        adminApi.calendar(year, monthNum),
+        adminApi.audit(),
+        settingsApi.get(),
+      ])
+      setDays(calendarEntries)
+      setAudit(auditEntries)
+      setRules(attendanceRules)
+      setSavedRules(attendanceRules)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load company settings')
+    } finally {
+      setLoading(false)
+    }
   }
-  useEffect(()=>{load()},[month])
-  async function addDay(e:FormEvent) {
-    e.preventDefault();setError('');setNotice('')
-    try {await adminApi.addCalendar({calendar_date:day,title,day_type:kind});setTitle('');setNotice('Calendar date saved.');await load()}
-    catch(e){setError(e instanceof Error?e.message:'Could not save date')}
+
+  useEffect(() => {
+    void load()
+  }, [month])
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) return
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warnBeforeLeaving)
+    return () => window.removeEventListener('beforeunload', warnBeforeLeaving)
+  }, [hasUnsavedChanges])
+
+  async function addDay(e: FormEvent) {
+    e.preventDefault()
+    setError('')
+    setNotice('')
+    setSavingCalendar(true)
+    try {
+      await adminApi.addCalendar({ calendar_date: day, title, day_type: kind })
+      setDay('')
+      setTitle('')
+      setNotice('Calendar entry added successfully.')
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save calendar entry')
+    } finally {
+      setSavingCalendar(false)
+    }
   }
-  async function removeDay(id:number) {
-    const entry=days.find(x=>x.id===id)
-    if(entry)setRemoveCalendarEntry(entry)
+
+  function removeDay(id: number) {
+    const entry = days.find(x => x.id === id)
+    if (entry) setRemoveCalendarEntry(entry)
   }
-  async function confirmRemoveDay(){
-    if(!removeCalendarEntry)return
-    try{await adminApi.deleteCalendar(removeCalendarEntry.id);setRemoveCalendarEntry(null);setNotice('Calendar entry removed.');await load()}
-    catch(e){setError(e instanceof Error?e.message:'Could not remove date')}
+
+  async function confirmRemoveDay() {
+    if (!removeCalendarEntry) return
+    setError('')
+    setRemovingCalendar(true)
+    try {
+      await adminApi.deleteCalendar(removeCalendarEntry.id)
+      setRemoveCalendarEntry(null)
+      setNotice('Calendar entry removed.')
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not remove calendar entry')
+    } finally {
+      setRemovingCalendar(false)
+    }
   }
-  async function saveRules(e:FormEvent){e.preventDefault();if(!rules)return;setError('');setRuleNotice('');try{const saved=await settingsApi.save(rules);setRules(saved);setRuleNotice('Attendance and overtime settings saved.')}catch(e){setError(e instanceof Error?e.message:'Could not save rules')}}
-  async function createAccount(e:FormEvent){e.preventDefault();setAccountNotice('');try{await authApi.register({company_name:newCompany,username:newUsername,role:newRole,password:newPassword});setAccountNotice('Account created successfully.');setNewUsername('');setNewPassword('')}catch(e){setError(e instanceof Error?e.message:'Could not create account')}}
-  return <section>
-    <div className="page-heading"><div><div className="eyebrow">ADMINISTRATION</div><h1>Calendar & audit trail</h1><p>Maintain company closed days and review administrator actions.</p></div><input className="date-input" type="month" value={month} onChange={e=>setMonth(e.target.value)}/></div>
-    {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
-    <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Attendance & overtime rules</h2><p>Changes apply to future calculations and report refreshes.</p></div></div>
-      {rules&&<form className="calendar-form" onSubmit={saveRules}>
-        <label>Standard shift hours<input type="number" min="1" max="24" value={rules.standard_required_hours} onChange={e=>setRules({...rules,standard_required_hours:Number(e.target.value)})}/></label>
-        <label>Night shift hours<input type="number" min="1" max="24" value={rules.night_required_hours} onChange={e=>setRules({...rules,night_required_hours:Number(e.target.value)})}/></label>
-        <label>Night window starts<input type="time" value={rules.night_window_start} onChange={e=>setRules({...rules,night_window_start:e.target.value})}/></label>
-        <label>Night window ends<input type="time" value={rules.night_window_end} onChange={e=>setRules({...rules,night_window_end:e.target.value})}/></label>
-        <label>Minimum extra minutes for OT<input type="number" min="0" max="600" value={rules.ot_minimum_minutes} onChange={e=>setRules({...rules,ot_minimum_minutes:Number(e.target.value)})}/></label>
-        <label>Half-hour OT threshold (minutes)<input type="number" min="0" max="59" value={rules.ot_half_hour_threshold} onChange={e=>setRules({...rules,ot_half_hour_threshold:Number(e.target.value)})}/></label>
-        <label>Attendance day starts at<input type="time" value={rules.attendance_day_start} onChange={e=>setRules({...rules,attendance_day_start:e.target.value})}/><small>Punches before this time belong to the previous attendance date.</small></label>
-        <label>Open session review threshold (hours)<input type="number" min="1" max="72" value={rules.max_open_session_hours} onChange={e=>setRules({...rules,max_open_session_hours:Number(e.target.value)})}/><small>Default 20 hours. Older open sessions require Admin review.</small></label>
-        <label>Minimum gap between punches (minutes)<input type="number" min="0" max="60" value={rules.punch_cooldown_minutes} onChange={e=>setRules({...rules,punch_cooldown_minutes:Number(e.target.value)})}/><small>Default 2 minutes, applied per employee.</small></label>
-        <label>Face stability confirmation (seconds)<input type="number" min="1" max="10" value={rules.face_stability_seconds} onChange={e=>setRules({...rules,face_stability_seconds:Number(e.target.value)})}/></label>
-        <label>Consecutive consistent recognition frames<input type="number" min="2" max="10" value={rules.recognition_consistent_frames} onChange={e=>setRules({...rules,recognition_consistent_frames:Number(e.target.value)})}/></label>
-        <label>Face disappearance before re-arm (seconds)<input type="number" min="1" max="15" value={rules.face_rearm_seconds} onChange={e=>setRules({...rules,face_rearm_seconds:Number(e.target.value)})}/><small>Terminal waits until the camera area is empty before another scan cycle.</small></label>
-        <label className="check-label"><input type="checkbox" checked={rules.night_window_enabled} onChange={e=>setRules({...rules,night_window_enabled:e.target.checked})}/> Enable night-window qualification</label>
-        <label className="check-label manual-scan-setting"><input type="checkbox" checked={rules.manual_scan_button_enabled} onChange={e=>setRules({...rules,manual_scan_button_enabled:e.target.checked})}/> Require manual Scan button on Face Terminal</label>
-        <p className="field-hint">Enabled by default: the camera preview stays on, but attendance recognition starts only after the employee taps Scan. Turn this off to restore automatic walk-up punching.</p>
-        <button className="primary-btn">Save rules</button>
-      </form>}{ruleNotice&&<div className="report-notice">{ruleNotice}</div>}
-      <p className="attendance-disclaimer">OT calculation: extra time below the minimum is zero; complete hours are counted and the configured remaining-minute threshold adds 0.5 hour.</p>
+
+  async function saveRules(e: FormEvent) {
+    e.preventDefault()
+    if (!rules || !hasUnsavedChanges) return
+    setError('')
+    setRuleNotice('')
+    setSavingRules(true)
+    try {
+      const saved = await settingsApi.save(rules)
+      setRules(saved)
+      setSavedRules(saved)
+      setRuleNotice('Attendance settings saved successfully.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save attendance settings')
+    } finally {
+      setSavingRules(false)
+    }
+  }
+
+  function cancelRuleChanges() {
+    if (!savedRules) return
+    setRules({ ...savedRules })
+    setRuleNotice('Unsaved changes were discarded.')
+    setError('')
+  }
+
+  async function createAccount(e: FormEvent) {
+    e.preventDefault()
+    setAccountNotice('')
+    setError('')
+    setCreatingAccount(true)
+    try {
+      await authApi.register({
+        company_name: newCompany,
+        username: newUsername,
+        role: newRole,
+        password: newPassword,
+      })
+      setAccountNotice('Account created successfully.')
+      setNewUsername('')
+      setNewPassword('')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not create account')
+    } finally {
+      setCreatingAccount(false)
+    }
+  }
+
+  function calendarTypeLabel(value: string) {
+    if (value === 'weekly_off') return 'Weekly off'
+    if (value === 'company_closed') return 'Company closed'
+    return 'Holiday'
+  }
+
+  const daysInMonth = year && monthNum ? new Date(year, monthNum, 0).getDate() : 0
+  const firstWeekday = year && monthNum ? new Date(year, monthNum - 1, 1).getDay() : 0
+  const calendarSlots = Array.from({ length: firstWeekday + daysInMonth }, (_, index) => index - firstWeekday + 1)
+  const calendarByDate = new Map<string, CalendarEntry>()
+  days.forEach(entry => calendarByDate.set(entry.calendar_date, entry))
+  const monthTitle = year && monthNum
+    ? new Date(year, monthNum - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+    : month
+  const calendarEntries = [...days].sort((a, b) => a.calendar_date.localeCompare(b.calendar_date))
+
+  return <section className="page-stack settings-page">
+    <header className="page-heading settings-page-heading">
+      <div>
+        <div className="eyebrow">ADMINISTRATION · PHASE 24</div>
+        <h1>Settings</h1>
+        <p>Manage your company workspace, attendance rules, calendar and administrator access.</p>
+      </div>
+      <div className="settings-workspace-chip">
+        <span className="settings-workspace-icon"><Building2 size={17} /></span>
+        <span><strong>{companyName}</strong><small>Company workspace</small></span>
+      </div>
+    </header>
+
+    {error && <div className="settings-alert settings-alert-error" role="alert"><AlertCircle size={16} /><span>{error}</span></div>}
+    {notice && <div className="settings-alert settings-alert-success" role="status"><CheckCircle2 size={16} /><span>{notice}</span><button type="button" onClick={() => setNotice('')}>Dismiss</button></div>}
+
+    <div className="settings-layout">
+      <nav className="settings-navigation" role="tablist" aria-label="Settings categories">
+        <div className="settings-navigation-heading">SETTINGS MENU</div>
+        {settingsSections.map(item => {
+          const Icon = item.icon
+          return <button
+            type="button"
+            key={item.id}
+            role="tab"
+            aria-selected={section === item.id}
+            className={'settings-nav-item' + (section === item.id ? ' active' : '')}
+            onClick={() => setSection(item.id)}
+          >
+            <span className="settings-nav-icon"><Icon size={17} /></span>
+            <span className="settings-nav-copy"><strong>{item.label}</strong><small>{item.description}</small></span>
+            {section === item.id && <span className="settings-nav-indicator" />}
+          </button>
+        })}
+        <div className="settings-navigation-foot">
+          <ShieldCheck size={15} />
+          <span>Changes are scoped to this company workspace.</span>
+        </div>
+      </nav>
+
+      <div className="settings-content">
+        {section === 'overview' && <>
+          <div className="settings-section-heading">
+            <div><span className="settings-kicker">WORKSPACE</span><h2>Company settings</h2><p>Review your workspace details and jump directly to the settings you use most.</p></div>
+            <span className="settings-live-indicator"><i /> Workspace active</span>
+          </div>
+          <div className="settings-overview-grid">
+            <article className="settings-overview-card settings-company-card">
+              <span className="settings-overview-icon"><Building2 size={18} /></span>
+              <div className="settings-overview-label">Company workspace</div>
+              <strong>{companyName}</strong>
+              <p>Your attendance records, calendar and user accounts are managed within this workspace.</p>
+              <div className="settings-overview-meta"><span>Signed in as</span><b>{adminUsername}</b></div>
+            </article>
+            <article className="settings-overview-card">
+              <span className="settings-overview-icon settings-blue"><Clock3 size={18} /></span>
+              <div className="settings-overview-label">Standard shift</div>
+              <strong>{rules ? rules.standard_required_hours + ' hours' : '—'}</strong>
+              <p>Required hours for the standard attendance shift.</p>
+              <button type="button" className="settings-card-link" onClick={() => setSection('attendance')}>Manage attendance rules <ArrowRightLeft size={14} /></button>
+            </article>
+            <article className="settings-overview-card">
+              <span className="settings-overview-icon settings-violet"><CalendarDays size={18} /></span>
+              <div className="settings-overview-label">Calendar entries</div>
+              <strong>{days.length}</strong>
+              <p>Special dates configured for {monthTitle}.</p>
+              <button type="button" className="settings-card-link" onClick={() => setSection('calendar')}>Open working calendar <ArrowRightLeft size={14} /></button>
+            </article>
+          </div>
+          <div className="settings-overview-bottom">
+            <div className="settings-card settings-overview-guidance">
+              <div className="settings-card-heading"><span className="settings-card-heading-icon"><ShieldCheck size={17} /></span><div><h3>Configuration guidance</h3><p>Keep your attendance setup aligned with company policy.</p></div></div>
+              <div className="settings-guidance-row"><CheckCircle2 size={15} /><span>Review shift and overtime rules before the next attendance cycle.</span></div>
+              <div className="settings-guidance-row"><CheckCircle2 size={15} /><span>Mark actual holidays and weekly offs in the working calendar.</span></div>
+              <div className="settings-guidance-row"><CheckCircle2 size={15} /><span>Give Terminal access only to devices used for employee punching.</span></div>
+            </div>
+            <div className="settings-card settings-overview-shortcuts">
+              <div className="settings-card-heading"><span className="settings-card-heading-icon"><Settings size={17} /></span><div><h3>Quick access</h3><p>Go straight to a settings category.</p></div></div>
+              <button type="button" onClick={() => setSection('attendance')}>Shift & attendance rules <ArrowRightLeft size={14} /></button>
+              <button type="button" onClick={() => setSection('calendar')}>Working calendar <ArrowRightLeft size={14} /></button>
+              <button type="button" onClick={() => setSection('accounts')}>Manage user accounts <ArrowRightLeft size={14} /></button>
+            </div>
+          </div>
+        </>}
+
+        {section === 'attendance' && <>
+          <div className="settings-section-heading">
+            <div><span className="settings-kicker">ATTENDANCE CONFIGURATION</span><h2>Shifts & attendance</h2><p>Configure working-hour targets, overtime thresholds and face-terminal behaviour.</p></div>
+            {hasUnsavedChanges && <span className="settings-unsaved-badge"><i /> Unsaved changes</span>}
+          </div>
+          {loading && !rules ? <div className="settings-loading"><span className="settings-spinner" /> Loading attendance settings…</div> : rules && <>
+            <form className="settings-config-form" onSubmit={saveRules}>
+              <div className="settings-config-grid">
+                <section className="settings-card settings-config-card">
+                  <div className="settings-card-heading"><span className="settings-card-heading-icon"><Clock3 size={17} /></span><div><h3>Shift requirements</h3><p>Standard and night-shift duration targets.</p></div></div>
+                  <div className="settings-fields-grid">
+                    <label className="settings-field">Standard shift hours<input type="number" min="1" max="24" value={rules.standard_required_hours} onChange={e => setRules({ ...rules, standard_required_hours: Number(e.target.value) })} /><small>Required working hours for a standard shift.</small></label>
+                    <label className="settings-field">Night shift hours<input type="number" min="1" max="24" value={rules.night_required_hours} onChange={e => setRules({ ...rules, night_required_hours: Number(e.target.value) })} /><small>Required working hours when night-shift rules qualify.</small></label>
+                    <label className="settings-field">Night window starts<input type="time" value={rules.night_window_start} onChange={e => setRules({ ...rules, night_window_start: e.target.value })} /><small>Beginning of the existing night qualification window.</small></label>
+                    <label className="settings-field">Night window ends<input type="time" value={rules.night_window_end} onChange={e => setRules({ ...rules, night_window_end: e.target.value })} /><small>End of the existing night qualification window.</small></label>
+                  </div>
+                  <label className="settings-toggle-row">
+                    <span className="settings-toggle-copy"><strong>Enable night-window qualification</strong><small>Apply the night shift target when the existing window rule is met.</small></span>
+                    <span className="settings-toggle"><input type="checkbox" checked={rules.night_window_enabled} onChange={e => setRules({ ...rules, night_window_enabled: e.target.checked })} /><span className="settings-toggle-track" /></span>
+                  </label>
+                </section>
+
+                <section className="settings-card settings-config-card">
+                  <div className="settings-card-heading"><span className="settings-card-heading-icon"><CalendarDays size={17} /></span><div><h3>Attendance day boundary</h3><p>Choose when a new attendance date begins.</p></div></div>
+                  <div className="settings-single-field">
+                    <label className="settings-field">Attendance day starts at<input type="time" value={rules.attendance_day_start} onChange={e => setRules({ ...rules, attendance_day_start: e.target.value })} /><small>Punches before this time are assigned to the previous attendance date.</small></label>
+                  </div>
+                  <div className="settings-info-note"><ShieldCheck size={15} /><span>This boundary is used by the existing attendance grouping and reporting rules.</span></div>
+                </section>
+
+                <section className="settings-card settings-config-card">
+                  <div className="settings-card-heading"><span className="settings-card-heading-icon"><Activity size={17} /></span><div><h3>Overtime rules</h3><p>Set the thresholds used by the current overtime calculation.</p></div></div>
+                  <div className="settings-fields-grid">
+                    <label className="settings-field">Minimum extra minutes for OT<input type="number" min="0" max="600" value={rules.ot_minimum_minutes} onChange={e => setRules({ ...rules, ot_minimum_minutes: Number(e.target.value) })} /><small>Extra time below this threshold does not add overtime.</small></label>
+                    <label className="settings-field">Half-hour OT threshold (minutes)<input type="number" min="0" max="59" value={rules.ot_half_hour_threshold} onChange={e => setRules({ ...rules, ot_half_hour_threshold: Number(e.target.value) })} /><small>Remaining minutes needed to add the existing half-hour increment.</small></label>
+                  </div>
+                  <div className="settings-info-note"><ShieldCheck size={15} /><span>Only the configuration values are edited here. The overtime formula is unchanged.</span></div>
+                </section>
+
+                <section className="settings-card settings-config-card">
+                  <div className="settings-card-heading"><span className="settings-card-heading-icon"><ScanFace size={17} /></span><div><h3>Session & terminal behaviour</h3><p>Manage session review and recognition timing thresholds.</p></div></div>
+                  <div className="settings-fields-grid">
+                    <label className="settings-field">Open session review threshold (hours)<input type="number" min="1" max="72" value={rules.max_open_session_hours} onChange={e => setRules({ ...rules, max_open_session_hours: Number(e.target.value) })} /><small>Older open sessions are flagged for Admin review.</small></label>
+                    <label className="settings-field">Minimum gap between punches (minutes)<input type="number" min="0" max="60" value={rules.punch_cooldown_minutes} onChange={e => setRules({ ...rules, punch_cooldown_minutes: Number(e.target.value) })} /><small>Cooldown applied to each employee after a successful punch.</small></label>
+                    <label className="settings-field">Face stability confirmation (seconds)<input type="number" min="1" max="10" value={rules.face_stability_seconds} onChange={e => setRules({ ...rules, face_stability_seconds: Number(e.target.value) })} /><small>How long a face must remain stable before confirmation.</small></label>
+                    <label className="settings-field">Consistent recognition frames<input type="number" min="2" max="10" value={rules.recognition_consistent_frames} onChange={e => setRules({ ...rules, recognition_consistent_frames: Number(e.target.value) })} /><small>Matching frames required before identity confirmation.</small></label>
+                    <label className="settings-field">Face disappearance before re-arm (seconds)<input type="number" min="1" max="15" value={rules.face_rearm_seconds} onChange={e => setRules({ ...rules, face_rearm_seconds: Number(e.target.value) })} /><small>Wait time after the camera area becomes empty.</small></label>
+                  </div>
+                  <label className="settings-toggle-row">
+                    <span className="settings-toggle-copy"><strong>Require manual Scan button</strong><small>Keep the preview active and start recognition only after the employee taps Scan.</small></span>
+                    <span className="settings-toggle"><input type="checkbox" checked={rules.manual_scan_button_enabled} onChange={e => setRules({ ...rules, manual_scan_button_enabled: e.target.checked })} /><span className="settings-toggle-track" /></span>
+                  </label>
+                </section>
+              </div>
+
+              <div className="settings-savebar">
+                <div className="settings-savebar-copy">
+                  {hasUnsavedChanges ? <><span className="settings-save-dot" /><strong>You have unsaved changes</strong><small>Save your updates or discard them before leaving this section.</small></> : <><CheckCircle2 size={16} /><strong>All settings are up to date</strong><small>Your saved configuration is loaded from the company workspace.</small></>}
+                </div>
+                <div className="settings-save-actions">
+                  <button type="button" className="secondary-btn" onClick={cancelRuleChanges} disabled={!hasUnsavedChanges || savingRules}>Cancel</button>
+                  <button type="submit" className="primary-btn" disabled={!hasUnsavedChanges || savingRules || loading}>{savingRules ? <><span className="settings-button-spinner" /> Saving…</> : 'Save changes'}</button>
+                </div>
+              </div>
+            </form>
+            {ruleNotice && <div className="settings-alert settings-alert-success" role="status"><CheckCircle2 size={16} /><span>{ruleNotice}</span></div>}
+          </>}
+          <p className="settings-footnote">These controls update the existing attendance settings through the current save operation. Calculation formulas, shift qualification logic and terminal validation remain unchanged.</p>
+        </>}
+
+        {section === 'calendar' && <>
+          <div className="settings-section-heading">
+            <div><span className="settings-kicker">WORK SCHEDULE</span><h2>Working calendar</h2><p>Mark company holidays, weekly offs and closed dates used by attendance reporting.</p></div>
+            <input className="date-input settings-month-picker" type="month" value={month} onChange={e => setMonth(e.target.value)} aria-label="Calendar month" />
+          </div>
+          <div className="settings-calendar-layout">
+            <section className="settings-card settings-calendar-card">
+              <div className="settings-card-heading settings-calendar-heading"><span className="settings-card-heading-icon"><CalendarDays size={17} /></span><div><h3>{monthTitle}</h3><p>Unmarked dates remain scheduled workdays under the current calendar rules.</p></div><span className="settings-event-count">{days.length} entries</span></div>
+              <div className="settings-calendar-weekdays">{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(name => <span key={name}>{name}</span>)}</div>
+              <div className="settings-calendar-grid">
+                {calendarSlots.map((dateNumber, index) => {
+                  if (dateNumber < 1) return <div className="settings-calendar-day settings-calendar-empty" key={'empty-' + index} />
+                  const dateKey = String(year) + '-' + String(monthNum).padStart(2, '0') + '-' + String(dateNumber).padStart(2, '0')
+                  const entry = calendarByDate.get(dateKey)
+                  const typeClass = entry ? ' settings-calendar-' + entry.day_type : ''
+                  return <div className={'settings-calendar-day' + typeClass} key={dateKey} aria-label={dateKey + (entry ? ' · ' + calendarTypeLabel(entry.day_type) : ' · Scheduled workday')}>
+                    <strong>{dateNumber}</strong>
+                    {entry ? <span title={entry.title}>{calendarTypeLabel(entry.day_type)}</span> : <small>Scheduled</small>}
+                  </div>
+                })}
+              </div>
+              <div className="settings-calendar-legend">
+                <span><i className="legend-scheduled" /> Scheduled workday</span>
+                <span><i className="legend-holiday" /> Holiday</span>
+                <span><i className="legend-weekly-off" /> Weekly off</span>
+                <span><i className="legend-closed" /> Company closed</span>
+              </div>
+            </section>
+            <section className="settings-card settings-calendar-add-card">
+              <div className="settings-card-heading"><span className="settings-card-heading-icon"><Plus size={17} /></span><div><h3>Add calendar entry</h3><p>Record a non-scheduled company date.</p></div></div>
+              <form className="settings-calendar-form" onSubmit={addDay}>
+                <label className="settings-field">Date<input type="date" value={day} onChange={e => setDay(e.target.value)} required /></label>
+                <label className="settings-field">Description<input value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Annual maintenance" maxLength={120} required /></label>
+                <label className="settings-field">Day type<select value={kind} onChange={e => setKind(e.target.value)}><option value="holiday">Holiday</option><option value="weekly_off">Weekly off</option><option value="company_closed">Company closed</option></select></label>
+                <button className="primary-btn" type="submit" disabled={savingCalendar || !day || !title.trim()}>{savingCalendar ? 'Adding…' : 'Add calendar date'}</button>
+              </form>
+              <div className="settings-info-note"><ShieldCheck size={15} /><span>Weekly offs are not inferred from weekdays. Add the dates that match your company schedule.</span></div>
+            </section>
+          </div>
+          <section className="settings-card settings-calendar-list">
+            <div className="settings-card-heading"><span className="settings-card-heading-icon"><CalendarDays size={17} /></span><div><h3>Calendar entries</h3><p>Special dates recorded for the selected month.</p></div><button type="button" className="secondary-btn" onClick={() => void load()} disabled={loading}><RefreshCw size={14} /> Refresh</button></div>
+            <div className="table-wrap"><table className="attendance-table settings-calendar-table"><thead><tr><th>Date</th><th>Description</th><th>Day type</th><th>Added by</th><th></th></tr></thead><tbody>
+              {calendarEntries.map(entry => <tr key={entry.id}><td><strong>{entry.calendar_date}</strong></td><td>{entry.title}</td><td><span className={'settings-calendar-pill ' + entry.day_type}>{calendarTypeLabel(entry.day_type)}</span></td><td>{entry.created_by}</td><td><button type="button" className="text-action danger" onClick={() => removeDay(entry.id)} disabled={removingCalendar}>Remove</button></td></tr>)}
+              {!calendarEntries.length && <tr><td colSpan={5} className="empty-cell">{loading ? 'Loading calendar entries…' : 'No special dates recorded for this month.'}</td></tr>}
+            </tbody></table></div>
+          </section>
+        </>}
+
+        {section === 'accounts' && <>
+          <div className="settings-section-heading">
+            <div><span className="settings-kicker">ACCESS CONTROL</span><h2>Account management</h2><p>Create additional administrator and attendance-terminal accounts for this company.</p></div>
+            <span className="settings-role-chip"><ShieldCheck size={14} /> Admin access</span>
+          </div>
+          <section className="settings-card settings-account-card">
+            <div className="settings-card-heading"><span className="settings-card-heading-icon"><Users size={17} /></span><div><h3>Create company account</h3><p>Each account receives access according to its assigned role.</p></div></div>
+            <form className="settings-account-form" onSubmit={createAccount}>
+              <label className="settings-field">Company workspace<input value={newCompany} readOnly aria-label="Company workspace" /><small>This account will be created under the currently signed-in company.</small></label>
+              <label className="settings-field">Username<input value={newUsername} onChange={e => setNewUsername(e.target.value)} minLength={3} maxLength={80} autoComplete="username" required /><small>Use a unique username for the new account.</small></label>
+              <label className="settings-field">Account role<select value={newRole} onChange={e => setNewRole(e.target.value as 'admin' | 'terminal')}><option value="admin">Admin</option><option value="terminal">Terminal</option></select><small>Terminal accounts are restricted to the Face terminal.</small></label>
+              <label className="settings-field">Temporary password<input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} minLength={12} autoComplete="new-password" required /><small>Must contain at least 12 characters.</small></label>
+              <div className="settings-account-actions"><span>Share the password securely with the new account holder.</span><button className="primary-btn" type="submit" disabled={creatingAccount || newUsername.trim().length < 3 || newPassword.length < 12}>{creatingAccount ? 'Creating account…' : 'Create account'}</button></div>
+            </form>
+            {accountNotice && <div className="settings-alert settings-alert-success" role="status"><CheckCircle2 size={16} /><span>{accountNotice}</span><button type="button" onClick={() => setAccountNotice('')}>Dismiss</button></div>}
+          </section>
+          <div className="settings-info-note settings-account-note"><ShieldCheck size={16} /><span>Account creation continues to use the existing registration endpoint and the current company-scoped authorization.</span></div>
+        </>}
+
+        {section === 'activity' && <>
+          <div className="settings-section-heading">
+            <div><span className="settings-kicker">SECURITY & REVIEW</span><h2>Administrator activity</h2><p>Review recent changes made in this company workspace.</p></div>
+            <button type="button" className="secondary-btn" onClick={() => void load()} disabled={loading}><RefreshCw size={14} /> {loading ? 'Refreshing…' : 'Refresh history'}</button>
+          </div>
+          <section className="settings-card settings-activity-card">
+            <div className="settings-card-heading"><span className="settings-card-heading-icon"><History size={17} /></span><div><h3>Recent audit entries</h3><p>Recorded administrator actions, affected records and reasons where provided.</p></div><span className="settings-event-count">{audit.length} records</span></div>
+            <div className="table-wrap"><table className="attendance-table settings-audit-table"><thead><tr><th>When</th><th>Administrator</th><th>Action</th><th>Record</th><th>Reason</th></tr></thead><tbody>
+              {audit.map(entry => <tr key={entry.id}><td>{entry.created_at}</td><td><strong>{entry.actor_username}</strong></td><td><span className="settings-action-label">{entry.action}</span></td><td>{entry.entity_type} · {entry.entity_id || '—'}</td><td>{entry.reason || '—'}</td></tr>)}
+              {!audit.length && <tr><td colSpan={5} className="empty-cell">{loading ? 'Loading activity…' : 'No administrator activity has been recorded yet.'}</td></tr>}
+            </tbody></table></div>
+          </section>
+          <p className="settings-footnote">The current application provides the administrator audit log. A separate configuration-revision history is not available in this version.</p>
+        </>}
+      </div>
     </div>
-    <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Register account</h2><p>Create another company Admin or a restricted Terminal login.</p></div></div>
-      <form className="calendar-form" onSubmit={createAccount}><label>Username<input value={newUsername} onChange={e=>setNewUsername(e.target.value)} minLength={3} required/></label><label>Role<select value={newRole} onChange={e=>setNewRole(e.target.value as 'admin'|'terminal')}><option value="admin">Admin</option><option value="terminal">Terminal</option></select></label><label>Password<input type="password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} minLength={12} required/></label><button className="primary-btn">Create account</button></form>{accountNotice&&<div className="report-notice">{accountNotice}</div>}
-    </div>
-    <div className="panel attendance-panel">
-      <div className="panel-heading"><div><h2>Company calendar</h2><p>Calendar entries affect scheduled-day, absence and payroll-ready attendance totals. Attendance dates follow the configured day-start time in Settings. Unmarked dates are treated as scheduled workdays; weekly offs are not guessed from weekdays.</p></div></div>
-      <form className="calendar-form" onSubmit={addDay}>
-        <label>Date<input type="date" value={day} onChange={e=>setDay(e.target.value)} required/></label>
-        <label>Title<input value={title} onChange={e=>setTitle(e.target.value)} placeholder="e.g. Annual maintenance" required/></label>
-        <label>Type<select value={kind} onChange={e=>setKind(e.target.value)}><option value="holiday">Holiday</option><option value="weekly_off">Weekly off</option><option value="company_closed">Company closed</option></select></label>
-        <button className="primary-btn" disabled={!day||!title.trim()}>Add date</button>
-      </form>
-      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date</th><th>Title</th><th>Type</th><th>Created by</th><th></th></tr></thead><tbody>
-        {days.map(x=><tr key={x.id}><td>{x.calendar_date}</td><td>{x.title}</td><td>{x.day_type.replace('_',' ')}</td><td>{x.created_by}</td><td><button className="text-action danger" onClick={()=>removeDay(x.id)}>Remove</button></td></tr>)}
-        {!days.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading…':'No calendar entries for this month.'}</td></tr>}
-      </tbody></table></div>
-    </div>
-    <div className="panel attendance-panel">
-      <div className="panel-heading"><div><h2>Recent audit entries</h2><p>Changes are recorded with actor and reason.</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
-      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>When</th><th>Admin</th><th>Action</th><th>Record</th><th>Reason</th></tr></thead><tbody>
-        {audit.map(x=><tr key={x.id}><td>{x.created_at}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td>{x.reason||'—'}</td></tr>)}
-        {!audit.length&&<tr><td colSpan={5} className="empty-cell">No audit entries yet.</td></tr>}
-      </tbody></table></div>
-    </div>
-    {removeCalendarEntry&&<Modal title="Remove calendar entry?" subtitle={`${removeCalendarEntry.calendar_date} · ${removeCalendarEntry.title}`} onClose={()=>setRemoveCalendarEntry(null)}>
-      <p className="dialog-copy">This entry will be removed from the company attendance calendar. Historical punch records will not be deleted.</p>
-      <div className="form-actions"><button className="secondary-btn" onClick={()=>setRemoveCalendarEntry(null)}>Cancel</button><button className="primary-btn danger-btn" onClick={confirmRemoveDay}>Remove entry</button></div>
+
+    {removeCalendarEntry && <Modal title="Remove calendar entry?" subtitle={removeCalendarEntry.calendar_date + ' · ' + removeCalendarEntry.title} onClose={() => !removingCalendar && setRemoveCalendarEntry(null)}>
+      <p className="dialog-copy">This removes the selected date from the company calendar. Historical punch records are not deleted.</p>
+      <div className="form-actions"><button type="button" className="secondary-btn" onClick={() => setRemoveCalendarEntry(null)} disabled={removingCalendar}>Cancel</button><button type="button" className="primary-btn danger-btn" onClick={confirmRemoveDay} disabled={removingCalendar}>{removingCalendar ? 'Removing…' : 'Remove entry'}</button></div>
     </Modal>}
   </section>
 }
