@@ -32,8 +32,9 @@ from fastapi.responses import StreamingResponse
 from .attendance_service import now_ist_naive, next_punch_for_employee, employee_day_summary, refresh_daily_record, attendance_work_date
 from .face_service import build_template, recognize, detect_face_count, FaceModelUnavailable, FaceProcessingError
 from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
+from .department_service import ensure_initial_assignment, change_employee_department, india_business_date
 from .schemas import (
-    HealthResponse, DepartmentCreate, DepartmentRead,
+    HealthResponse, DepartmentCreate, DepartmentRead, DepartmentUpdate, DepartmentDeactivate, EmployeeDepartmentAssignmentRequest,
     EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate, AutoPunchPayload, PendingPunchResolutionPayload
 )
 
@@ -152,6 +153,31 @@ async def lifespan(app: FastAPI):
     if "company_name" not in user_columns:
         with engine.begin() as connection:
             connection.execute(text("ALTER TABLE admin_users ADD COLUMN company_name VARCHAR(160) NOT NULL DEFAULT ''"))
+    # Phase 22: idempotently establish the department-history baseline.
+    # This records current known state; legacy transfers before tracking cannot be reconstructed.
+    with SessionLocal() as db:
+        existing_ids = {
+            row[0] for row in db.query(
+                models.EmployeeDepartmentAssignment.employee_id
+            ).distinct().all()
+        }
+        legacy_employees = db.query(models.Employee).order_by(models.Employee.id).all()
+        for employee in legacy_employees:
+            if employee.id in existing_ids:
+                continue
+            db.add(models.EmployeeDepartmentAssignment(
+                company_id=employee.company_id,
+                employee_id=employee.id,
+                department_id=employee.department_id,
+                effective_from=employee.created_at.date() if employee.created_at else date.today(),
+                effective_to=None,
+                created_by="phase22_backfill",
+                reason=(
+                    "Baseline from current department at Phase 22 launch. "
+                    "Department changes before historical tracking are unavailable."
+                ),
+            ))
+        db.commit()
     ENROLLMENT_DIR.mkdir(parents=True, exist_ok=True)
     with SessionLocal() as db:
         if db.query(models.AttendanceSettings).count() == 0:
@@ -220,26 +246,365 @@ def health(db: Session = Depends(get_db)):
     return HealthResponse(status="ok", database="connected", app_version=APP_VERSION)
 
 @app.get("/api/departments", response_model=list[DepartmentRead])
-def list_departments(db: Session = Depends(get_db), admin=Depends(require_admin)):
-    return db.query(models.Department).filter(
-        models.Department.is_active.is_(True)
-    ).order_by(models.Department.name).all()
+def list_departments(
+    include_inactive: bool = False,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+):
+    query = db.query(models.Department).filter(
+        models.Department.company_id == admin.company_id
+    )
+    if not include_inactive:
+        query = query.filter(models.Department.is_active.is_(True))
+    return query.order_by(models.Department.name, models.Department.id).all()
+
 
 @app.post("/api/departments", response_model=DepartmentRead, status_code=201)
-def create_department(payload: DepartmentCreate, db: Session = Depends(get_db), admin=Depends(require_admin)):
+def create_department(
+    payload: DepartmentCreate,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+):
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="Department name is required")
     existing = db.query(models.Department).filter(
-        models.Department.name.ilike(name)
+        models.Department.company_id == admin.company_id,
+        models.Department.name.ilike(name),
     ).first()
     if existing:
         raise HTTPException(status_code=409, detail="Department already exists")
-    department = models.Department(name=name)
+    department = models.Department(name=name, company_id=admin.company_id)
     db.add(department)
+    try:
+        db.flush()
+        _audit(
+            db, admin.username, "department.created", "department",
+            str(department.id), "Department created", {"name": name},
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Department already exists") from exc
+    db.refresh(department)
+    return department
+
+
+def _department_or_404(db: Session, department_id: int, company_id: int):
+    department = db.query(models.Department).filter(
+        models.Department.id == department_id,
+        models.Department.company_id == company_id,
+    ).with_for_update().first()
+    if department is None:
+        raise HTTPException(status_code=404, detail="Department not found")
+    return department
+
+
+def _active_department_or_404(db: Session, department_id: int | None, company_id: int):
+    if department_id is None:
+        return None
+    department = db.query(models.Department).filter(
+        models.Department.id == department_id,
+        models.Department.company_id == company_id,
+        models.Department.is_active.is_(True),
+    ).first()
+    if department is None:
+        raise HTTPException(status_code=404, detail="Active destination department not found")
+    return department
+
+
+@app.get("/api/departments/{department_id}")
+def department_details(
+    department_id: int,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+):
+    department = _department_or_404(db, department_id, admin.company_id)
+    employees = db.query(models.Employee).filter(
+        models.Employee.company_id == admin.company_id,
+        models.Employee.department_id == department.id,
+    ).order_by(models.Employee.employee_code).all()
+    employee_rows = [employee_to_read(employee, db).model_dump() for employee in employees]
+    active_rows = [row for row in employee_rows if row["is_active"]]
+    completed = sum(1 for row in employee_rows if row["face_enrollment_status"] == "complete")
+    needs_attention = sum(
+        1 for row in employee_rows
+        if row["face_enrollment_status"] in {"needs_attention", "not_enrolled"}
+    )
+    return {
+        "id": department.id,
+        "name": department.name,
+        "is_active": department.is_active,
+        "created_at": department.created_at.isoformat() if hasattr(department, "created_at") and department.created_at else None,
+        "total_employees": len(employee_rows),
+        "active_employees": len(active_rows),
+        "inactive_employees": len(employee_rows) - len(active_rows),
+        "face_enrolled_employees": completed,
+        "employees_requiring_face_enrollment": needs_attention,
+        "employees": employee_rows,
+    }
+
+
+@app.patch("/api/departments/{department_id}", response_model=DepartmentRead)
+def rename_department(
+    department_id: int,
+    payload: DepartmentUpdate,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+):
+    department = _department_or_404(db, department_id, admin.company_id)
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Department name is required")
+    duplicate = db.query(models.Department).filter(
+        models.Department.company_id == admin.company_id,
+        models.Department.id != department.id,
+        models.Department.name.ilike(name),
+    ).first()
+    if duplicate:
+        raise HTTPException(status_code=409, detail="Department already exists")
+    old_name = department.name
+    department.name = name
+    _audit(
+        db, admin.username, "department.renamed", "department",
+        str(department.id), "Department renamed",
+        {"previous_name": old_name, "new_name": name},
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Department already exists") from exc
+    db.refresh(department)
+    return department
+
+
+@app.post("/api/departments/{department_id}/deactivate")
+def deactivate_department(
+    department_id: int,
+    payload: DepartmentDeactivate,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+):
+    department = _department_or_404(db, department_id, admin.company_id)
+    if not department.is_active:
+        raise HTTPException(status_code=409, detail="Department is already inactive")
+    employees = db.query(models.Employee).filter(
+        models.Employee.company_id == admin.company_id,
+        models.Employee.department_id == department.id,
+    ).with_for_update().order_by(models.Employee.id).all()
+    destination = None
+    if payload.action == "move":
+        if payload.destination_department_id is None:
+            raise HTTPException(status_code=422, detail="Choose an active destination department")
+        if payload.destination_department_id == department.id:
+            raise HTTPException(status_code=422, detail="Destination must be a different department")
+        destination = _active_department_or_404(
+            db, payload.destination_department_id, admin.company_id
+        )
+    elif payload.destination_department_id is not None:
+        raise HTTPException(status_code=422, detail="Destination is only valid for a move action")
+
+    active_count = sum(1 for employee in employees if employee.is_active)
+    inactive_count = len(employees) - active_count
+    try:
+        for employee in employees:
+            change_employee_department(
+                db, employee, destination.id if destination else None,
+                actor=admin.username, reason=payload.reason,
+            )
+            _audit(
+                db, admin.username,
+                "employee.department_reassigned" if destination else "employee.department_unassigned",
+                "employee", str(employee.id), payload.reason,
+                {
+                    "previous_department_id": department.id,
+                    "new_department_id": destination.id if destination else None,
+                    "effective_date": india_business_date().isoformat(),
+                    "source": "department_deactivation",
+                },
+            )
+        department.is_active = False
+        _audit(
+            db, admin.username, "department.deactivated", "department",
+            str(department.id), payload.reason,
+            {
+                "action": payload.action,
+                "destination_department_id": destination.id if destination else None,
+                "affected_employee_count": len(employees),
+                "active_employee_count": active_count,
+                "inactive_employee_count": inactive_count,
+            },
+        )
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        if isinstance(exc, ValueError):
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise
+    return {
+        "id": department.id, "is_active": department.is_active,
+        "affected_employee_count": len(employees),
+        "active_employee_count": active_count,
+        "inactive_employee_count": inactive_count,
+        "destination_department_id": destination.id if destination else None,
+    }
+
+
+@app.post("/api/departments/{department_id}/reactivate", response_model=DepartmentRead)
+def reactivate_department(
+    department_id: int,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+):
+    department = _department_or_404(db, department_id, admin.company_id)
+    if department.is_active:
+        raise HTTPException(status_code=409, detail="Department is already active")
+    department.is_active = True
+    _audit(
+        db, admin.username, "department.reactivated", "department",
+        str(department.id), "Department reactivated", {"name": department.name},
+    )
     db.commit()
     db.refresh(department)
     return department
+
+
+@app.post("/api/departments/{department_id}/assign-employees")
+def assign_department_employees(
+    department_id: int,
+    payload: EmployeeDepartmentAssignmentRequest,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+):
+    department = _active_department_or_404(db, department_id, admin.company_id)
+    return _assign_department_employees(
+        payload, department, db, admin
+    )
+
+
+def _assign_department_employees(
+    payload: EmployeeDepartmentAssignmentRequest,
+    destination,
+    db: Session,
+    admin,
+):
+    if len(set(payload.employee_ids)) != len(payload.employee_ids):
+        raise HTTPException(status_code=422, detail="Duplicate employee IDs are not allowed")
+    if any(employee_id <= 0 for employee_id in payload.employee_ids):
+        raise HTTPException(status_code=422, detail="Employee IDs must be positive integers")
+    employees = db.query(models.Employee).filter(
+        models.Employee.company_id == admin.company_id,
+        models.Employee.id.in_(payload.employee_ids),
+    ).with_for_update().order_by(models.Employee.id).all()
+    if len(employees) != len(payload.employee_ids):
+        raise HTTPException(status_code=404, detail="One or more employees were not found in this company")
+    destination_id = destination.id if destination is not None else None
+    changed = []
+    unchanged = []
+    active_count = sum(1 for employee in employees if employee.is_active)
+    inactive_count = len(employees) - active_count
+    try:
+        for employee in employees:
+            previous_department_id = employee.department_id
+            if previous_department_id == destination_id:
+                unchanged.append(employee.id)
+                continue
+            change_employee_department(
+                db, employee, destination_id,
+                actor=admin.username, reason=payload.reason,
+            )
+            changed.append(employee.id)
+            _audit(
+                db, admin.username,
+                "employee.department_reassigned" if destination_id else "employee.department_unassigned",
+                "employee", str(employee.id), payload.reason,
+                {
+                    "previous_department_id": previous_department_id,
+                    "new_department_id": destination_id,
+                    "effective_date": india_business_date().isoformat(),
+                    "source": "bulk_department_assignment",
+                },
+            )
+        _audit(
+            db, admin.username, "employee.bulk_department_assignment",
+            "department", str(destination_id) if destination_id else None,
+            payload.reason,
+            {
+                "employee_ids": changed,
+                "unchanged_employee_ids": unchanged,
+                "new_department_id": destination_id,
+                "active_employee_count": active_count,
+                "inactive_employee_count": inactive_count,
+                "effective_date": india_business_date().isoformat(),
+            },
+        )
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        if isinstance(exc, ValueError):
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise
+    return {
+        "changed_employee_ids": changed,
+        "unchanged_employee_ids": unchanged,
+        "changed_count": len(changed),
+        "selected_count": len(employees),
+        "active_employee_count": active_count,
+        "inactive_employee_count": inactive_count,
+        "destination_department_id": destination_id,
+    }
+
+
+@app.get("/api/employees/{employee_id}/department-history")
+def employee_department_history(
+    employee_id: int,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+):
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == employee_id,
+        models.Employee.company_id == admin.company_id,
+    ).first()
+    if employee is None:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    assignments = db.query(models.EmployeeDepartmentAssignment).filter(
+        models.EmployeeDepartmentAssignment.employee_id == employee.id,
+        models.EmployeeDepartmentAssignment.company_id == admin.company_id,
+    ).order_by(
+        models.EmployeeDepartmentAssignment.effective_from.desc(),
+        models.EmployeeDepartmentAssignment.id.desc(),
+    ).all()
+    department_ids = {row.department_id for row in assignments if row.department_id is not None}
+    departments_by_id = {
+        row.id: row.name for row in db.query(models.Department).filter(
+            models.Department.id.in_(department_ids or {-1}),
+            models.Department.company_id == admin.company_id,
+        ).all()
+    }
+    return {
+        "employee_id": employee.id,
+        "employee_code": employee.employee_code,
+        "full_name": employee.full_name,
+        "current_department_id": employee.department_id,
+        "assignments": [
+            {
+                "id": row.id,
+                "department_id": row.department_id,
+                "department_name": departments_by_id.get(row.department_id, "Unassigned"),
+                "effective_from": row.effective_from.isoformat(),
+                "effective_to": row.effective_to.isoformat() if row.effective_to else None,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+                "created_by": row.created_by,
+                "reason": row.reason,
+            }
+            for row in assignments
+        ],
+    }
 
 def employee_to_read(employee: models.Employee, db: Session) -> EmployeeRead:
     image_count = len(employee.enrollment_images)
