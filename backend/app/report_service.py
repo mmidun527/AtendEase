@@ -45,6 +45,42 @@ def build_monthly_report(
     day_start = settings.attendance_day_start if settings else time(0, 0)
 
     employee_ids = [employee.id for employee in employees]
+    assignment_rows = (
+        db.query(models.EmployeeDepartmentAssignment)
+        .filter(
+            models.EmployeeDepartmentAssignment.employee_id.in_(employee_ids or [-1]),
+            models.EmployeeDepartmentAssignment.effective_from <= month_end,
+            (models.EmployeeDepartmentAssignment.effective_to.is_(None))
+            | (models.EmployeeDepartmentAssignment.effective_to > month_start),
+        )
+        .order_by(
+            models.EmployeeDepartmentAssignment.employee_id,
+            models.EmployeeDepartmentAssignment.effective_from,
+            models.EmployeeDepartmentAssignment.id,
+        )
+        .all()
+    )
+    assignments_by_employee: dict[int, list] = {}
+    for assignment in assignment_rows:
+        assignments_by_employee.setdefault(assignment.employee_id, []).append(assignment)
+
+    def department_for_work_date(employee, work_date):
+        rows = assignments_by_employee.get(employee.id, [])
+        matching = [
+            assignment for assignment in rows
+            if assignment.effective_from <= work_date
+            and (assignment.effective_to is None or work_date < assignment.effective_to)
+        ]
+        if matching:
+            selected = matching[-1]
+            department = db.query(models.Department).filter(
+                models.Department.id == selected.department_id
+            ).first() if selected.department_id is not None else None
+            return selected.department_id, department.name if department else ""
+        # Preserve Phase 21 behaviour for dates before the baseline start,
+        # and for legacy fixtures that have not been migrated yet.
+        return employee.department_id, employee.department.name if employee.department else ""
+
     events_by_employee: dict[int, list] = {employee_id: [] for employee_id in employee_ids}
     if employee_ids:
         event_start = datetime.combine(month_start - timedelta(days=1), day_start)
@@ -104,8 +140,9 @@ def build_monthly_report(
                 events_override=events_by_employee.get(employee.id, []),
                 day_info_override=day_info(work_date),
             )
-            row["department_id"] = employee.department_id
-            row["department"] = employee_department
+            department_id, department_name = department_for_work_date(employee, work_date)
+            row["department_id"] = department_id
+            row["department"] = department_name or ""
             row["is_active"] = employee.is_active
             row["has_punch"] = bool(row.get("has_punch"))
             row["is_absent"] = (
@@ -139,13 +176,24 @@ def build_monthly_report(
         absent_days = sum(1 for row in employee_days if row["is_absent"])
         total_worked_minutes = sum(row["total_minutes"] for row in employee_days)
         total_ot_minutes = sum(round(row["ot_hours"] * 60) for row in employee_days)
+        employee_departments = {
+            (row.get("department_id"), row.get("department") or "")
+            for row in employee_days
+        }
+        if len(employee_departments) > 1:
+            summary_department_id = None
+            summary_department_name = "Multiple departments"
+        elif employee_departments:
+            summary_department_id, summary_department_name = next(iter(employee_departments))
+        else:
+            summary_department_id, summary_department_name = employee.department_id, employee_department
         summaries.append(
             {
                 "employee_id": employee.id,
                 "employee_code": employee.employee_code,
                 "full_name": employee.full_name,
-                "department_id": employee.department_id,
-                "department": employee_department,
+                "department_id": summary_department_id,
+                "department": summary_department_name,
                 "is_active": employee.is_active,
                 "days_present": sum(1 for row in employee_days if row["has_punch"]),
                 "present_scheduled_days": present_scheduled_days,
@@ -240,35 +288,96 @@ def aggregate_monthly_analytics(
         "total_short_minutes": sum(row.get("total_short_minutes", 0) for row in active_employees),
     }
 
-    departments: dict[tuple[int | None, str], list[dict]] = {}
-    for employee in active_employees:
-        key = (employee.get("department_id"), employee.get("department") or "Unassigned")
-        departments.setdefault(key, []).append(employee)
-
     department_rows = []
-    for (department_id, department_name), employees in sorted(
-        departments.items(), key=lambda item: (item[0][1].casefold(), item[0][0] or 0)
-    ):
-        department_scheduled = sum(row["scheduled_workdays"] for row in employees)
-        department_present = sum(
-            row.get("present_scheduled_days", row["days_present"]) for row in employees
-        )
-        department_absent = sum(row["absent_days"] for row in employees)
-        department_ot_minutes = sum(
-            row.get("total_ot_minutes", round(row["total_ot_hours"] * 60))
-            for row in employees
-        )
-        employees_with_records = [
-            row for row in employees if row.get("days_with_records", row["days_present"]) > 0
-        ]
-        department_rows.append(
-            {
+    if daily and any("department_id" in row for row in daily):
+        departments: dict[tuple[int | None, str], list[dict]] = {}
+        for day_row in daily:
+            if day_row.get("employee_id") not in active_ids:
+                continue
+            key = (
+                day_row.get("department_id"),
+                day_row.get("department") or "Unassigned",
+            )
+            departments.setdefault(key, []).append(day_row)
+
+        for (department_id, department_name), rows in sorted(
+            departments.items(),
+            key=lambda item: (item[0][1].casefold(), item[0][0] or 0),
+        ):
+            employees_in_department = {row["employee_id"] for row in rows}
+            scheduled_rows = [
+                row for row in rows
+                if row["is_scheduled_workday"]
+                and row["work_date"] <= as_of_date.isoformat()
+            ]
+            present_rows = [row for row in scheduled_rows if row["has_punch"]]
+            absent_rows = [row for row in scheduled_rows if row.get("is_absent")]
+            employee_worked: dict[int, int] = {}
+            employees_with_records = set()
+            for row in rows:
+                if row["work_date"] <= as_of_date.isoformat():
+                    employee_worked[row["employee_id"]] = (
+                        employee_worked.get(row["employee_id"], 0)
+                        + int(row.get("total_minutes", 0) or 0)
+                    )
+                    if row.get("has_punch"):
+                        employees_with_records.add(row["employee_id"])
+            department_ot_minutes = sum(
+                round(row.get("ot_hours", 0) * 60)
+                for row in rows if row["work_date"] <= as_of_date.isoformat()
+            )
+            department_rows.append({
+                "department_id": department_id,
+                "department": department_name,
+                "total_employees": len(employees_in_department),
+                "employees_attended": len({
+                    row["employee_id"] for row in present_rows
+                }),
+                "present_days": len(present_rows),
+                "absent_days": len(absent_rows),
+                "scheduled_workdays": len(scheduled_rows),
+                "attendance_percentage": round(
+                    len(present_rows) / len(scheduled_rows) * 100, 1
+                ) if scheduled_rows else 0.0,
+                "total_overtime_minutes": department_ot_minutes,
+                "total_overtime_hours": round(department_ot_minutes / 60, 2),
+                "short_hours_occurrences": sum(
+                    1 for row in rows
+                    if row["work_date"] <= as_of_date.isoformat()
+                    and row.get("status") == "short_hours"
+                ),
+                "average_worked_minutes": round(
+                    sum(employee_worked.get(employee_id, 0) for employee_id in employees_with_records)
+                    / len(employees_with_records)
+                ) if employees_with_records else 0,
+            })
+    else:
+        # Compatibility for direct callers supplying Phase 21 summary-only fixtures.
+        departments: dict[tuple[int | None, str], list[dict]] = {}
+        for employee in active_employees:
+            key = (employee.get("department_id"), employee.get("department") or "Unassigned")
+            departments.setdefault(key, []).append(employee)
+        for (department_id, department_name), employees in sorted(
+            departments.items(), key=lambda item: (item[0][1].casefold(), item[0][0] or 0)
+        ):
+            department_scheduled = sum(row["scheduled_workdays"] for row in employees)
+            department_present = sum(
+                row.get("present_scheduled_days", row["days_present"]) for row in employees
+            )
+            department_absent = sum(row["absent_days"] for row in employees)
+            department_ot_minutes = sum(
+                row.get("total_ot_minutes", round(row["total_ot_hours"] * 60))
+                for row in employees
+            )
+            employees_with_records = [
+                row for row in employees if row.get("days_with_records", row["days_present"]) > 0
+            ]
+            department_rows.append({
                 "department_id": department_id,
                 "department": department_name,
                 "total_employees": len(employees),
                 "employees_attended": sum(
-                    1
-                    for row in employees
+                    1 for row in employees
                     if row.get("present_scheduled_days", row["days_present"]) > 0
                 ),
                 "present_days": department_present,
@@ -276,22 +385,15 @@ def aggregate_monthly_analytics(
                 "scheduled_workdays": department_scheduled,
                 "attendance_percentage": round(
                     department_present / department_scheduled * 100, 1
-                )
-                if department_scheduled
-                else 0.0,
+                ) if department_scheduled else 0.0,
                 "total_overtime_minutes": department_ot_minutes,
                 "total_overtime_hours": round(department_ot_minutes / 60, 2),
-                "short_hours_occurrences": sum(
-                    row["short_hours_days"] for row in employees
-                ),
+                "short_hours_occurrences": sum(row["short_hours_days"] for row in employees),
                 "average_worked_minutes": round(
                     sum(row["total_worked_minutes"] for row in employees_with_records)
                     / len(employees_with_records)
-                )
-                if employees_with_records
-                else 0,
-            }
-        )
+                ) if employees_with_records else 0,
+            })
 
     daily_by_date: dict[str, list[dict]] = {}
     for row in daily:
@@ -361,22 +463,38 @@ def _filter_monthly_report(
     employee_id: int | None,
 ) -> dict:
     selected_summary = report["summary"]
+    selected_daily = report["daily"]
 
     if department_id is not None:
         if department_id < 0:
             raise ValueError("Department ID must be zero (Unassigned) or a positive ID")
-        if department_id == 0:
-            selected_summary = [
-                row for row in selected_summary if row.get("department_id") is None
-            ]
-        else:
+        if department_id > 0:
             department = db.query(models.Department).filter(
                 models.Department.id == department_id
             ).first()
             if department is None:
                 raise LookupError("Department not found")
+        target_id = None if department_id == 0 else department_id
+        if selected_daily and any("department_id" in row for row in selected_daily):
+            selected_daily = [
+                row for row in selected_daily
+                if row.get("department_id") == target_id
+            ]
+            selected_ids = {row["employee_id"] for row in selected_daily}
+            selected_summary = [
+                row for row in selected_summary if row["employee_id"] in selected_ids
+            ]
+        elif department_id == 0:
+            selected_summary = [
+                row for row in selected_summary if row.get("department_id") is None
+            ]
+        else:
             selected_summary = [
                 row for row in selected_summary if row.get("department_id") == department_id
+            ]
+            selected_ids = {row["employee_id"] for row in selected_summary}
+            selected_daily = [
+                row for row in selected_daily if row["employee_id"] in selected_ids
             ]
 
     if employee_id is not None:
@@ -393,6 +511,9 @@ def _filter_monthly_report(
         if not selected_summary:
             if department_id is not None:
                 raise ValueError("The selected employee does not belong to the selected department")
+        selected_daily = [
+            row for row in selected_daily if row["employee_id"] == employee_id
+        ]
 
     selected_ids = {row["employee_id"] for row in selected_summary}
     return {
@@ -400,7 +521,7 @@ def _filter_monthly_report(
         "employee_count": len(selected_summary),
         "summary": selected_summary,
         "daily": [
-            row for row in report["daily"] if row["employee_id"] in selected_ids
+            row for row in selected_daily if row["employee_id"] in selected_ids
         ],
     }
 
