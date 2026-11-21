@@ -32,31 +32,7 @@ def settings_snapshot(settings) -> dict:
 
 
 def settings_namespace(values: dict):
-    """Normalize a stored snapshot and fill fields absent from older snapshots.
-
-    Settings revisions are persisted as JSON. When the schema evolves, a
-    previously stored snapshot may not contain every field required by the
-    current Settings response. Supply the same defaults as AttendanceSettings
-    so reading historical snapshots remains backward-compatible.
-    """
-    defaults = {
-        "standard_required_hours": 8,
-        "night_required_hours": 7,
-        "night_window_start": time(1, 30),
-        "night_window_end": time(8, 30),
-        "night_window_enabled": True,
-        "ot_minimum_minutes": 60,
-        "ot_half_hour_threshold": 30,
-        "attendance_day_start": time(0, 0),
-        "max_open_session_hours": 20,
-        "punch_cooldown_minutes": 2,
-        "face_stability_seconds": 2,
-        "recognition_consistent_frames": 3,
-        "face_rearm_seconds": 3,
-        "manual_scan_button_enabled": True,
-    }
-    parsed = dict(defaults)
-    parsed.update({key: value for key, value in dict(values).items() if value is not None})
+    parsed = dict(values)
     for field in ("night_window_start", "night_window_end", "attendance_day_start"):
         value = parsed.get(field)
         if isinstance(value, str):
