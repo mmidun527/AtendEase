@@ -9,6 +9,7 @@ import {
 import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, type Employee, type EmployeeStatistics, type EmployeeDepartmentHistory, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
 import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
 import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyReportUtils.js'
+import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
 
 type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
@@ -2120,30 +2121,32 @@ function DepartmentManagementPage({
 
   const activeDepartments = departments.filter(d => d.is_active)
   const counts = (department: Department) => {
-    const rows = employees.filter(e => e.department_id === department.id)
+    const metrics = getDepartmentMetrics(employees.filter(e => e.department_id === department.id))
     return {
-      total: rows.length,
-      active: rows.filter(e => e.is_active).length,
-      inactive: rows.filter(e => !e.is_active).length,
-      enrolled: rows.filter(e => e.face_enrollment_status === 'complete').length,
-      needs: rows.filter(e => e.face_enrollment_status !== 'complete').length,
+      total: metrics.total,
+      active: metrics.active,
+      inactive: metrics.inactive,
+      enrolled: metrics.faceEnrolled,
+      needs: metrics.faceNeedsAttention,
     }
   }
-  const activeAssigned = employees.filter(e => e.is_active && e.department_id !== null).length
-  const unassigned = employees.filter(e => e.department_id === null).length
+  const directoryMetrics = getDepartmentMetrics(employees)
+  const activeAssigned = directoryMetrics.activeAssigned
+  const unassigned = directoryMetrics.unassigned
   const shownDepartments = departments
     .filter(d => status === 'all' || (status === 'active' ? d.is_active : !d.is_active))
     .filter(d => d.name.toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name))
-  const shownEmployees = (details?.employees || [])
-    .filter(e => !employeeSearch.trim() ||
-      e.employee_code.toLowerCase().includes(employeeSearch.trim().toLowerCase()) ||
-      e.full_name.toLowerCase().includes(employeeSearch.trim().toLowerCase()))
-    .filter(e => employeeStatus === 'all' || (employeeStatus === 'active' ? e.is_active : !e.is_active))
-    .filter(e => faceStatus === 'all' || e.face_enrollment_status === faceStatus)
+  const shownEmployees = filterDepartmentEmployees(details?.employees || [], {
+    search: employeeSearch,
+    status: employeeStatus as 'all' | 'active' | 'inactive',
+    faceStatus: faceStatus as 'all' | Employee['face_enrollment_status'],
+    sortBy: 'employee_code',
+  })
+  const selectedCounts = getSelectedEmployeeCounts(details?.employees || [], selected)
   const selectedEmployees = (details?.employees || []).filter(e => selected.includes(e.id))
-  const selectedActive = selectedEmployees.filter(e => e.is_active).length
-  const selectedInactive = selectedEmployees.length - selectedActive
+  const selectedActive = selectedCounts.active
+  const selectedInactive = selectedCounts.inactive
 
   function openEditor(department: Department | null) {
     setName(department?.name || '')
@@ -2152,10 +2155,8 @@ function DepartmentManagementPage({
 
   async function saveDepartment(e: FormEvent) {
     e.preventDefault()
-    if (!name.trim() || name.trim().length > 100) {
-      setError('Enter a department name between 1 and 100 characters.')
-      return
-    }
+    const validationError = validateDepartmentName(name)
+    if (validationError) { setError(validationError); return }
     setBusy(true)
     setError('')
     try {
@@ -2179,7 +2180,10 @@ function DepartmentManagementPage({
 
   async function reassignSelected(e: FormEvent) {
     e.preventDefault()
-    if (reason.trim().length < 3 || selected.length === 0) return
+    if (validateAssignmentReason(reason) || selected.length === 0) {
+      setError(validateAssignmentReason(reason) || 'Select employees to reassign.')
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -2202,7 +2206,8 @@ function DepartmentManagementPage({
 
   async function deactivate(e: FormEvent) {
     e.preventDefault()
-    if (!deactivateTarget || reason.trim().length < 3) return
+    if (!deactivateTarget) return
+    if (validateAssignmentReason(reason)) { setError(validateAssignmentReason(reason) || 'A reason is required.'); return }
     if (deactivateMode === 'move' && !deactivateDestination) return
     const count = counts(deactivateTarget)
     setBusy(true)
