@@ -1903,6 +1903,14 @@ function AdminSettingsPage() {
       editingCalendar?'Calendar entry updated.':'Calendar entry added.',
       async()=>{setEditingCalendar(null);setCalendarTitle('');await loadCalendar(month)})
   }
+  async function removeCalendarDay(row:CalendarPreviewEntry) {
+    if(!window.confirm('Remove the future calendar override "'+row.title+'" on '+row.calendar_date+'?'))return
+    runAction(()=>adminApi.deleteCalendar(row.id),'Calendar override removed.',
+      async()=>{
+        if(editingCalendar?.id===row.id){setEditingCalendar(null);setCalendarTitle('');setCalendarKind('holiday')}
+        await loadCalendar(month)
+      })
+  }
   async function saveAttendanceSettings(e:FormEvent) {
     e.preventDefault()
     if(!settings)return
@@ -2071,7 +2079,7 @@ function AdminSettingsPage() {
             {editingCalendar&&<button className="secondary-btn" type="button" onClick={()=>{setEditingCalendar(null);setCalendarTitle('');setCalendarKind('holiday')}}>Cancel edit</button>}
           </form>
           <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date</th><th>Title</th><th>Day classification</th><th>Source</th><th>Manage</th></tr></thead><tbody>
-            {calendarRows.map(row=><tr key={row.calendar_date}><td>{row.calendar_date}</td><td>{row.title}</td><td>{row.day_type.replace(/_/g,' ')}</td><td>{row.source.replace(/_/g,' ')}</td><td>{row.source==='manual'&&row.calendar_date>=todayIso?<button className="small-btn" type="button" onClick={()=>{setEditingCalendar(row);setCalendarDate(row.calendar_date);setCalendarTitle(row.title);setCalendarKind(row.day_type)}}>Edit</button>:'—'}</td></tr>)}
+            {calendarRows.map(row=><tr key={row.calendar_date}><td>{row.calendar_date}</td><td>{row.title}</td><td>{row.day_type.replace(/_/g,' ')}</td><td>{row.source.replace(/_/g,' ')}</td><td>{row.source==='manual'&&row.calendar_date>=todayIso?<div className="settings-calendar-actions"><button className="small-btn" type="button" onClick={()=>{setEditingCalendar(row);setCalendarDate(row.calendar_date);setCalendarTitle(row.title);setCalendarKind(row.day_type)}}>Edit</button><button className="text-btn danger" type="button" onClick={()=>removeCalendarDay(row)}>Remove</button></div>:'—'}</td></tr>)}
             {!calendarRows.length&&<tr><td colSpan={5} className="empty-cell">No explicit calendar overrides for this month.</td></tr>}
           </tbody></table></div>
         </div>
