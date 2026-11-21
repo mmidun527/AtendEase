@@ -1076,7 +1076,6 @@ def employee_profile(
         work_date = start_date + timedelta(days=offset)
         summary = employee_day_summary(
             db, employee, work_date,
-            settings_override=settings,
             events_override=events,
         )
         history.append({
@@ -1835,8 +1834,8 @@ def admin_overview(db: Session = Depends(get_db), admin=Depends(require_admin)):
         models.Department.is_active.is_(True)
     ).count()
 
-    # The company calendar treats explicitly entered dates as non-working;
-    # otherwise, the existing attendance service treats a date as a workday.
+    # Explicit calendar entries can represent either non-working dates or
+    # a special working-day override; unmarked dates remain scheduled workdays.
     calendar_start = work_date - timedelta(days=45)
     calendar_rows = db.query(AttendanceCalendarDay).filter(
         AttendanceCalendarDay.calendar_date >= calendar_start,
@@ -1878,7 +1877,7 @@ def admin_overview(db: Session = Depends(get_db), admin=Depends(require_admin)):
             return {
                 "calendar_day_type": entry.day_type,
                 "calendar_title": entry.title,
-                "is_scheduled_workday": False,
+                "is_scheduled_workday": entry.day_type == "working_day",
             }
         return {
             "calendar_day_type": "working_day",
@@ -2835,7 +2834,13 @@ def account_profile(db: Session = Depends(get_db), user=Depends(require_admin)):
 
 @app.get("/api/terminal/config")
 def terminal_config(db: Session = Depends(get_db), user=Depends(get_current_admin)):
-    cfg = settings_for_date(db, india_today(), user.company_id) or models.AttendanceSettings(company_id=user.company_id)
+    company_id = getattr(user, "company_id", None)
+    if company_id is None:
+        # Compatibility for internal callers/tests without an authenticated
+        # company context. Real requests always carry the tenant identifier.
+        cfg = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    else:
+        cfg = settings_for_date(db, india_today(), company_id) or models.AttendanceSettings(company_id=company_id)
     return {
         "face_stability_seconds": cfg.face_stability_seconds,
         "recognition_consistent_frames": cfg.recognition_consistent_frames,
@@ -2948,7 +2953,7 @@ def create_testing_punches_bulk(payload: TestingPunchBulkPayload, db: Session = 
     _audit(db, user.username, "testing.punches_bulk_created", "employee", str(employee.id), "Bulk test vector imported", {"count": len(records)})
     db.commit()
     from .session_service import get_or_reconcile_session
-    settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    settings = settings_for_date(db, attendance_work_date(db, now_ist_naive()), employee.company_id) or models.AttendanceSettings(company_id=employee.company_id)
     get_or_reconcile_session(db, employee, settings, now_ist_naive())
     db.commit()
     return {"created_count": len(records), "message": f"Created {len(records)} testing punches."}
@@ -2984,7 +2989,7 @@ def delete_testing_punch(
            "Temporary testing punch removed", before)
     db.commit()
     if employee:
-        settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+        settings = settings_for_date(db, attendance_work_date(db, now_ist_naive()), employee.company_id) or models.AttendanceSettings(company_id=employee.company_id)
         from .session_service import get_or_reconcile_session
         get_or_reconcile_session(db, employee, settings, now_ist_naive())
         db.commit()
@@ -3299,7 +3304,9 @@ def correct_attendance_event(
     db.commit()
     employee = db.get(models.Employee, event.employee_id)
     if employee:
-        settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+        settings = settings_for_date(
+            db, attendance_work_date(db, now_ist_naive()), employee.company_id
+        ) or models.AttendanceSettings(company_id=employee.company_id)
         from .session_service import get_or_reconcile_session
         get_or_reconcile_session(db, employee, settings, now_ist_naive())
         db.commit()
