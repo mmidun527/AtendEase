@@ -6,7 +6,7 @@ import {
   Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle,
   Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft
 } from 'lucide-react'
-import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, type Employee, type EmployeeStatistics, type EmployeeDepartmentHistory, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData, configurationApi, type CompanySettings, type ManagedAccount, type ShiftRule, type ShiftAssignment, type WeeklyScheduleDay, type AnnualHoliday, type CalendarPreviewEntry } from './api'
+import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, type Employee, type EmployeeStatistics, type EmployeeDepartmentHistory, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
 import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
 import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyReportUtils.js'
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
@@ -1717,481 +1717,99 @@ function SessionReviewPage() {
 }
 
 function AdminSettingsPage() {
-  const weekdayNames=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']
   const today=new Date()
-  const todayIso=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-')
-  const [tab,setTab]=useState<'company'|'shifts'|'calendar'|'attendance'|'accounts'>('company')
-  const [busy,setBusy]=useState(false)
-  const [loading,setLoading]=useState(true)
+  const [month,setMonth]=useState(`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}`)
+  const [days,setDays]=useState<CalendarEntry[]>([])
+  const [audit,setAudit]=useState<AuditEntry[]>([])
+  const [day,setDay]=useState('')
+  const [title,setTitle]=useState('')
+  const [kind,setKind]=useState('holiday')
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
-  const [company,setCompany]=useState<CompanySettings|null>(null)
-  const [companyName,setCompanyName]=useState('')
-  const [accounts,setAccounts]=useState<ManagedAccount[]>([])
-  const [shifts,setShifts]=useState<ShiftRule[]>([])
-  const [assignments,setAssignments]=useState<ShiftAssignment[]>([])
-  const [employees,setEmployees]=useState<Employee[]>([])
-  const [departments,setDepartments]=useState<Department[]>([])
-  const [weekly,setWeekly]=useState<WeeklyScheduleDay[]>(weekdayNames.map((_,weekday)=>({weekday,day_type:'working_day'})))
-  const [annualHolidays,setAnnualHolidays]=useState<AnnualHoliday[]>([])
-  const [calendarRows,setCalendarRows]=useState<CalendarPreviewEntry[]>([])
-  const [month,setMonth]=useState(todayIso.slice(0,7))
-  const [settings,setSettings]=useState<AttendanceSettings|null>(null)
-  const [settingsEffectiveFrom,setSettingsEffectiveFrom]=useState(todayIso)
-  const [revisions,setRevisions]=useState<{id:number;effective_from:string;created_by:string}[]>([])
-  const [username,setUsername]=useState('')
-  const [currentPassword,setCurrentPassword]=useState('')
+  const [loading,setLoading]=useState(false)
+  const [rules,setRules]=useState<AttendanceSettings|null>(null)
+  const [ruleNotice,setRuleNotice]=useState('')
+  const [newCompany,setNewCompany]=useState('Current company')
+  const [newUsername,setNewUsername]=useState('')
   const [newPassword,setNewPassword]=useState('')
-  const [confirmNewPassword,setConfirmNewPassword]=useState('')
-  const [registerUsername,setRegisterUsername]=useState('')
-  const [registerPassword,setRegisterPassword]=useState('')
-  const [confirmRegisterPassword,setConfirmRegisterPassword]=useState('')
-  const [registerRole,setRegisterRole]=useState<'admin'|'terminal'>('terminal')
-  const [shiftName,setShiftName]=useState('')
-  const [shiftHours,setShiftHours]=useState(8)
-  const [shiftStart,setShiftStart]=useState('09:00')
-  const [shiftEnd,setShiftEnd]=useState('18:00')
-  const [shiftGrace,setShiftGrace]=useState(0)
-  const [shiftDefault,setShiftDefault]=useState(false)
-  const [shiftActive,setShiftActive]=useState(true)
-  const [editingShift,setEditingShift]=useState<number|null>(null)
-  const [selectedShift,setSelectedShift]=useState('')
-  const [selectedEmployees,setSelectedEmployees]=useState<number[]>([])
-  const [assignDepartment,setAssignDepartment]=useState('')
-  const [assignmentEffectiveFrom,setAssignmentEffectiveFrom]=useState(todayIso)
-  const [assignmentReason,setAssignmentReason]=useState('Shift assignment')
-  const [scheduleEffectiveFrom,setScheduleEffectiveFrom]=useState(todayIso)
-  const [weeklyPreviewOpen,setWeeklyPreviewOpen]=useState(false)
-  const [holidayTitle,setHolidayTitle]=useState('')
-  const [holidayMonth,setHolidayMonth]=useState('1')
-  const [holidayDay,setHolidayDay]=useState('1')
-  const [holidayEffectiveFrom,setHolidayEffectiveFrom]=useState(todayIso)
-  const [editingHoliday,setEditingHoliday]=useState<AnnualHoliday|null>(null)
-  const [calendarDate,setCalendarDate]=useState(todayIso)
-  const [calendarTitle,setCalendarTitle]=useState('')
-  const [calendarKind,setCalendarKind]=useState('holiday')
-  const [editingCalendar,setEditingCalendar]=useState<CalendarPreviewEntry|null>(null)
-
-  async function loadAll() {
+  const [newRole,setNewRole]=useState<'admin'|'terminal'>('terminal')
+  const [accountNotice,setAccountNotice]=useState('')
+  const [removeCalendarEntry,setRemoveCalendarEntry]=useState<CalendarEntry|null>(null)
+  const [year,monthNum]=month.split('-').map(Number)
+  async function load() {
     setLoading(true);setError('')
-    try {
-      const [co,ac,sh,as,ws,hs,st,rev,emp,dep,cal] = await Promise.all([
-        configurationApi.company(),configurationApi.accounts(),configurationApi.shifts(),
-        configurationApi.shiftAssignments(),configurationApi.weeklySchedule(),
-        configurationApi.annualHolidays(),settingsApi.get(),configurationApi.settingsRevisions(),
-        api.employees({includeInactive:true}),api.departments(),
-        configurationApi.calendarPreview(Number(month.slice(0,4)),Number(month.slice(5,7))),
-      ])
-      setCompany(co);setCompanyName(co.name);setAccounts(ac);setShifts(sh);setAssignments(as)
-      setWeekly(ws.schedule);setAnnualHolidays(hs);setSettings(st);setSettingsEffectiveFrom(st.effective_from||todayIso)
-      setRevisions(rev);setEmployees(emp);setDepartments(dep);setCalendarRows(cal)
-      const current=ac.find(item=>item.is_current)
-      setUsername(current?.username||sessionStorage.getItem('attendease_admin_username')||'')
-      if(!selectedShift&&sh.length)setSelectedShift(String(sh.find(item=>item.is_active)?.id||sh[0].id))
-    } catch(e) {
-      setError(e instanceof Error?e.message:'Could not load settings data')
-    } finally {setLoading(false)}
+    try {const [c,a,r]=await Promise.all([adminApi.calendar(year,monthNum),adminApi.audit(),settingsApi.get()]);setDays(c);setAudit(a);setRules(r)}
+    catch(e){setError(e instanceof Error?e.message:'Could not load admin data')}
+    finally{setLoading(false)}
   }
-  async function loadCalendar(nextMonth=month) {
-    try {
-      const rows=await configurationApi.calendarPreview(Number(nextMonth.slice(0,4)),Number(nextMonth.slice(5,7)))
-      setCalendarRows(rows)
-    } catch(e) {setError(e instanceof Error?e.message:'Could not load company calendar')}
+  useEffect(()=>{load()},[month])
+  async function addDay(e:FormEvent) {
+    e.preventDefault();setError('');setNotice('')
+    try {await adminApi.addCalendar({calendar_date:day,title,day_type:kind});setTitle('');setNotice('Calendar date saved.');await load()}
+    catch(e){setError(e instanceof Error?e.message:'Could not save date')}
   }
-  useEffect(()=>{void loadAll()},[])
-  useEffect(()=>{void loadCalendar(month)},[month])
-
-  function runAction(action:()=>Promise<unknown>,success:string,after?:()=>Promise<void>) {
-    setBusy(true);setError('');setNotice('')
-    action().then(async()=>{setNotice(success);if(after)await after()})
-      .catch(e=>setError(e instanceof Error?e.message:'The settings change could not be saved'))
-      .finally(()=>setBusy(false))
+  async function removeDay(id:number) {
+    const entry=days.find(x=>x.id===id)
+    if(entry)setRemoveCalendarEntry(entry)
   }
-  async function saveCompany(e:FormEvent) {
-    e.preventDefault()
-    if(!companyName.trim()){setError('Company name is required.');return}
-    runAction(()=>configurationApi.saveCompany(companyName.trim()),'Company settings saved.',loadAll)
+  async function confirmRemoveDay(){
+    if(!removeCalendarEntry)return
+    try{await adminApi.deleteCalendar(removeCalendarEntry.id);setRemoveCalendarEntry(null);setNotice('Calendar entry removed.');await load()}
+    catch(e){setError(e instanceof Error?e.message:'Could not remove date')}
   }
-  async function saveOwnUsername(e:FormEvent) {
-    e.preventDefault()
-    if(username.trim().length<3){setError('Username must contain at least 3 characters.');return}
-    runAction(()=>configurationApi.renameOwnAccount(username.trim()),'Username updated. Sign out and sign in again using the new username.',async()=>{await loadAll()})
-  }
-  async function saveOwnPassword(e:FormEvent) {
-    e.preventDefault()
-    if(newPassword.length<12){setError('New password must contain at least 12 characters.');return}
-    if(newPassword!==confirmNewPassword){setError('New password and confirmation do not match.');return}
-    if(!window.confirm('Change the password for your administrator account?'))return
-    runAction(()=>configurationApi.changePassword(currentPassword,newPassword),'Password changed. Sign out and sign in again.',async()=>{setCurrentPassword('');setNewPassword('');setConfirmNewPassword('')})
-  }
-  async function createAccount(e:FormEvent) {
-    e.preventDefault()
-    if(registerPassword.length<12){setError('Password must contain at least 12 characters.');return}
-    if(registerPassword!==confirmRegisterPassword){setError('Password and confirmation do not match.');return}
-    setBusy(true);setError('');setNotice('')
-    try {
-      await authApi.register({company_name:company?.name||'Current company',username:registerUsername.trim(),role:registerRole,password:registerPassword})
-      setNotice('Company account created.');setRegisterUsername('');setRegisterPassword('');setConfirmRegisterPassword('')
-      setAccounts(await configurationApi.accounts())
-    } catch(e) {setError(e instanceof Error?e.message:'Could not create account')}
-    finally {setBusy(false)}
-  }
-  async function toggleAccount(account:ManagedAccount) {
-    const next=!account.is_active
-    if(!window.confirm((next?'Reactivate':'Deactivate')+' account '+account.username+'?'))return
-    runAction(()=>configurationApi.setAccountActive(account.id,next),'Account status updated.',async()=>setAccounts(await configurationApi.accounts()))
-  }
-  function resetShiftForm() {
-    setEditingShift(null);setShiftName('');setShiftHours(8);setShiftStart('09:00');setShiftEnd('18:00')
-    setShiftGrace(0);setShiftDefault(false);setShiftActive(true)
-  }
-  function editShift(shift:ShiftRule) {
-    setEditingShift(shift.id);setShiftName(shift.name);setShiftHours(shift.required_hours)
-    setShiftStart(shift.start_time||'');setShiftEnd(shift.end_time||'');setShiftGrace(shift.grace_period_minutes)
-    setShiftDefault(shift.is_default);setShiftActive(shift.is_active)
-  }
-  async function saveShift(e:FormEvent) {
-    e.preventDefault()
-    if(!shiftName.trim()){setError('Shift name is required.');return}
-    if(Boolean(shiftStart)!==Boolean(shiftEnd)){setError('Enter both shift start and end time, or leave both blank.');return}
-    const payload={name:shiftName.trim(),required_hours:shiftHours,start_time:shiftStart||null,end_time:shiftEnd||null,
-      applies_from:shiftStart||null,grace_period_minutes:shiftGrace,is_default:shiftDefault,is_active:shiftActive}
-    runAction(()=>editingShift!==null
-      ?configurationApi.updateShift(editingShift,payload)
-      :configurationApi.createShift(payload as Omit<ShiftRule,'id'|'assigned_employee_count'>),
-      editingShift!==null?'Shift updated. Existing assignment snapshots are unchanged.':'Shift created.',
-      async()=>{resetShiftForm();setShifts(await configurationApi.shifts());setAssignments(await configurationApi.shiftAssignments())})
-  }
-  function toggleEmployee(id:number,checked:boolean) {
-    setSelectedEmployees(current=>checked?[...current,id]:current.filter(value=>value!==id))
-  }
-  async function assignShift(e:FormEvent) {
-    e.preventDefault()
-    const shiftId=Number(selectedShift)
-    if(!shiftId){setError('Choose a shift to assign.');return}
-    if(!assignDepartment&&!selectedEmployees.length){setError('Select a department or at least one employee.');return}
-    runAction(()=>configurationApi.assignShift(shiftId,{
-      employee_ids:selectedEmployees,department_id:assignDepartment?Number(assignDepartment):null,
-      effective_from:assignmentEffectiveFrom,reason:assignmentReason.trim(),
-    }),'Shift assignment saved.',async()=>{setAssignments(await configurationApi.shiftAssignments());setSelectedEmployees([]);setAssignDepartment('')})
-  }
-  async function saveWeekly(e:FormEvent) {
-    e.preventDefault()
-    setWeeklyPreviewOpen(true)
-  }
-  function applyWeeklySchedule() {
-    runAction(()=>configurationApi.saveWeeklySchedule(weekly,scheduleEffectiveFrom),
-      'Recurring weekly schedule updated. Future calendar dates were generated; past calendar entries were preserved.',
-      async()=>{setWeeklyPreviewOpen(false);setWeekly((await configurationApi.weeklySchedule()).schedule);await loadCalendar(month)})
-  }
-  async function addHoliday(e:FormEvent) {
-    e.preventDefault()
-    const payload={month:Number(holidayMonth),day:Number(holidayDay),title:holidayTitle.trim(),effective_from:holidayEffectiveFrom}
-    if(!payload.title){setError('Holiday name is required.');return}
-    runAction(()=>editingHoliday
-      ?configurationApi.updateAnnualHoliday(editingHoliday.id,{...payload,is_active:true})
-      :configurationApi.createAnnualHoliday(payload),
-      editingHoliday?'Recurring holiday updated.':'Recurring annual holiday created.',
-      async()=>{setAnnualHolidays(await configurationApi.annualHolidays());setEditingHoliday(null);setHolidayTitle('');await loadCalendar(month)})
-  }
-  function editHoliday(row:AnnualHoliday) {
-    setEditingHoliday(row);setHolidayTitle(row.title);setHolidayMonth(String(row.month))
-    setHolidayDay(String(row.day));setHolidayEffectiveFrom(row.effective_from)
-  }
-  async function deactivateHoliday(row:AnnualHoliday) {
-    if(!window.confirm('Deactivate recurring holiday '+row.title+'? Future generated dates will be removed; past dates remain.'))return
-    runAction(()=>configurationApi.deactivateAnnualHoliday(row.id),'Recurring holiday deactivated.',
-      async()=>{setAnnualHolidays(await configurationApi.annualHolidays());await loadCalendar(month)})
-  }
-  async function addCalendarDay(e:FormEvent) {
-    e.preventDefault()
-    if(!calendarDate||!calendarTitle.trim()){setError('Choose a date and enter a title.');return}
-    const payload={calendar_date:calendarDate,title:calendarTitle.trim(),day_type:calendarKind}
-    runAction(()=>editingCalendar
-      ?configurationApi.editManualCalendar(editingCalendar.id,payload)
-      :adminApi.addCalendar(payload),
-      editingCalendar?'Calendar entry updated.':'Calendar entry added.',
-      async()=>{setEditingCalendar(null);setCalendarTitle('');await loadCalendar(month)})
-  }
-  async function removeCalendarDay(row:CalendarPreviewEntry) {
-    if(!window.confirm('Remove the future calendar override "'+row.title+'" on '+row.calendar_date+'?'))return
-    runAction(()=>adminApi.deleteCalendar(row.id),'Calendar override removed.',
-      async()=>{
-        if(editingCalendar?.id===row.id){setEditingCalendar(null);setCalendarTitle('');setCalendarKind('holiday')}
-        await loadCalendar(month)
-      })
-  }
-  async function saveAttendanceSettings(e:FormEvent) {
-    e.preventDefault()
-    if(!settings)return
-    if(settings.night_window_start>=settings.night_window_end){setError('Night window end must be later than its start.');return}
-    const payload={...settings,effective_from:settingsEffectiveFrom}
-    runAction(()=>settingsApi.save(payload),'Attendance configuration saved for '+settingsEffectiveFrom+'.',
-      async()=>{setSettings(await settingsApi.get());setRevisions(await configurationApi.settingsRevisions())})
-  }
-  function changeMonth(value:string) {setMonth(value)}
-  const [calYear,calMonth]=month.split('-').map(Number)
-  const daysInMonth=new Date(calYear,calMonth,0).getDate()
-  const calendarOffset=(new Date(calYear,calMonth-1,1).getDay()+6)%7
-  const calendarByDate=new Map(calendarRows.map(row=>[row.calendar_date,row]))
-  const calendarCells=[
-    ...Array.from({length:calendarOffset},(_,index)=>({key:'blank-'+index,blank:true as const})),
-    ...Array.from({length:daysInMonth},(_,index)=>({key:String(index+1),blank:false as const,day:index+1}))
-  ]
-  const selectedShiftRow=shifts.find(row=>String(row.id)===selectedShift)
-  const scheduleStartDate=new Date(scheduleEffectiveFrom+'T00:00:00')
-  const schedulePreviewEnd=new Date(scheduleStartDate)
-  schedulePreviewEnd.setDate(schedulePreviewEnd.getDate()+730)
-  const formatLocalDate=(value:Date)=>[value.getFullYear(),String(value.getMonth()+1).padStart(2,'0'),String(value.getDate()).padStart(2,'0')].join('-')
-  const schedulePreviewThrough=formatLocalDate(schedulePreviewEnd)
-  const weeklyOffWeekdays=new Set(weekly.filter(row=>row.day_type==='weekly_off').map(row=>row.weekday))
-  const weeklyOffPreviewDates:string[]=[]
-  if(!Number.isNaN(scheduleStartDate.getTime())){
-    const previewDate=new Date(scheduleStartDate)
-    while(previewDate<=schedulePreviewEnd){
-      if(weeklyOffWeekdays.has((previewDate.getDay()+6)%7))weeklyOffPreviewDates.push(formatLocalDate(previewDate))
-      previewDate.setDate(previewDate.getDate()+1)
-    }
-  }
-  const weeklyOffNames=weekdayNames.filter((_,weekday)=>weeklyOffWeekdays.has(weekday))
-  const assignedEmployeeIds=new Set(assignments.filter(row=>row.shift_id===Number(selectedShift)).map(row=>row.employee_id))
-
-  if(loading)return <section className="settings-page"><div className="page-heading"><div><div className="eyebrow">WORKSPACE CONFIGURATION</div><h1>Settings</h1><p>Manage your company, shifts, calendar, attendance policies and accounts.</p></div></div><div className="panel settings-loading">Loading company settings…</div></section>
-
-  return <section className="settings-page">
-    <div className="page-heading settings-page-heading">
-      <div><div className="eyebrow">WORKSPACE CONFIGURATION</div><h1>Settings</h1><p>Manage company operations and attendance rules from one place.</p></div>
-      <button className="secondary-btn" onClick={()=>void loadAll()} disabled={busy}><RefreshCw size={15}/> Refresh settings</button>
+  async function saveRules(e:FormEvent){e.preventDefault();if(!rules)return;setError('');setRuleNotice('');try{const saved=await settingsApi.save(rules);setRules(saved);setRuleNotice('Attendance and overtime settings saved.')}catch(e){setError(e instanceof Error?e.message:'Could not save rules')}}
+  async function createAccount(e:FormEvent){e.preventDefault();setAccountNotice('');try{await authApi.register({company_name:newCompany,username:newUsername,role:newRole,password:newPassword});setAccountNotice('Account created successfully.');setNewUsername('');setNewPassword('')}catch(e){setError(e instanceof Error?e.message:'Could not create account')}}
+  return <section>
+    <div className="page-heading"><div><div className="eyebrow">ADMINISTRATION</div><h1>Calendar & audit trail</h1><p>Maintain company closed days and review administrator actions.</p></div><input className="date-input" type="month" value={month} onChange={e=>setMonth(e.target.value)}/></div>
+    {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
+    <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Attendance & overtime rules</h2><p>Changes apply to future calculations and report refreshes.</p></div></div>
+      {rules&&<form className="calendar-form" onSubmit={saveRules}>
+        <label>Standard shift hours<input type="number" min="1" max="24" value={rules.standard_required_hours} onChange={e=>setRules({...rules,standard_required_hours:Number(e.target.value)})}/></label>
+        <label>Night shift hours<input type="number" min="1" max="24" value={rules.night_required_hours} onChange={e=>setRules({...rules,night_required_hours:Number(e.target.value)})}/></label>
+        <label>Night window starts<input type="time" value={rules.night_window_start} onChange={e=>setRules({...rules,night_window_start:e.target.value})}/></label>
+        <label>Night window ends<input type="time" value={rules.night_window_end} onChange={e=>setRules({...rules,night_window_end:e.target.value})}/></label>
+        <label>Minimum extra minutes for OT<input type="number" min="0" max="600" value={rules.ot_minimum_minutes} onChange={e=>setRules({...rules,ot_minimum_minutes:Number(e.target.value)})}/></label>
+        <label>Half-hour OT threshold (minutes)<input type="number" min="0" max="59" value={rules.ot_half_hour_threshold} onChange={e=>setRules({...rules,ot_half_hour_threshold:Number(e.target.value)})}/></label>
+        <label>Attendance day starts at<input type="time" value={rules.attendance_day_start} onChange={e=>setRules({...rules,attendance_day_start:e.target.value})}/><small>Punches before this time belong to the previous attendance date.</small></label>
+        <label>Open session review threshold (hours)<input type="number" min="1" max="72" value={rules.max_open_session_hours} onChange={e=>setRules({...rules,max_open_session_hours:Number(e.target.value)})}/><small>Default 20 hours. Older open sessions require Admin review.</small></label>
+        <label>Minimum gap between punches (minutes)<input type="number" min="0" max="60" value={rules.punch_cooldown_minutes} onChange={e=>setRules({...rules,punch_cooldown_minutes:Number(e.target.value)})}/><small>Default 2 minutes, applied per employee.</small></label>
+        <label>Face stability confirmation (seconds)<input type="number" min="1" max="10" value={rules.face_stability_seconds} onChange={e=>setRules({...rules,face_stability_seconds:Number(e.target.value)})}/></label>
+        <label>Consecutive consistent recognition frames<input type="number" min="2" max="10" value={rules.recognition_consistent_frames} onChange={e=>setRules({...rules,recognition_consistent_frames:Number(e.target.value)})}/></label>
+        <label>Face disappearance before re-arm (seconds)<input type="number" min="1" max="15" value={rules.face_rearm_seconds} onChange={e=>setRules({...rules,face_rearm_seconds:Number(e.target.value)})}/><small>Terminal waits until the camera area is empty before another scan cycle.</small></label>
+        <label className="check-label"><input type="checkbox" checked={rules.night_window_enabled} onChange={e=>setRules({...rules,night_window_enabled:e.target.checked})}/> Enable night-window qualification</label>
+        <label className="check-label manual-scan-setting"><input type="checkbox" checked={rules.manual_scan_button_enabled} onChange={e=>setRules({...rules,manual_scan_button_enabled:e.target.checked})}/> Require manual Scan button on Face Terminal</label>
+        <p className="field-hint">Enabled by default: the camera preview stays on, but attendance recognition starts only after the employee taps Scan. Turn this off to restore automatic walk-up punching.</p>
+        <button className="primary-btn">Save rules</button>
+      </form>}{ruleNotice&&<div className="report-notice">{ruleNotice}</div>}
+      <p className="attendance-disclaimer">OT calculation: extra time below the minimum is zero; complete hours are counted and the configured remaining-minute threshold adds 0.5 hour.</p>
     </div>
-    {error&&<div className="inline-error"><AlertCircle size={15}/>{error}</div>}
-    {notice&&<div className="report-notice"><CheckCircle2 size={15}/>{notice}</div>}
-    <div className="settings-intro"><div className="settings-intro-icon"><Settings size={20}/></div><div><strong>{company?.name||'Company workspace'}</strong><span>Settings are private to this company. Attendance changes use effective dates to protect historical calculations.</span></div></div>
-    <div className="settings-tabs" role="tablist">
-      <button type="button" className={tab==='company'?'active':''} onClick={()=>setTab('company')}><Building2 size={15}/> Company</button>
-      <button type="button" className={tab==='shifts'?'active':''} onClick={()=>setTab('shifts')}><Clock3 size={15}/> Shifts</button>
-      <button type="button" className={tab==='calendar'?'active':''} onClick={()=>setTab('calendar')}><CalendarDays size={15}/> Working calendar</button>
-      <button type="button" className={tab==='attendance'?'active':''} onClick={()=>setTab('attendance')}><Settings size={15}/> Attendance</button>
-      <button type="button" className={tab==='accounts'?'active':''} onClick={()=>setTab('accounts')}><Users size={15}/> Accounts</button>
+    <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Register account</h2><p>Create another company Admin or a restricted Terminal login.</p></div></div>
+      <form className="calendar-form" onSubmit={createAccount}><label>Username<input value={newUsername} onChange={e=>setNewUsername(e.target.value)} minLength={3} required/></label><label>Role<select value={newRole} onChange={e=>setNewRole(e.target.value as 'admin'|'terminal')}><option value="admin">Admin</option><option value="terminal">Terminal</option></select></label><label>Password<input type="password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} minLength={12} required/></label><button className="primary-btn">Create account</button></form>{accountNotice&&<div className="report-notice">{accountNotice}</div>}
     </div>
-
-    {tab==='company'&&<div className="settings-section-grid">
-      <div className="panel settings-panel">
-        <div className="panel-heading"><div><h2>Company profile</h2><p>Update the name shown across the company workspace.</p></div></div>
-        <form className="settings-form" onSubmit={saveCompany}>
-          <label>Company name<input value={companyName} onChange={e=>setCompanyName(e.target.value)} required minLength={2} maxLength={160}/></label>
-          <div className="settings-readonly-grid"><div><span>Workspace ID</span><strong>{company?.id??'—'}</strong></div><div><span>Workspace status</span><strong>{company?.is_active?'Active':'Inactive'}</strong></div><div><span>Created</span><strong>{company?.created_at?.slice(0,10)||'—'}</strong></div></div>
-          <button className="primary-btn" disabled={busy||!companyName.trim()}><CheckCircle2 size={15}/> Save company settings</button>
-        </form>
-      </div>
-      <div className="panel settings-panel">
-        <div className="panel-heading"><div><h2>Configuration overview</h2><p>Current setup for your workspace.</p></div></div>
-        <div className="settings-summary-list">
-          <div><span>Configured shifts</span><strong>{shifts.length}</strong></div>
-          <div><span>Active employees</span><strong>{employees.filter(row=>row.is_active).length}</strong></div>
-          <div><span>Departments</span><strong>{departments.filter(row=>row.is_active).length}</strong></div>
-          <div><span>Company accounts</span><strong>{accounts.length}</strong></div>
-          <div><span>Recurring holidays</span><strong>{annualHolidays.filter(row=>row.is_active).length}</strong></div>
-        </div>
-      </div>
-      <div className="panel settings-panel settings-wide">
-        <div className="panel-heading"><div><h2>How settings affect attendance</h2><p>Configuration updates are designed to preserve existing employee records.</p></div></div>
-        <div className="settings-notes-grid">
-          <div><strong>Shift assignments</strong><p>Employee shift assignments use effective dates and retain snapshots of the assigned rules for previous periods.</p></div>
-          <div><strong>Company calendar</strong><p>Attendance continues to read the explicit company calendar. Weekly schedule changes materialize future dates and do not rewrite past calendar entries.</p></div>
-          <div><strong>Attendance rules</strong><p>Each attendance calculation uses the settings revision active on the employee's attendance work date.</p></div>
-        </div>
-      </div>
-    </div>}
-
-    {tab==='shifts'&&<div className="settings-section-grid">
-      <div className="panel settings-panel">
-        <div className="panel-heading"><div><h2>{editingShift===null?'Create shift':'Edit shift'}</h2><p>Define standard or overnight shift rules for your employees.</p></div>{editingShift!==null&&<button className="text-action" type="button" onClick={resetShiftForm}>Cancel edit</button>}</div>
-        <form className="settings-form" onSubmit={saveShift}>
-          <label>Shift name<input value={shiftName} onChange={e=>setShiftName(e.target.value)} required maxLength={100} placeholder="e.g. General shift"/></label>
-          <div className="settings-input-row">
-            <label>Start time<input type="time" value={shiftStart} onChange={e=>setShiftStart(e.target.value)}/></label>
-            <label>End time<input type="time" value={shiftEnd} onChange={e=>setShiftEnd(e.target.value)}/></label>
-          </div>
-          <div className="settings-input-row">
-            <label>Required hours<input type="number" min="1" max="24" value={shiftHours} onChange={e=>setShiftHours(Number(e.target.value))}/></label>
-            <label>Grace period (minutes)<input type="number" min="0" max="180" value={shiftGrace} onChange={e=>setShiftGrace(Number(e.target.value))}/></label>
-          </div>
-          <label className="settings-checkbox"><input type="checkbox" checked={shiftDefault} onChange={e=>setShiftDefault(e.target.checked)}/> Use as company default shift</label>
-          {editingShift!==null&&<label className="settings-checkbox"><input type="checkbox" checked={shiftActive} onChange={e=>setShiftActive(e.target.checked)}/> Shift is active and available for new assignments</label>}
-          {shiftStart&&shiftEnd&&shiftEnd<=shiftStart&&<div className="settings-hint">Overnight shift · End time falls on the following day.</div>}
-          <p className="settings-hint">Shift time and grace values are stored with assignment history. Required hours feed the existing canonical attendance summary. Updating a shift does not silently alter old employee assignments.</p>
-          <button className="primary-btn" disabled={busy||!shiftName.trim()}>{busy?'Saving…':editingShift===null?'Create shift':'Save shift changes'}</button>
-        </form>
-      </div>
-      <div className="panel settings-panel">
-        <div className="panel-heading"><div><h2>Shift directory</h2><p>{shifts.length} configured shift rules.</p></div></div>
-        <div className="settings-shift-list">
-          {shifts.map(row=><div className="settings-shift-row" key={row.id}>
-            <div className="settings-shift-time"><strong>{row.start_time||'—'} – {row.end_time||'—'}</strong><span>{row.start_time&&row.end_time&&row.end_time<=row.start_time?'Overnight':'Shift window'}</span></div>
-            <div className="settings-shift-detail"><strong>{row.name}{row.is_default&&<em>Default</em>}</strong><span>{row.required_hours} required hours · {row.grace_period_minutes} min grace · {row.assigned_employee_count||0} assigned</span></div>
-            <span className={'settings-status '+(row.is_active?'on':'off')}>{row.is_active?'Active':'Inactive'}</span>
-            <button className="small-btn" type="button" onClick={()=>editShift(row)}>Edit</button>
-          </div>)}
-          {!shifts.length&&<div className="empty-cell">No shifts created yet.</div>}
-        </div>
-      </div>
-      <div className="panel settings-panel settings-wide">
-        <div className="panel-heading"><div><h2>Assign shifts</h2><p>Assign a shift to selected employees or all active employees in a department.</p></div></div>
-        <form className="settings-form" onSubmit={assignShift}>
-          <div className="settings-input-row settings-input-row-three">
-            <label>Shift<select value={selectedShift} onChange={e=>setSelectedShift(e.target.value)}><option value="">Choose shift</option>{shifts.filter(row=>row.is_active).map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
-            <label>Department (optional)<select value={assignDepartment} onChange={e=>{setAssignDepartment(e.target.value);if(e.target.value)setSelectedEmployees([])}}><option value="">Select individually</option>{departments.filter(row=>row.is_active).map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
-            <label>Effective from<input type="date" value={assignmentEffectiveFrom} min={todayIso} onChange={e=>setAssignmentEffectiveFrom(e.target.value)} required/></label>
-          </div>
-          {!assignDepartment&&<div className="settings-employee-picker">
-            {employees.filter(row=>row.is_active).map(row=><label key={row.id} className="settings-employee-option"><input type="checkbox" checked={selectedEmployees.includes(row.id)} onChange={e=>toggleEmployee(row.id,e.target.checked)}/><span><strong>{row.full_name}</strong><small>{row.employee_code} · {row.department_name||'Unassigned'}</small></span>{assignedEmployeeIds.has(row.id)&&<em>Currently assigned</em>}</label>)}
-            {!employees.some(row=>row.is_active)&&<div className="empty-cell">No active employees available.</div>}
-          </div>}
-          <label>Reason<input value={assignmentReason} onChange={e=>setAssignmentReason(e.target.value)} required minLength={3} maxLength={1000}/></label>
-          <div className="settings-form-footer"><span>{assignDepartment?'All active employees in the selected department will be assigned.':selectedEmployees.length+' employee(s) selected.'}</span><button className="primary-btn" disabled={busy||!selectedShift||(!assignDepartment&&!selectedEmployees.length)}>Apply shift assignment</button></div>
-        </form>
-        <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Employee</th><th>Department</th><th>Assigned shift</th><th>Required</th><th>Effective from</th></tr></thead><tbody>
-          {assignments.map(row=><tr key={row.employee_id}><td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td><td>{row.department_name}</td><td>{row.shift_name}</td><td>{row.required_hours?row.required_hours+' hours':'Company default'}</td><td>{row.effective_from||'—'}</td></tr>)}
-          {!assignments.length&&<tr><td colSpan={5} className="empty-cell">No employee shift assignments. Employees currently use company default attendance rules.</td></tr>}
-        </tbody></table></div>
-      </div>
-    </div>}
-
-    {tab==='calendar'&&<div className="settings-section-grid">
-      <div className="panel settings-panel settings-wide">
-        <div className="panel-heading"><div><h2>Recurring weekly schedule</h2><p>Choose which weekdays are working days and which are weekly offs.</p></div></div>
-        <form className="settings-form" onSubmit={saveWeekly}>
-          <div className="settings-weekdays">
-            {weekdayNames.map((name,weekday)=>{const item=weekly.find(row=>row.weekday===weekday);return <label key={name} className="settings-weekday-row"><span>{name}</span><select value={item?.day_type||'working_day'} onChange={e=>{setWeeklyPreviewOpen(false);setWeekly(rows=>rows.map(row=>row.weekday===weekday?{...row,day_type:e.target.value as WeeklyScheduleDay['day_type']}:row))}}><option value="working_day">Working day</option><option value="weekly_off">Weekly off</option></select></label>})}
-          </div>
-          <div className="settings-input-row">
-            <label>Schedule effective from<input type="date" min={todayIso} value={scheduleEffectiveFrom} onChange={e=>{setScheduleEffectiveFrom(e.target.value);setWeeklyPreviewOpen(false)}} required/></label>
-            <div className="settings-hint align-bottom">The rule is materialized into explicit company calendar records for the next two years. Existing manual holidays and special working days take precedence.</div>
-          </div>
-          <button className="primary-btn" type="submit" disabled={busy}>Preview schedule changes</button>
-          {weeklyPreviewOpen&&<div className="settings-weekly-preview">
-            <div><strong>Schedule preview</strong><span>From {scheduleEffectiveFrom} through {schedulePreviewThrough} (two years)</span></div>
-            <p>{weeklyOffNames.length ? ('Weekly offs: '+weeklyOffNames.join(', ')+'. '+weeklyOffPreviewDates.length+' future dates will be marked as weekly off.') : 'All seven days are working days. Existing generated weekly-off entries in this future period will be removed.'}</p>
-            {weeklyOffPreviewDates.length>0&&<><small>First {Math.min(14,weeklyOffPreviewDates.length)} weekly-off dates in the preview:</small><div className="settings-weekly-preview-dates">{weeklyOffPreviewDates.slice(0,14).map(value=><span key={value}>{value}</span>)}</div></>}
-            <p className="settings-weekly-preview-note">This preview shows the recurring weekly pattern. Existing manual holidays and special working-day overrides remain in place; historical calendar records are not changed. Confirm to apply the pattern to future dates.</p>
-            <div className="settings-weekly-preview-actions"><button className="secondary-btn" type="button" onClick={()=>setWeeklyPreviewOpen(false)}>Back to edit</button><button className="primary-btn" type="button" disabled={busy} onClick={applyWeeklySchedule}>{busy?'Applying…':'Confirm and apply schedule'}</button></div>
-          </div>}
-        </form>
-      </div>
-      <div className="panel settings-panel">
-        <div className="panel-heading"><div><h2>{editingHoliday?'Edit annual holiday':'Add recurring annual holiday'}</h2><p>Repeat a holiday on the same date each year.</p></div>{editingHoliday&&<button type="button" className="text-action" onClick={()=>{setEditingHoliday(null);setHolidayTitle('')}}>Cancel</button>}</div>
-        <form className="settings-form" onSubmit={addHoliday}>
-          <label>Holiday name<input value={holidayTitle} onChange={e=>setHolidayTitle(e.target.value)} required maxLength={160}/></label>
-          <div className="settings-input-row">
-            <label>Month<select value={holidayMonth} onChange={e=>setHolidayMonth(e.target.value)}>{['January','February','March','April','May','June','July','August','September','October','November','December'].map((name,i)=><option key={name} value={i+1}>{name}</option>)}</select></label>
-            <label>Day<input type="number" min="1" max="31" value={holidayDay} onChange={e=>setHolidayDay(e.target.value)} required/></label>
-          </div>
-          <label>Effective from<input type="date" min={todayIso} value={holidayEffectiveFrom} onChange={e=>setHolidayEffectiveFrom(e.target.value)} required/></label>
-          <button className="primary-btn" disabled={busy}>{editingHoliday?'Save holiday changes':'Add recurring holiday'}</button>
-        </form>
-        <div className="settings-holiday-list">
-          {annualHolidays.map(row=><div className="settings-holiday-row" key={row.id}><span className="settings-holiday-date">{String(row.day).padStart(2,'0')}/{String(row.month).padStart(2,'0')}</span><span><strong>{row.title}</strong><small>Effective {row.effective_from}</small></span><span className={'settings-status '+(row.is_active?'on':'off')}>{row.is_active?'Active':'Inactive'}</span>{row.is_active&&<><button className="small-btn" onClick={()=>editHoliday(row)} type="button">Edit</button><button className="text-btn danger" onClick={()=>deactivateHoliday(row)} type="button">Deactivate</button></>}</div>)}
-          {!annualHolidays.length&&<div className="empty-cell">No recurring annual holidays.</div>}
-        </div>
-      </div>
-      <div className="panel settings-panel settings-wide">
-        <div className="panel-heading"><div><h2>Monthly company calendar</h2><p>Explicit calendar records drive attendance scheduling. Unmarked dates are working days until configured otherwise.</p></div><input className="date-input" type="month" value={month} onChange={e=>changeMonth(e.target.value)}/></div>
-        <div className="settings-calendar-legend"><span><i className="working"/> Working day</span><span><i className="weekly"/> Weekly off</span><span><i className="holiday"/> Holiday / closed</span><span><i className="special"/> Special working day</span></div>
-        <div className="settings-calendar-grid">
-          {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(dayName=><div className="settings-calendar-head" key={dayName}>{dayName}</div>)}
-          {calendarCells.map(cell=>{if(cell.blank)return <div className="settings-calendar-empty" key={cell.key}/>;const dateKey=calYear+'-'+String(calMonth).padStart(2,'0')+'-'+String(cell.day).padStart(2,'0');const row=calendarByDate.get(dateKey);const kind=row?.day_type||'working_day';const css=kind==='working_day'?(row?'special':'working'):kind==='weekly_off'?'weekly':'holiday';return <button type="button" key={cell.key} className={'settings-calendar-day '+css} onClick={()=>{setCalendarDate(dateKey);setCalendarTitle(row?.title||'');setCalendarKind(kind);setEditingCalendar(row?.source==='manual'?row:null)}}><strong>{cell.day}</strong>{row&&<small>{row.title}</small>}</button>})}
-        </div>
-        <div className="settings-calendar-editor">
-          <div><strong>{editingCalendar?'Edit manual calendar entry':'Add a one-day calendar override'}</strong><p>Choose a holiday, company closure, weekly off or a special working day.</p></div>
-          <form className="settings-calendar-form" onSubmit={addCalendarDay}>
-            <label>Date<input type="date" value={calendarDate} min={todayIso} onChange={e=>setCalendarDate(e.target.value)} required/></label>
-            <label>Title<input value={calendarTitle} onChange={e=>setCalendarTitle(e.target.value)} required maxLength={160} placeholder="e.g. Festival holiday"/></label>
-            <label>Day type<select value={calendarKind} onChange={e=>setCalendarKind(e.target.value)}><option value="holiday">Holiday</option><option value="weekly_off">Weekly off</option><option value="company_closed">Company closed</option><option value="working_day">Special working day</option></select></label>
-            <button className="primary-btn" disabled={busy||!calendarDate||!calendarTitle.trim()}>{editingCalendar?'Save override':'Add override'}</button>
-            {editingCalendar&&<button className="secondary-btn" type="button" onClick={()=>{setEditingCalendar(null);setCalendarTitle('');setCalendarKind('holiday')}}>Cancel edit</button>}
-          </form>
-          <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date</th><th>Title</th><th>Day classification</th><th>Source</th><th>Manage</th></tr></thead><tbody>
-            {calendarRows.map(row=><tr key={row.calendar_date}><td>{row.calendar_date}</td><td>{row.title}</td><td>{row.day_type.replace(/_/g,' ')}</td><td>{row.source.replace(/_/g,' ')}</td><td>{row.source==='manual'&&row.calendar_date>=todayIso?<div className="settings-calendar-actions"><button className="small-btn" type="button" onClick={()=>{setEditingCalendar(row);setCalendarDate(row.calendar_date);setCalendarTitle(row.title);setCalendarKind(row.day_type)}}>Edit</button><button className="text-btn danger" type="button" onClick={()=>removeCalendarDay(row)}>Remove</button></div>:'—'}</td></tr>)}
-            {!calendarRows.length&&<tr><td colSpan={5} className="empty-cell">No explicit calendar overrides for this month.</td></tr>}
-          </tbody></table></div>
-        </div>
-      </div>
-    </div>}
-
-    {tab==='attendance'&&settings&&<div className="settings-section-grid">
-      <div className="panel settings-panel settings-wide">
-        <div className="panel-heading"><div><h2>Attendance configuration</h2><p>Configure day boundaries, required hours, overtime and terminal recognition behavior.</p></div></div>
-        <form className="settings-form" onSubmit={saveAttendanceSettings}>
-          <div className="settings-effective-date"><label>Apply these settings from<input type="date" min={todayIso} value={settingsEffectiveFrom} onChange={e=>setSettingsEffectiveFrom(e.target.value)} required/></label><p>Past attendance dates keep the rule snapshot that was active at that time. A future effective date schedules the change without activating it early.</p></div>
-          <div className="settings-input-row settings-input-row-three">
-            <label>Standard required hours<input type="number" min="1" max="24" value={settings.standard_required_hours} onChange={e=>setSettings({...settings,standard_required_hours:Number(e.target.value)})}/></label>
-            <label>Night required hours<input type="number" min="1" max="24" value={settings.night_required_hours} onChange={e=>setSettings({...settings,night_required_hours:Number(e.target.value)})}/></label>
-            <label>Attendance day starts at<input type="time" value={settings.attendance_day_start} onChange={e=>setSettings({...settings,attendance_day_start:e.target.value})}/></label>
-          </div>
-          <div className="settings-input-row settings-input-row-three">
-            <label>Night window starts<input type="time" value={settings.night_window_start} onChange={e=>setSettings({...settings,night_window_start:e.target.value})}/></label>
-            <label>Night window ends<input type="time" value={settings.night_window_end} onChange={e=>setSettings({...settings,night_window_end:e.target.value})}/></label>
-            <label className="settings-checkbox"><input type="checkbox" checked={settings.night_window_enabled} onChange={e=>setSettings({...settings,night_window_enabled:e.target.checked})}/> Enable night-shift qualification</label>
-          </div>
-          <div className="settings-input-row settings-input-row-three">
-            <label>Minimum extra minutes for overtime<input type="number" min="0" max="600" value={settings.ot_minimum_minutes} onChange={e=>setSettings({...settings,ot_minimum_minutes:Number(e.target.value)})}/></label>
-            <label>Half-hour OT threshold (minutes)<input type="number" min="0" max="59" value={settings.ot_half_hour_threshold} onChange={e=>setSettings({...settings,ot_half_hour_threshold:Number(e.target.value)})}/></label>
-            <label>Open-session review threshold (hours)<input type="number" min="1" max="72" value={settings.max_open_session_hours} onChange={e=>setSettings({...settings,max_open_session_hours:Number(e.target.value)})}/></label>
-          </div>
-          <div className="settings-input-row settings-input-row-three">
-            <label>Minimum gap between punches (minutes)<input type="number" min="0" max="60" value={settings.punch_cooldown_minutes} onChange={e=>setSettings({...settings,punch_cooldown_minutes:Number(e.target.value)})}/></label>
-            <label>Face stability confirmation (seconds)<input type="number" min="1" max="10" value={settings.face_stability_seconds} onChange={e=>setSettings({...settings,face_stability_seconds:Number(e.target.value)})}/></label>
-            <label>Consistent recognition frames<input type="number" min="2" max="10" value={settings.recognition_consistent_frames} onChange={e=>setSettings({...settings,recognition_consistent_frames:Number(e.target.value)})}/></label>
-          </div>
-          <div className="settings-input-row settings-input-row-two">
-            <label>Face disappearance before re-arm (seconds)<input type="number" min="1" max="15" value={settings.face_rearm_seconds} onChange={e=>setSettings({...settings,face_rearm_seconds:Number(e.target.value)})}/></label>
-            <label className="settings-checkbox"><input type="checkbox" checked={settings.manual_scan_button_enabled} onChange={e=>setSettings({...settings,manual_scan_button_enabled:e.target.checked})}/> Require manual Scan button on Face Terminal</label>
-          </div>
-          <div className="settings-hint">Overtime and daily required minutes still flow through the existing canonical attendance service. Shift-specific required hours override the company standard for employees with an effective shift assignment.</div>
-          <button className="primary-btn" disabled={busy}>{busy?'Saving…':'Save attendance configuration'}</button>
-        </form>
-      </div>
-      <div className="panel settings-panel settings-wide">
-        <div className="panel-heading"><div><h2>Configuration history</h2><p>Effective dates recorded for this company.</p></div></div>
-        <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Effective from</th><th>Saved by</th><th>Status</th></tr></thead><tbody>
-          {revisions.map(row=><tr key={row.id}><td>{row.effective_from}</td><td>{row.created_by}</td><td><span className={'settings-status '+(row.effective_from<=todayIso?'on':'future')}>{row.effective_from<=todayIso?'Active / historical':'Scheduled'}</span></td></tr>)}
-          {!revisions.length&&<tr><td colSpan={3} className="empty-cell">No configuration revisions available.</td></tr>}
-        </tbody></table></div>
-      </div>
-    </div>}
-
-    {tab==='accounts'&&<div className="settings-section-grid">
-      <div className="panel settings-panel">
-        <div className="panel-heading"><div><h2>My administrator account</h2><p>Update your sign-in identity and password.</p></div></div>
-        <form className="settings-form" onSubmit={saveOwnUsername}>
-          <label>Username<input value={username} onChange={e=>setUsername(e.target.value)} minLength={3} maxLength={80} required/></label>
-          <button className="secondary-btn" disabled={busy}>Update username</button>
-        </form>
-        <form className="settings-form settings-password-form" onSubmit={saveOwnPassword}>
-          <label>Current password<input type="password" value={currentPassword} onChange={e=>setCurrentPassword(e.target.value)} required/></label>
-          <label>New password<input type="password" autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} minLength={12} required/><small>At least 12 characters. Existing PBKDF2 password hashing is retained.</small></label>
-          <label>Confirm new password<input type="password" autoComplete="new-password" value={confirmNewPassword} onChange={e=>setConfirmNewPassword(e.target.value)} minLength={12} required/></label>
-          <button className="primary-btn" disabled={busy||newPassword.length<12||newPassword!==confirmNewPassword}>Change password</button>
-        </form>
-      </div>
-      <div className="panel settings-panel">
-        <div className="panel-heading"><div><h2>Create company account</h2><p>Add an Admin or restricted Terminal login to this company.</p></div></div>
-        <form className="settings-form" onSubmit={createAccount}>
-          <label>Username<input value={registerUsername} onChange={e=>setRegisterUsername(e.target.value)} minLength={3} maxLength={80} required/></label>
-          <label>Role<select value={registerRole} onChange={e=>setRegisterRole(e.target.value as 'admin'|'terminal')}><option value="admin">Admin</option><option value="terminal">Terminal</option></select></label>
-          <label>Password<input type="password" autoComplete="new-password" value={registerPassword} onChange={e=>setRegisterPassword(e.target.value)} minLength={12} required/></label>
-          <label>Confirm password<input type="password" autoComplete="new-password" value={confirmRegisterPassword} onChange={e=>setConfirmRegisterPassword(e.target.value)} minLength={12} required/></label>
-          <button className="primary-btn" disabled={busy||registerPassword.length<12||registerPassword!==confirmRegisterPassword}>Create account</button>
-        </form>
-      </div>
-      <div className="panel settings-panel settings-wide">
-        <div className="panel-heading"><div><h2>Company accounts</h2><p>Manage account access within this company. At least one active Admin must remain.</p></div><span className="event-count">{accounts.length} accounts</span></div>
-        <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Username</th><th>Role</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody>
-          {accounts.map(row=><tr key={row.id}><td><strong>{row.username}</strong>{row.is_current&&<small>Signed in account</small>}</td><td><span className="settings-role">{row.role==='admin'?'Administrator':'Terminal'}</span></td><td><span className={'settings-status '+(row.is_active?'on':'off')}>{row.is_active?'Active':'Inactive'}</span></td><td>{row.created_at.slice(0,10)}</td><td>{row.is_current?'Current account':<button className="small-btn" type="button" onClick={()=>toggleAccount(row)}>{row.is_active?'Deactivate':'Reactivate'}</button>}</td></tr>)}
-          {!accounts.length&&<tr><td colSpan={5} className="empty-cell">No company accounts found.</td></tr>}
-        </tbody></table></div>
-      </div>
-    </div>}
+    <div className="panel attendance-panel">
+      <div className="panel-heading"><div><h2>Company calendar</h2><p>Calendar entries affect scheduled-day, absence and payroll-ready attendance totals. Attendance dates follow the configured day-start time in Settings. Unmarked dates are treated as scheduled workdays; weekly offs are not guessed from weekdays.</p></div></div>
+      <form className="calendar-form" onSubmit={addDay}>
+        <label>Date<input type="date" value={day} onChange={e=>setDay(e.target.value)} required/></label>
+        <label>Title<input value={title} onChange={e=>setTitle(e.target.value)} placeholder="e.g. Annual maintenance" required/></label>
+        <label>Type<select value={kind} onChange={e=>setKind(e.target.value)}><option value="holiday">Holiday</option><option value="weekly_off">Weekly off</option><option value="company_closed">Company closed</option></select></label>
+        <button className="primary-btn" disabled={!day||!title.trim()}>Add date</button>
+      </form>
+      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date</th><th>Title</th><th>Type</th><th>Created by</th><th></th></tr></thead><tbody>
+        {days.map(x=><tr key={x.id}><td>{x.calendar_date}</td><td>{x.title}</td><td>{x.day_type.replace('_',' ')}</td><td>{x.created_by}</td><td><button className="text-action danger" onClick={()=>removeDay(x.id)}>Remove</button></td></tr>)}
+        {!days.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading…':'No calendar entries for this month.'}</td></tr>}
+      </tbody></table></div>
+    </div>
+    <div className="panel attendance-panel">
+      <div className="panel-heading"><div><h2>Recent audit entries</h2><p>Changes are recorded with actor and reason.</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
+      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>When</th><th>Admin</th><th>Action</th><th>Record</th><th>Reason</th></tr></thead><tbody>
+        {audit.map(x=><tr key={x.id}><td>{x.created_at}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td>{x.reason||'—'}</td></tr>)}
+        {!audit.length&&<tr><td colSpan={5} className="empty-cell">No audit entries yet.</td></tr>}
+      </tbody></table></div>
+    </div>
+    {removeCalendarEntry&&<Modal title="Remove calendar entry?" subtitle={`${removeCalendarEntry.calendar_date} · ${removeCalendarEntry.title}`} onClose={()=>setRemoveCalendarEntry(null)}>
+      <p className="dialog-copy">This entry will be removed from the company attendance calendar. Historical punch records will not be deleted.</p>
+      <div className="form-actions"><button className="secondary-btn" onClick={()=>setRemoveCalendarEntry(null)}>Cancel</button><button className="primary-btn danger-btn" onClick={confirmRemoveDay}>Remove entry</button></div>
+    </Modal>}
   </section>
 }
 
