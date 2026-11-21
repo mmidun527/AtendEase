@@ -1760,7 +1760,13 @@ function AdminSettingsPage() {
 
   function changeSection(next: SettingsSection) {
     if (next === section) return
-    if (hasUnsavedChanges && !window.confirm('You have unsaved attendance changes. Discard them and continue?')) return
+    if (hasUnsavedChanges) {
+      if (!window.confirm('You have unsaved attendance changes. Discard them and continue?')) return
+      if (savedRules) {
+        setRules({ ...savedRules })
+        setRuleNotice('Unsaved attendance changes were discarded.')
+      }
+    }
     setSection(next)
   }
 
