@@ -11,6 +11,35 @@ export type Department = {
   is_active: boolean
 }
 
+export type DepartmentDetails = Department & {
+  created_at: string | null
+  total_employees: number
+  active_employees: number
+  inactive_employees: number
+  face_enrolled_employees: number
+  employees_requiring_face_enrollment: number
+  employees: Employee[]
+}
+
+export type DepartmentAssignmentHistory = {
+  id: number
+  department_id: number | null
+  department_name: string
+  effective_from: string
+  effective_to: string | null
+  created_at: string | null
+  created_by: string
+  reason: string
+}
+
+export type EmployeeDepartmentHistory = {
+  employee_id: number
+  employee_code: string
+  full_name: string
+  current_department_id: number | null
+  assignments: DepartmentAssignmentHistory[]
+}
+
 export type Employee = {
   id: number
   employee_code: string
@@ -122,8 +151,11 @@ async function request<T>(
 // Department and Employee APIs
 
 export const api = {
-  departments: () =>
-    request<Department[]>('/api/departments'),
+  departments: (includeInactive = false) =>
+    request<Department[]>(`/api/departments?include_inactive=${includeInactive}`),
+
+  departmentDetails: (id: number) =>
+    request<DepartmentDetails>(`/api/departments/${id}`),
 
   createDepartment: (name: string) =>
     request<Department>('/api/departments', {
@@ -131,6 +163,55 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name }),
     }),
+
+  renameDepartment: (id: number, name: string) =>
+    request<Department>(`/api/departments/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    }),
+
+  deactivateDepartment: (id: number, payload: {
+    action: 'move' | 'unassign'
+    destination_department_id?: number | null
+    reason: string
+  }) =>
+    request<{
+      id: number
+      is_active: boolean
+      affected_employee_count: number
+      active_employee_count: number
+      inactive_employee_count: number
+      destination_department_id: number | null
+    }>(`/api/departments/${id}/deactivate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  reactivateDepartment: (id: number) =>
+    request<Department>(`/api/departments/${id}/reactivate`, { method: 'POST' }),
+
+  assignDepartmentEmployees: (departmentId: number, payload: {
+    employee_ids: number[]
+    reason: string
+  }) =>
+    request<{
+      changed_employee_ids: number[]
+      unchanged_employee_ids: number[]
+      changed_count: number
+      selected_count: number
+      active_employee_count: number
+      inactive_employee_count: number
+      destination_department_id: number | null
+    }>(`/api/departments/${departmentId}/assign-employees`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  employeeDepartmentHistory: (id: number) =>
+    request<EmployeeDepartmentHistory>(`/api/employees/${id}/department-history`),
 
   employees: (filters: {
     includeInactive?: boolean
@@ -183,7 +264,7 @@ export const api = {
   updateEmployee: (
     id: number,
     payload: Partial<
-      Pick<Employee, 'full_name' | 'department_id' | 'is_active'>
+      Pick<Employee, 'full_name' | 'department_id' | 'is_active'> & { department_change_reason?: string }
     >
   ) =>
     request<Employee>(`/api/employees/${id}`, {
