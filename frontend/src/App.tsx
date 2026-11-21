@@ -75,7 +75,7 @@ function MonthlyReportsPage() {
 
   useEffect(() => {
     let active = true
-    Promise.all([api.departments(), api.employees({ includeInactive: true })])
+    Promise.all([api.departments(true), api.employees({ includeInactive: true })])
       .then(([departmentRows, employeeRows]) => {
         if (!active) return
         setDepartments(departmentRows)
@@ -2068,6 +2068,7 @@ function DepartmentManagementPage({
   const [employeeSearch, setEmployeeSearch] = useState('')
   const [employeeStatus, setEmployeeStatus] = useState('all')
   const [faceStatus, setFaceStatus] = useState('all')
+  const [employeeSort, setEmployeeSort] = useState('employee_code')
   const [selected, setSelected] = useState<number[]>([])
   const [editor, setEditor] = useState<Department | null | 'new'>(null)
   const [name, setName] = useState('')
@@ -2141,7 +2142,7 @@ function DepartmentManagementPage({
     search: employeeSearch,
     status: employeeStatus as 'all' | 'active' | 'inactive',
     faceStatus: faceStatus as 'all' | Employee['face_enrollment_status'],
-    sortBy: 'employee_code',
+    sortBy: employeeSort as 'employee_code' | 'full_name',
   })
   const selectedCounts = getSelectedEmployeeCounts(details?.employees || [], selected)
   const selectedEmployees = (details?.employees || []).filter(e => selected.includes(e.id))
@@ -2320,6 +2321,7 @@ function DepartmentManagementPage({
             <div className="search-box"><Search size={15}/><input value={employeeSearch} onChange={e => setEmployeeSearch(e.target.value)} placeholder="Search employee ID or name"/></div>
             <select className="date-input" value={employeeStatus} onChange={e => setEmployeeStatus(e.target.value)}><option value="all">All employees</option><option value="active">Active only</option><option value="inactive">Inactive only</option></select>
             <select className="date-input" value={faceStatus} onChange={e => setFaceStatus(e.target.value)}><option value="all">All face statuses</option><option value="complete">Complete</option><option value="needs_attention">Needs attention</option><option value="not_enrolled">Not enrolled</option></select>
+            <select className="date-input" value={employeeSort} onChange={e => setEmployeeSort(e.target.value)}><option value="employee_code">Sort by employee ID</option><option value="full_name">Sort by name</option></select>
           </div>
           {selected.length > 0 && <div className="department-bulk-bar"><div><strong>{selected.length} selected</strong><span>{selectedActive} active · {selectedInactive} inactive</span></div><button className="primary-btn" disabled={!details.is_active} onClick={() => { setDestination(''); setReason(''); setBulkOpen(true) }}><ArrowRightLeft size={14}/> Reassign selected</button><button className="text-btn" onClick={() => setSelected([])}>Clear</button></div>}
           <div className="table-wrap employee-table-wrap"><table className="employee-directory-table department-employee-table">
