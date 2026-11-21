@@ -1742,8 +1742,10 @@ function AdminSettingsPage() {
   const [username,setUsername]=useState('')
   const [currentPassword,setCurrentPassword]=useState('')
   const [newPassword,setNewPassword]=useState('')
+  const [confirmNewPassword,setConfirmNewPassword]=useState('')
   const [registerUsername,setRegisterUsername]=useState('')
   const [registerPassword,setRegisterPassword]=useState('')
+  const [confirmRegisterPassword,setConfirmRegisterPassword]=useState('')
   const [registerRole,setRegisterRole]=useState<'admin'|'terminal'>('terminal')
   const [shiftName,setShiftName]=useState('')
   const [shiftHours,setShiftHours]=useState(8)
@@ -1759,6 +1761,7 @@ function AdminSettingsPage() {
   const [assignmentEffectiveFrom,setAssignmentEffectiveFrom]=useState(todayIso)
   const [assignmentReason,setAssignmentReason]=useState('Shift assignment')
   const [scheduleEffectiveFrom,setScheduleEffectiveFrom]=useState(todayIso)
+  const [weeklyPreviewOpen,setWeeklyPreviewOpen]=useState(false)
   const [holidayTitle,setHolidayTitle]=useState('')
   const [holidayMonth,setHolidayMonth]=useState('1')
   const [holidayDay,setHolidayDay]=useState('1')
@@ -1817,14 +1820,18 @@ function AdminSettingsPage() {
   async function saveOwnPassword(e:FormEvent) {
     e.preventDefault()
     if(newPassword.length<12){setError('New password must contain at least 12 characters.');return}
-    runAction(()=>configurationApi.changePassword(currentPassword,newPassword),'Password changed. Sign out and sign in again.',async()=>{setCurrentPassword('');setNewPassword('')})
+    if(newPassword!==confirmNewPassword){setError('New password and confirmation do not match.');return}
+    if(!window.confirm('Change the password for your administrator account?'))return
+    runAction(()=>configurationApi.changePassword(currentPassword,newPassword),'Password changed. Sign out and sign in again.',async()=>{setCurrentPassword('');setNewPassword('');setConfirmNewPassword('')})
   }
   async function createAccount(e:FormEvent) {
     e.preventDefault()
+    if(registerPassword.length<12){setError('Password must contain at least 12 characters.');return}
+    if(registerPassword!==confirmRegisterPassword){setError('Password and confirmation do not match.');return}
     setBusy(true);setError('');setNotice('')
     try {
       await authApi.register({company_name:company?.name||'Current company',username:registerUsername.trim(),role:registerRole,password:registerPassword})
-      setNotice('Company account created.');setRegisterUsername('');setRegisterPassword('')
+      setNotice('Company account created.');setRegisterUsername('');setRegisterPassword('');setConfirmRegisterPassword('')
       setAccounts(await configurationApi.accounts())
     } catch(e) {setError(e instanceof Error?e.message:'Could not create account')}
     finally {setBusy(false)}
@@ -1870,9 +1877,12 @@ function AdminSettingsPage() {
   }
   async function saveWeekly(e:FormEvent) {
     e.preventDefault()
+    setWeeklyPreviewOpen(true)
+  }
+  function applyWeeklySchedule() {
     runAction(()=>configurationApi.saveWeeklySchedule(weekly,scheduleEffectiveFrom),
       'Recurring weekly schedule updated. Future calendar dates were generated; past calendar entries were preserved.',
-      async()=>{setWeekly((await configurationApi.weeklySchedule()).schedule);await loadCalendar(month)})
+      async()=>{setWeeklyPreviewOpen(false);setWeekly((await configurationApi.weeklySchedule()).schedule);await loadCalendar(month)})
   }
   async function addHoliday(e:FormEvent) {
     e.preventDefault()
@@ -1929,6 +1939,21 @@ function AdminSettingsPage() {
     ...Array.from({length:daysInMonth},(_,index)=>({key:String(index+1),blank:false as const,day:index+1}))
   ]
   const selectedShiftRow=shifts.find(row=>String(row.id)===selectedShift)
+  const scheduleStartDate=new Date(scheduleEffectiveFrom+'T00:00:00')
+  const schedulePreviewEnd=new Date(scheduleStartDate)
+  schedulePreviewEnd.setDate(schedulePreviewEnd.getDate()+730)
+  const formatLocalDate=(value:Date)=>[value.getFullYear(),String(value.getMonth()+1).padStart(2,'0'),String(value.getDate()).padStart(2,'0')].join('-')
+  const schedulePreviewThrough=formatLocalDate(schedulePreviewEnd)
+  const weeklyOffWeekdays=new Set(weekly.filter(row=>row.day_type==='weekly_off').map(row=>row.weekday))
+  const weeklyOffPreviewDates:string[]=[]
+  if(!Number.isNaN(scheduleStartDate.getTime())){
+    const previewDate=new Date(scheduleStartDate)
+    while(previewDate<=schedulePreviewEnd){
+      if(weeklyOffWeekdays.has((previewDate.getDay()+6)%7))weeklyOffPreviewDates.push(formatLocalDate(previewDate))
+      previewDate.setDate(previewDate.getDate()+1)
+    }
+  }
+  const weeklyOffNames=weekdayNames.filter((_,weekday)=>weeklyOffWeekdays.has(weekday))
   const assignedEmployeeIds=new Set(assignments.filter(row=>row.shift_id===Number(selectedShift)).map(row=>row.employee_id))
 
   if(loading)return <section className="settings-page"><div className="page-heading"><div><div className="eyebrow">WORKSPACE CONFIGURATION</div><h1>Settings</h1><p>Manage your company, shifts, calendar, attendance policies and accounts.</p></div></div><div className="panel settings-loading">Loading company settings…</div></section>
@@ -2037,13 +2062,20 @@ function AdminSettingsPage() {
         <div className="panel-heading"><div><h2>Recurring weekly schedule</h2><p>Choose which weekdays are working days and which are weekly offs.</p></div></div>
         <form className="settings-form" onSubmit={saveWeekly}>
           <div className="settings-weekdays">
-            {weekdayNames.map((name,weekday)=>{const item=weekly.find(row=>row.weekday===weekday);return <label key={name} className="settings-weekday-row"><span>{name}</span><select value={item?.day_type||'working_day'} onChange={e=>setWeekly(rows=>rows.map(row=>row.weekday===weekday?{...row,day_type:e.target.value as WeeklyScheduleDay['day_type']}:row))}><option value="working_day">Working day</option><option value="weekly_off">Weekly off</option></select></label>})}
+            {weekdayNames.map((name,weekday)=>{const item=weekly.find(row=>row.weekday===weekday);return <label key={name} className="settings-weekday-row"><span>{name}</span><select value={item?.day_type||'working_day'} onChange={e=>{setWeeklyPreviewOpen(false);setWeekly(rows=>rows.map(row=>row.weekday===weekday?{...row,day_type:e.target.value as WeeklyScheduleDay['day_type']}:row))}}><option value="working_day">Working day</option><option value="weekly_off">Weekly off</option></select></label>})}
           </div>
           <div className="settings-input-row">
-            <label>Schedule effective from<input type="date" min={todayIso} value={scheduleEffectiveFrom} onChange={e=>setScheduleEffectiveFrom(e.target.value)} required/></label>
+            <label>Schedule effective from<input type="date" min={todayIso} value={scheduleEffectiveFrom} onChange={e=>{setScheduleEffectiveFrom(e.target.value);setWeeklyPreviewOpen(false)}} required/></label>
             <div className="settings-hint align-bottom">The rule is materialized into explicit company calendar records for the next two years. Existing manual holidays and special working days take precedence.</div>
           </div>
-          <button className="primary-btn" disabled={busy}>Save recurring schedule</button>
+          <button className="primary-btn" type="submit" disabled={busy}>Preview schedule changes</button>
+          {weeklyPreviewOpen&&<div className="settings-weekly-preview">
+            <div><strong>Schedule preview</strong><span>From {scheduleEffectiveFrom} through {schedulePreviewThrough} (two years)</span></div>
+            <p>{weeklyOffNames.length ? ('Weekly offs: '+weeklyOffNames.join(', ')+'. '+weeklyOffPreviewDates.length+' future dates will be marked as weekly off.') : 'All seven days are working days. Existing generated weekly-off entries in this future period will be removed.'}</p>
+            {weeklyOffPreviewDates.length>0&&<><small>First {Math.min(14,weeklyOffPreviewDates.length)} weekly-off dates in the preview:</small><div className="settings-weekly-preview-dates">{weeklyOffPreviewDates.slice(0,14).map(value=><span key={value}>{value}</span>)}</div></>}
+            <p className="settings-weekly-preview-note">This preview shows the recurring weekly pattern. Existing manual holidays and special working-day overrides remain in place; historical calendar records are not changed. Confirm to apply the pattern to future dates.</p>
+            <div className="settings-weekly-preview-actions"><button className="secondary-btn" type="button" onClick={()=>setWeeklyPreviewOpen(false)}>Back to edit</button><button className="primary-btn" type="button" disabled={busy} onClick={applyWeeklySchedule}>{busy?'Applying…':'Confirm and apply schedule'}</button></div>
+          </div>}
         </form>
       </div>
       <div className="panel settings-panel">
@@ -2137,8 +2169,9 @@ function AdminSettingsPage() {
         </form>
         <form className="settings-form settings-password-form" onSubmit={saveOwnPassword}>
           <label>Current password<input type="password" value={currentPassword} onChange={e=>setCurrentPassword(e.target.value)} required/></label>
-          <label>New password<input type="password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} minLength={12} required/><small>At least 12 characters. Existing PBKDF2 password hashing is retained.</small></label>
-          <button className="primary-btn" disabled={busy||newPassword.length<12}>Change password</button>
+          <label>New password<input type="password" autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} minLength={12} required/><small>At least 12 characters. Existing PBKDF2 password hashing is retained.</small></label>
+          <label>Confirm new password<input type="password" autoComplete="new-password" value={confirmNewPassword} onChange={e=>setConfirmNewPassword(e.target.value)} minLength={12} required/></label>
+          <button className="primary-btn" disabled={busy||newPassword.length<12||newPassword!==confirmNewPassword}>Change password</button>
         </form>
       </div>
       <div className="panel settings-panel">
@@ -2146,8 +2179,9 @@ function AdminSettingsPage() {
         <form className="settings-form" onSubmit={createAccount}>
           <label>Username<input value={registerUsername} onChange={e=>setRegisterUsername(e.target.value)} minLength={3} maxLength={80} required/></label>
           <label>Role<select value={registerRole} onChange={e=>setRegisterRole(e.target.value as 'admin'|'terminal')}><option value="admin">Admin</option><option value="terminal">Terminal</option></select></label>
-          <label>Password<input type="password" value={registerPassword} onChange={e=>setRegisterPassword(e.target.value)} minLength={12} required/></label>
-          <button className="primary-btn" disabled={busy||registerPassword.length<12}>Create account</button>
+          <label>Password<input type="password" autoComplete="new-password" value={registerPassword} onChange={e=>setRegisterPassword(e.target.value)} minLength={12} required/></label>
+          <label>Confirm password<input type="password" autoComplete="new-password" value={confirmRegisterPassword} onChange={e=>setConfirmRegisterPassword(e.target.value)} minLength={12} required/></label>
+          <button className="primary-btn" disabled={busy||registerPassword.length<12||registerPassword!==confirmRegisterPassword}>Create account</button>
         </form>
       </div>
       <div className="panel settings-panel settings-wide">
