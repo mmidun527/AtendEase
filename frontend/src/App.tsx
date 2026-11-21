@@ -1898,7 +1898,7 @@ function AdminSettingsPage() {
     if(!calendarDate||!calendarTitle.trim()){setError('Choose a date and enter a title.');return}
     const payload={calendar_date:calendarDate,title:calendarTitle.trim(),day_type:calendarKind}
     runAction(()=>editingCalendar
-      ?configurationApi.editManualCalendar(editingCalendar.source==='manual'?Number((editingCalendar as any).id):0,payload)
+      ?configurationApi.editManualCalendar(editingCalendar.id,payload)
       :adminApi.addCalendar(payload),
       editingCalendar?'Calendar entry updated.':'Calendar entry added.',
       async()=>{setEditingCalendar(null);setCalendarTitle('');await loadCalendar(month)})

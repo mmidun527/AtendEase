@@ -1008,7 +1008,7 @@ export type AnnualHoliday = {
   id:number;month:number;day:number;title:string;effective_from:string;is_active:boolean
 }
 export type CalendarPreviewEntry = {
-  calendar_date:string;title:string;day_type:string;source:string
+  id:number;calendar_date:string;title:string;day_type:string;source:string
 }
 
 export const configurationApi = {

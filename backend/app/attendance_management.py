@@ -56,7 +56,7 @@ def build_attendance_rows(
     # effective attendance-day boundary for each work date.
     day_start = time(0, 0)
     event_start = datetime.combine(start_date - timedelta(days=1), day_start)
-    event_end = datetime.combine(end_date + timedelta(days=2), day_start)
+    event_end = datetime.combine(end_date + timedelta(days=3), day_start)
     employee_ids = [employee.id for employee in employees]
 
     event_rows = (

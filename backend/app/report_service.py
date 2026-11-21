@@ -97,7 +97,7 @@ def build_monthly_report(
     events_by_employee: dict[int, list] = {employee_id: [] for employee_id in employee_ids}
     if employee_ids:
         event_start = datetime.combine(month_start - timedelta(days=1), day_start)
-        event_end = datetime.combine(month_end + timedelta(days=2), day_start)
+        event_end = datetime.combine(month_end + timedelta(days=3), day_start)
         events = (
             db.query(models.PunchEvent)
             .filter(
