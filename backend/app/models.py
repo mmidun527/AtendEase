@@ -105,65 +105,8 @@ class ShiftRule(TenantMixin, Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     required_hours: Mapped[int] = mapped_column(Integer, nullable=False)
     applies_from: Mapped[time | None] = mapped_column(Time, nullable=True)
-    start_time: Mapped[time | None] = mapped_column(Time, nullable=True)
-    end_time: Mapped[time | None] = mapped_column(Time, nullable=True)
-    grace_period_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-
-
-class EmployeeShiftAssignment(TenantMixin, Base):
-    """Effective-dated employee shift assignment with immutable rule snapshots."""
-    __tablename__ = "employee_shift_assignments"
-    __table_args__ = (
-        Index("ix_employee_shift_assignment_date", "company_id", "employee_id", "effective_from"),
-        Index("ix_employee_shift_assignment_open", "company_id", "employee_id", "effective_to"),
-    )
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
-    shift_rule_id: Mapped[int] = mapped_column(ForeignKey("shift_rules.id"), nullable=False, index=True)
-    shift_name_snapshot: Mapped[str] = mapped_column(String(100), nullable=False)
-    required_hours_snapshot: Mapped[int] = mapped_column(Integer, nullable=False)
-    start_time_snapshot: Mapped[time | None] = mapped_column(Time, nullable=True)
-    end_time_snapshot: Mapped[time | None] = mapped_column(Time, nullable=True)
-    grace_period_minutes_snapshot: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    effective_from: Mapped[date] = mapped_column(Date, nullable=False, index=True)
-    effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
-    created_by: Mapped[str] = mapped_column(String(80), nullable=False)
-    reason: Mapped[str] = mapped_column(Text, nullable=False)
-
-
-class WeeklyCalendarRule(TenantMixin, Base):
-    """Effective-dated company-wide recurring weekday schedule."""
-    __tablename__ = "weekly_calendar_rules"
-    __table_args__ = (
-        UniqueConstraint("company_id", "weekday", "effective_from", name="uq_weekly_calendar_company_day_start"),
-        Index("ix_weekly_calendar_effective", "company_id", "weekday", "effective_from", "effective_to"),
-    )
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    weekday: Mapped[int] = mapped_column(Integer, nullable=False)
-    day_type: Mapped[str] = mapped_column(String(20), nullable=False)
-    effective_from: Mapped[date] = mapped_column(Date, nullable=False)
-    effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
-    created_by: Mapped[str] = mapped_column(String(80), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
-
-
-class AnnualHolidayRule(TenantMixin, Base):
-    """A recurring annual holiday defined by month and day."""
-    __tablename__ = "annual_holiday_rules"
-    __table_args__ = (
-        UniqueConstraint("company_id", "month", "day", "title", name="uq_annual_holiday_company_date_title"),
-    )
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    month: Mapped[int] = mapped_column(Integer, nullable=False)
-    day: Mapped[int] = mapped_column(Integer, nullable=False)
-    title: Mapped[str] = mapped_column(String(160), nullable=False)
-    effective_from: Mapped[date] = mapped_column(Date, nullable=False)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    created_by: Mapped[str] = mapped_column(String(80), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
 class FaceTemplate(TenantMixin, Base):
     __tablename__ = "face_templates"
@@ -303,8 +246,6 @@ class AttendanceCalendarDay(TenantMixin, Base):
     calendar_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(160), nullable=False)
     day_type: Mapped[str] = mapped_column(String(30), default="holiday", nullable=False)
-    source: Mapped[str] = mapped_column(String(30), default="manual", nullable=False)
-    source_record_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_by: Mapped[str] = mapped_column(String(80), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
@@ -328,28 +269,7 @@ class AttendanceSettings(TenantMixin, Base):
     manual_scan_button_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
-class AttendanceSettingsRevision(TenantMixin, Base):
-    """Effective-dated immutable settings snapshot used for historical calculations."""
-    __tablename__ = "attendance_settings_revisions"
-    __table_args__ = (
-        UniqueConstraint("company_id", "effective_from", name="uq_attendance_settings_company_effective"),
-        Index("ix_attendance_settings_revision_date", "company_id", "effective_from"),
-    )
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    effective_from: Mapped[date] = mapped_column(Date, nullable=False)
-    values_json: Mapped[str] = mapped_column(Text, nullable=False)
-    created_by: Mapped[str] = mapped_column(String(80), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
-
-
-_TENANT_MODELS = [
-    Department, Employee, EmployeeDepartmentAssignment, ShiftRule,
-    EmployeeShiftAssignment, WeeklyCalendarRule, AnnualHolidayRule,
-    FaceTemplate, FaceEnrollmentImage, PunchEvent, AttendanceSession,
-    PendingAttendancePunch, DailyAttendance, AdminUser, AuditLog,
-    FaceRecognitionGrant, AttendanceCalendarDay, AttendanceSettings,
-    AttendanceSettingsRevision,
-]
+_TENANT_MODELS = [Department, Employee, EmployeeDepartmentAssignment, ShiftRule, FaceTemplate, FaceEnrollmentImage, PunchEvent, AttendanceSession, PendingAttendancePunch, DailyAttendance, AdminUser, AuditLog, FaceRecognitionGrant, AttendanceCalendarDay, AttendanceSettings]
 
 @event.listens_for(OrmSession, "do_orm_execute")
 def _apply_company_scope(execute_state):

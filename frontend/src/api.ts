@@ -946,7 +946,6 @@ export type AttendanceSettings = {
   recognition_consistent_frames: number
   face_rearm_seconds: number
   manual_scan_button_enabled: boolean
-  effective_from: string
 }
 
 export type TerminalConfig = {
@@ -989,79 +988,6 @@ export const settingsApi = {
   terminalConfig: () => request<TerminalConfig>('/api/terminal/config'),
 }
 
-
-
-export type CompanySettings = {id:number;name:string;is_active:boolean;created_at:string|null}
-export type ManagedAccount = {id:number;username:string;role:'admin'|'terminal';is_active:boolean;created_at:string;is_current:boolean}
-export type ShiftRule = {
-  id:number;name:string;required_hours:number;start_time:string|null;end_time:string|null;
-  applies_from:string|null;grace_period_minutes:number;is_default:boolean;is_active:boolean;
-  assigned_employee_count?:number
-}
-export type ShiftAssignment = {
-  employee_id:number;employee_code:string;full_name:string;department_id:number|null;
-  department_name:string;shift_id:number|null;shift_name:string;required_hours:number|null;
-  effective_from:string|null
-}
-export type WeeklyScheduleDay = {weekday:number;day_type:'working_day'|'weekly_off'}
-export type AnnualHoliday = {
-  id:number;month:number;day:number;title:string;effective_from:string;is_active:boolean
-}
-export type CalendarPreviewEntry = {
-  id:number;calendar_date:string;title:string;day_type:string;source:string
-}
-
-export const configurationApi = {
-  company:()=>request<CompanySettings>('/api/admin/company'),
-  saveCompany:(name:string)=>request<CompanySettings>('/api/admin/company',{
-    method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name}),
-  }),
-  accounts:()=>request<ManagedAccount[]>('/api/admin/accounts'),
-  renameOwnAccount:(username:string)=>request<{message:string;username:string}>('/api/admin/account',{
-    method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({username}),
-  }),
-  changePassword:(current_password:string,new_password:string)=>request<{message:string}>('/api/admin/account/change-password',{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current_password,new_password}),
-  }),
-  setAccountActive:(id:number,is_active:boolean)=>request<ManagedAccount>('/api/admin/accounts/'+id+'/status',{
-    method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({is_active}),
-  }),
-  shifts:()=>request<ShiftRule[]>('/api/admin/shifts'),
-  createShift:(payload:Omit<ShiftRule,'id'|'assigned_employee_count'>)=>request<ShiftRule>('/api/admin/shifts',{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),
-  }),
-  updateShift:(id:number,payload:Omit<ShiftRule,'id'|'assigned_employee_count'>)=>request<ShiftRule>('/api/admin/shifts/'+id,{
-    method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),
-  }),
-  assignShift:(id:number,payload:{employee_ids:number[];department_id:number|null;effective_from:string;reason:string})=>
-    request<{assigned_count:number;employee_ids:number[];effective_from:string}>('/api/admin/shifts/'+id+'/assign',{
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),
-    }),
-  shiftAssignments:(onDate?:string)=>request<ShiftAssignment[]>('/api/admin/shifts/assignments'+(onDate?'?on_date='+onDate:'')),
-  weeklySchedule:()=>request<{schedule:WeeklyScheduleDay[]}>('/api/admin/calendar/weekly'),
-  saveWeeklySchedule:(schedule:WeeklyScheduleDay[],effective_from:string)=>
-    request<{message:string;generated:number;updated:number;removed:number;through:string}>('/api/admin/calendar/weekly',{
-      method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({schedule,effective_from}),
-    }),
-  annualHolidays:()=>request<AnnualHoliday[]>('/api/admin/calendar/annual-holidays'),
-  createAnnualHoliday:(payload:{month:number;day:number;title:string;effective_from:string})=>
-    request<AnnualHoliday>('/api/admin/calendar/annual-holidays',{
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),
-    }),
-  updateAnnualHoliday:(id:number,payload:{month:number;day:number;title:string;effective_from:string;is_active:boolean})=>
-    request<AnnualHoliday>('/api/admin/calendar/annual-holidays/'+id,{
-      method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),
-    }),
-  deactivateAnnualHoliday:(id:number)=>request<{message:string;future_records_removed:number}>(
-    '/api/admin/calendar/annual-holidays/'+id+'/deactivate',{method:'POST'}),
-  calendarPreview:(year:number,month:number)=>request<CalendarPreviewEntry[]>(
-    '/api/admin/calendar/preview?year='+year+'&month='+month),
-  editManualCalendar:(id:number,payload:{calendar_date:string;title:string;day_type:string})=>
-    request<CalendarEntry>('/api/admin/calendar/manual/'+id,{
-      method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),
-    }),
-  settingsRevisions:()=>request<{id:number;effective_from:string;created_by:string}[]>('/api/admin/settings/revisions'),
-}
 
 // Phase 14 Developer Console API. Developer access uses its own token.
 export type DeveloperCompany = {
