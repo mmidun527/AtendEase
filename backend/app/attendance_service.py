@@ -73,7 +73,7 @@ def calendar_day_info(db: Session, work_date: date) -> dict:
         return {
             "calendar_day_type": entry.day_type,
             "calendar_title": entry.title,
-            "is_scheduled_workday": False,
+            "is_scheduled_workday": entry.day_type == "working_day",
         }
     return {
         "calendar_day_type": "working_day",
@@ -83,7 +83,8 @@ def calendar_day_info(db: Session, work_date: date) -> dict:
 
 
 def attendance_work_date(db: Session, timestamp: datetime) -> date:
-    cfg = db.query(models.AttendanceSettings).first()
+    from .settings_service import settings_for_date
+    cfg = settings_for_date(db, timestamp.date())
     boundary = cfg.attendance_day_start if cfg else time(0, 0)
     return timestamp.date() if timestamp.time() >= boundary else timestamp.date() - timedelta(days=1)
 
@@ -99,7 +100,15 @@ def employee_day_summary(
 ):
     # Include the previous date so an overnight session that started yesterday
     # is paired correctly, and two following dates for overnight OUT punches.
-    settings = settings_override if settings_override is not None else db.query(models.AttendanceSettings).first()
+    from .settings_service import settings_for_date, shift_assignment_for_date, settings_with_shift
+    settings = settings_for_date(db, work_date, employee.company_id)
+    if settings is None:
+        settings = settings_override if settings_override is not None else db.query(
+            models.AttendanceSettings
+        ).filter(models.AttendanceSettings.company_id == employee.company_id).first()
+    shift_assignment = shift_assignment_for_date(db, employee.id, employee.company_id, work_date)
+    if shift_assignment is not None:
+        settings = settings_with_shift(settings, shift_assignment)
     day_start = settings.attendance_day_start if settings else time(0, 0)
     start = datetime.combine(work_date - timedelta(days=1), day_start)
     end = datetime.combine(work_date + timedelta(days=2), day_start)

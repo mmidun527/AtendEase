@@ -52,8 +52,9 @@ def build_attendance_rows(
     if not employees:
         return []
 
-    settings = db.query(models.AttendanceSettings).first()
-    day_start = settings.attendance_day_start if settings else time(0, 0)
+    # Broad event prefetch: the canonical daily service applies the
+    # effective attendance-day boundary for each work date.
+    day_start = time(0, 0)
     event_start = datetime.combine(start_date - timedelta(days=1), day_start)
     event_end = datetime.combine(end_date + timedelta(days=2), day_start)
     employee_ids = [employee.id for employee in employees]
@@ -92,7 +93,7 @@ def build_attendance_rows(
             {
                 "calendar_day_type": entry.day_type,
                 "calendar_title": entry.title,
-                "is_scheduled_workday": False,
+                "is_scheduled_workday": entry.day_type == "working_day",
             }
             if entry
             else {
@@ -106,7 +107,6 @@ def build_attendance_rows(
                 db,
                 employee,
                 current,
-                settings_override=settings,
                 events_override=events_by_employee.get(employee.id, []),
                 day_info_override=day_info,
             )

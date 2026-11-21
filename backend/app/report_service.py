@@ -41,8 +41,9 @@ def build_monthly_report(
         .order_by(models.Employee.employee_code)
         .all()
     )
-    settings = db.query(models.AttendanceSettings).first()
-    day_start = settings.attendance_day_start if settings else time(0, 0)
+    # Broad event prefetch: the canonical daily service applies the
+    # effective attendance-day boundary for each work date.
+    day_start = time(0, 0)
 
     employee_ids = [employee.id for employee in employees]
     assignment_rows = (
@@ -132,7 +133,7 @@ def build_monthly_report(
         return {
             "calendar_day_type": entry.day_type,
             "calendar_title": entry.title,
-            "is_scheduled_workday": False,
+            "is_scheduled_workday": entry.day_type == "working_day",
         }
 
     summaries: list[dict] = []
@@ -148,7 +149,6 @@ def build_monthly_report(
                 db,
                 employee,
                 work_date,
-                settings_override=settings,
                 events_override=events_by_employee.get(employee.id, []),
                 day_info_override=day_info(work_date),
             )
