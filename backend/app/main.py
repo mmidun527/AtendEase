@@ -479,10 +479,11 @@ def assign_department_employees(
     db: Session = Depends(get_db),
     admin=Depends(require_admin),
 ):
-    department = _active_department_or_404(db, department_id, admin.company_id)
-    return _assign_department_employees(
-        payload, department, db, admin
+    department = (
+        None if department_id == 0
+        else _active_department_or_404(db, department_id, admin.company_id)
     )
+    return _assign_department_employees(payload, department, db, admin)
 
 
 def _assign_department_employees(
@@ -723,11 +724,18 @@ def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admi
         employee_code=code,
         full_name=name,
         department_id=payload.department_id,
+        company_id=admin.company_id,
     )
     db.add(employee)
     db.flush()
+    ensure_initial_assignment(
+        db, employee, actor=admin.username,
+        reason="Initial department assignment on employee creation",
+        effective_from=india_business_date(),
+    )
     _audit(db, admin.username, "employee.created", "employee", str(employee.id),
-           "Employee record created", {"employee_code": code, "full_name": name})
+           "Employee record created", {"employee_code": code, "full_name": name,
+           "department_id": payload.department_id})
     db.commit()
     db.refresh(employee)
     return employee_to_read(employee, db)
@@ -961,8 +969,14 @@ async def import_employees(
         )
         try:
             with db.begin_nested():
+                employee.company_id = admin.company_id
                 db.add(employee)
                 db.flush()
+                ensure_initial_assignment(
+                    db, employee, actor=admin.username,
+                    reason="Initial department assignment on employee import",
+                    effective_from=india_business_date(),
+                )
             imported.append({
                 "row_number": row["row_number"], "employee_code": row["employee_code"],
                 "status": "imported", "message": "Employee imported",
@@ -1069,24 +1083,48 @@ def update_employee(
     payload: EmployeeUpdate,
     db: Session = Depends(get_db), admin=Depends(require_admin)
 ):
-    employee = db.get(models.Employee, employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == employee_id,
+        models.Employee.company_id == admin.company_id,
+    ).with_for_update().first()
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
 
     changes = payload.model_dump(exclude_unset=True)
+    department_change_reason = changes.pop("department_change_reason", None)
     if "full_name" in changes and changes["full_name"] is not None:
         changes["full_name"] = changes["full_name"].strip()
         if not changes["full_name"]:
             raise HTTPException(status_code=422, detail="Name cannot be empty")
 
-    if changes.get("department_id") is not None:
-        department = db.get(models.Department, changes["department_id"])
-        if department is None or not department.is_active:
-            raise HTTPException(status_code=404, detail="Department not found")
+    if "department_id" in changes:
+        destination_id = changes["department_id"]
+        if destination_id is not None:
+            _active_department_or_404(db, destination_id, admin.company_id)
+        previous_department_id = employee.department_id
+        change_employee_department(
+            db, employee, destination_id,
+            actor=admin.username,
+            reason=department_change_reason or "Department updated from employee profile",
+        )
+        changes["department_id"] = destination_id
+        if previous_department_id != destination_id:
+            _audit(
+                db, admin.username,
+                "employee.department_reassigned" if destination_id is not None else "employee.department_unassigned",
+                "employee", str(employee.id),
+                department_change_reason or "Department updated from employee profile",
+                {
+                    "previous_department_id": previous_department_id,
+                    "new_department_id": destination_id,
+                    "effective_date": india_business_date().isoformat(),
+                },
+            )
 
-    before = {key: getattr(employee, key) for key in changes}
+    before = {key: getattr(employee, key) for key in changes if key != "department_id"}
     for key, value in changes.items():
-        setattr(employee, key, value)
+        if key != "department_id":
+            setattr(employee, key, value)
     _audit(db, admin.username, "employee.updated", "employee", str(employee.id),
            "Employee details updated", {"before": before, "after": changes})
     db.commit()
