@@ -910,3 +910,75 @@ footer{color:#a0acba;font-size:10px}
 .report-presence-comparison .present-key{background:#35a875}
 .report-presence-comparison .absent-key{background:#e5a14c}
 .report-overtime-chart .report-trend-bar-track i{background:linear-gradient(180deg,#e7b96b,#c48b35)}
+
+
+/* Phase 22 — department operations */
+.department-management-page{min-width:0}
+.department-header-actions,.department-detail-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.department-kpi-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:11px;margin-bottom:18px}
+.department-kpi-grid article,.department-detail-kpis article{padding:15px 16px;border:1px solid var(--ae-line);border-radius:13px;background:#fff;box-shadow:var(--ae-shadow);min-width:0}
+.department-kpi-grid span,.department-detail-kpis span{display:block;color:#77889b;font-size:9px;font-weight:700;line-height:1.4}
+.department-kpi-grid strong,.department-detail-kpis strong{display:block;margin-top:7px;color:var(--ae-ink);font:800 23px Inter,"DM Sans",sans-serif}
+.department-directory-panel,.department-employee-panel{padding:17px;border:1px solid var(--ae-line);border-radius:15px;background:#fff;box-shadow:var(--ae-shadow);min-width:0}
+.department-directory-toolbar,.department-employee-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.department-directory-toolbar .search-box,.department-employee-toolbar .search-box{flex:1;min-width:220px}
+.department-directory-toolbar .date-input,.department-employee-toolbar .date-input{min-width:155px}
+.department-directory-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}
+.department-directory-card{min-width:0;padding:16px;border:1px solid #e6ecf2;border-radius:13px;background:#fff;text-align:left;cursor:pointer;transition:border-color .15s,box-shadow .15s,transform .15s}
+.department-directory-card:hover{border-color:#b7cbe3;box-shadow:0 8px 20px #24466a10;transform:translateY(-1px)}
+.department-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:13px}
+.department-card-top .department-icon{width:37px;height:37px;display:grid;place-items:center;border-radius:11px;background:#edf4fc;color:#4777b8}
+.department-directory-card>strong{display:block;color:#2e4358;font:750 15px Inter,"DM Sans",sans-serif;overflow-wrap:anywhere}
+.department-directory-card>small{display:block;margin-top:6px;color:#7d8b9b;font-size:10px}
+.department-card-metrics{display:flex;gap:14px;flex-wrap:wrap;margin-top:13px;padding-top:11px;border-top:1px solid #edf1f5}
+.department-card-metrics span{color:#8491a0;font-size:9px}
+.department-card-metrics b{color:#3e5872;font-size:11px}
+.department-card-open{display:flex;align-items:center;gap:6px;margin-top:13px;color:#2469b8;font-size:10px;font-weight:750}
+.department-card-open svg{transform:rotate(180deg)}
+.department-empty{padding:28px 16px;color:#8190a0;text-align:center;font-size:11px}
+.department-detail-shell{display:flex;flex-direction:column;gap:15px}
+.department-detail-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.department-detail-title{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:18px 20px;border:1px solid var(--ae-line);border-radius:14px;background:#fff}
+.department-detail-title h2{margin:5px 0 9px;color:#253d55;font:800 23px Inter,"DM Sans",sans-serif}
+.department-detail-title>p{max-width:340px;color:#7c8a9a;font-size:10px;line-height:1.6}
+.department-detail-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.department-detail-kpis article{padding:13px}
+.department-detail-kpis strong{font-size:21px}
+.department-bulk-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:-3px 0 14px;padding:11px 13px;border:1px solid #dce8f4;border-radius:11px;background:#f7fafe}
+.department-bulk-bar>div{display:flex;flex:1;flex-direction:column;gap:4px;min-width:120px}
+.department-bulk-bar strong{color:#304b67;font-size:11px}
+.department-bulk-bar span{color:#7c8b9b;font-size:9px}
+.department-bulk-bar .text-btn{border:0;background:transparent;color:#61748a}
+.department-employee-table{min-width:900px}
+.department-table-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:13px;color:#8491a0;font-size:9px}
+.department-confirm-stats{display:flex;flex-direction:column;gap:5px;padding:12px 14px;border:1px solid #e4ebf2;border-radius:10px;background:#f8fafc}
+.department-confirm-stats strong{color:#314a63;font-size:12px}
+.department-confirm-stats span{color:#8190a0;font-size:10px}
+.danger-outline-btn{color:#b3444b;border-color:#ebcfd1;background:#fff8f8}
+.department-history-list{display:flex;flex-direction:column;gap:10px;max-height:55vh;overflow:auto}
+.department-history-list article{padding:12px 13px;border:1px solid #e7edf3;border-radius:11px;background:#fff}
+.department-history-list article>div{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.department-history-list strong{color:#30495f;font-size:11px}
+.department-history-list span,.department-history-list small{color:#8492a1;font-size:9px}
+.department-history-list p{margin:8px 0 5px;color:#596e82;font-size:10px;line-height:1.5}
+.department-management-page .notice{margin-bottom:14px}
+@media(max-width:1250px){
+ .department-kpi-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .department-directory-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .department-detail-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:760px){
+ .department-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .department-kpi-grid article{padding:12px}
+ .department-kpi-grid strong{font-size:20px}
+ .department-directory-grid{grid-template-columns:1fr}
+ .department-directory-toolbar,.department-employee-toolbar{align-items:stretch}
+ .department-directory-toolbar .search-box,.department-employee-toolbar .search-box{width:100%;min-width:0;flex-basis:100%}
+ .department-directory-toolbar .date-input,.department-employee-toolbar .date-input{flex:1;min-width:0}
+ .department-detail-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .department-detail-title{align-items:flex-start;flex-direction:column}
+ .department-detail-title h2{font-size:20px}
+ .department-bulk-bar{align-items:flex-start}
+ .department-bulk-bar .primary-btn{width:100%;justify-content:center}
+ .department-table-footer{align-items:flex-start;flex-direction:column}
+}

@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode, FormEvent } from 'react'
 import {
   Activity, Users, Clock3, CalendarDays, FileSpreadsheet, Settings,
-  ScanFace, ShieldCheck, Wifi, WifiOff, Building2, Plus, Search,
+  ScanFace, ShieldCheck, Wifi, WifiOff, Building2, Plus, Search, Pencil, RotateCcw, History, ArrowRightLeft,
   Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle,
   Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft
 } from 'lucide-react'
-import { api, faceApi, attendanceApi, type Department, type Employee, type EmployeeStatistics, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
+import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, type Employee, type EmployeeStatistics, type EmployeeDepartmentHistory, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
 import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
 import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyReportUtils.js'
+import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
 
 type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
@@ -74,7 +75,7 @@ function MonthlyReportsPage() {
 
   useEffect(() => {
     let active = true
-    Promise.all([api.departments(), api.employees({ includeInactive: true })])
+    Promise.all([api.departments(true), api.employees({ includeInactive: true })])
       .then(([departmentRows, employeeRows]) => {
         if (!active) return
         setDepartments(departmentRows)
@@ -2048,6 +2049,335 @@ function DailyAttendanceOverview({
   </section>
 }
 
+function DepartmentManagementPage({
+  onViewEmployee,
+  onEditEmployee,
+  refreshKey,
+  onDataChanged,
+}: {
+  onViewEmployee: (employee: Employee) => void
+  onEditEmployee: (employee: Employee) => void
+  refreshKey: number
+  onDataChanged: () => Promise<void>
+}) {
+  const [departments, setDepartments] = useState<Department[]>([])
+  const [employees, setEmployees] = useState<Employee[]>([])
+  const [details, setDetails] = useState<DepartmentDetails | null>(null)
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [search, setSearch] = useState('')
+  const [status, setStatus] = useState('all')
+  const [departmentSort, setDepartmentSort] = useState('name')
+  const [employeeSearch, setEmployeeSearch] = useState('')
+  const [employeeStatus, setEmployeeStatus] = useState('all')
+  const [faceStatus, setFaceStatus] = useState('all')
+  const [employeeSort, setEmployeeSort] = useState('employee_code')
+  const [selected, setSelected] = useState<number[]>([])
+  const [editor, setEditor] = useState<Department | null | 'new'>(null)
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [bulkOpen, setBulkOpen] = useState(false)
+  const [destination, setDestination] = useState('')
+  const [reason, setReason] = useState('')
+  const [deactivateTarget, setDeactivateTarget] = useState<Department | null>(null)
+  const [deactivateMode, setDeactivateMode] = useState('unassign')
+  const [deactivateDestination, setDeactivateDestination] = useState('')
+  const [historyEmployee, setHistoryEmployee] = useState<Employee | null>(null)
+  const [history, setHistory] = useState<EmployeeDepartmentHistory | null>(null)
+
+  async function refresh() {
+    setLoading(true)
+    setError('')
+    try {
+      const [departmentRows, employeeRows] = await Promise.all([
+        api.departments(true),
+        api.employees({ includeInactive: true }),
+      ])
+      setDepartments(departmentRows)
+      setEmployees(employeeRows)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load department directory')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function loadDetails(id: number) {
+    try {
+      setDetails(await api.departmentDetails(id))
+    } catch (e) {
+      setDetails(null)
+      setError(e instanceof Error ? e.message : 'Could not load department details')
+    }
+  }
+
+  useEffect(() => {
+    setDetails(null)
+    setSelected([])
+    void refresh()
+    if (selectedId !== null) void loadDetails(selectedId)
+  }, [selectedId, refreshKey])
+
+  const activeDepartments = departments.filter(d => d.is_active)
+  const counts = (department: Department) => {
+    const metrics = getDepartmentMetrics(employees.filter(e => e.department_id === department.id))
+    return {
+      total: metrics.total,
+      active: metrics.active,
+      inactive: metrics.inactive,
+      enrolled: metrics.faceEnrolled,
+      needs: metrics.faceNeedsAttention,
+    }
+  }
+  const directoryMetrics = getDepartmentMetrics(employees)
+  const activeAssigned = directoryMetrics.activeAssigned
+  const unassigned = directoryMetrics.unassigned
+  const shownDepartments = departments
+    .filter(d => status === 'all' || (status === 'active' ? d.is_active : !d.is_active))
+    .filter(d => d.name.toLowerCase().includes(search.trim().toLowerCase()))
+    .slice()
+    .sort((a, b) => departmentSort === 'employees'
+      ? getDepartmentMetrics(employees.filter(e => e.department_id === b.id)).total - getDepartmentMetrics(employees.filter(e => e.department_id === a.id)).total
+      : a.name.localeCompare(b.name))
+  const shownEmployees = filterDepartmentEmployees(details?.employees || [], {
+    search: employeeSearch,
+    status: employeeStatus as 'all' | 'active' | 'inactive',
+    faceStatus: faceStatus as 'all' | Employee['face_enrollment_status'],
+    sortBy: employeeSort as 'employee_code' | 'full_name',
+  })
+  const selectedCounts = getSelectedEmployeeCounts(details?.employees || [], selected)
+  const selectedEmployees = (details?.employees || []).filter(e => selected.includes(e.id))
+  const selectedActive = selectedCounts.active
+  const selectedInactive = selectedCounts.inactive
+
+  function openEditor(department: Department | null) {
+    setName(department?.name || '')
+    setEditor(department || 'new')
+  }
+
+  async function saveDepartment(e: FormEvent) {
+    e.preventDefault()
+    const validationError = validateDepartmentName(name)
+    if (validationError) { setError(validationError); return }
+    setBusy(true)
+    setError('')
+    try {
+      if (editor === 'new') {
+        const created = await api.createDepartment(name.trim())
+        setNotice('Department created.')
+        setSelectedId(created.id)
+      } else if (editor) {
+        await api.renameDepartment(editor.id, name.trim())
+        setNotice('Department renamed.')
+      }
+      setEditor(null)
+      await onDataChanged()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save department')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function reassignSelected(e: FormEvent) {
+    e.preventDefault()
+    if (validateAssignmentReason(reason) || selected.length === 0) {
+      setError(validateAssignmentReason(reason) || 'Select employees to reassign.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      const result = await api.assignDepartmentEmployees(destination ? Number(destination) : 0, {
+        employee_ids: selected,
+        reason: reason.trim(),
+      })
+      setNotice(result.changed_count + ' employees reassigned. ' + result.unchanged_employee_ids.length + ' unchanged.')
+      setBulkOpen(false)
+      setSelected([])
+      setReason('')
+      setDestination('')
+      await onDataChanged()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not reassign employees')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function deactivate(e: FormEvent) {
+    e.preventDefault()
+    if (!deactivateTarget) return
+    if (validateAssignmentReason(reason)) { setError(validateAssignmentReason(reason) || 'A reason is required.'); return }
+    if (deactivateMode === 'move' && !deactivateDestination) return
+    const count = counts(deactivateTarget)
+    setBusy(true)
+    setError('')
+    try {
+      await api.deactivateDepartment(deactivateTarget.id, {
+        action: deactivateMode === 'move' ? 'move' : 'unassign',
+        destination_department_id: deactivateMode === 'move' ? Number(deactivateDestination) : null,
+        reason: reason.trim(),
+      })
+      setNotice('Department deactivated. ' + count.total + ' employees handled (' + count.active + ' active, ' + count.inactive + ' inactive).')
+      setDeactivateTarget(null)
+      setSelectedId(null)
+      setReason('')
+      setDeactivateDestination('')
+      await onDataChanged()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not deactivate department')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function reactivate(department: Department) {
+    setBusy(true)
+    setError('')
+    try {
+      await api.reactivateDepartment(department.id)
+      setNotice(department.name + ' reactivated.')
+      await onDataChanged()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not reactivate department')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function showHistory(employee: Employee) {
+    setHistoryEmployee(employee)
+    setHistory(null)
+    try {
+      setHistory(await api.employeeDepartmentHistory(employee.id))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load assignment history')
+    }
+  }
+
+  return <section className="department-management-page">
+    <div className="page-heading">
+      <div><div className="eyebrow">ORGANIZATION</div><h1>Departments</h1><p>Manage department structure, employee allocation and history.</p></div>
+      <div className="department-header-actions">
+        {selectedId !== null && <button className="secondary-btn" onClick={() => setSelectedId(null)}><ArrowLeft size={15}/> All departments</button>}
+        <button className="primary-btn" onClick={() => openEditor(null)}><Plus size={16}/> Add department</button>
+      </div>
+    </div>
+    {(error || notice) && <div className={error ? 'notice error-notice' : 'notice success-notice'}>
+      {error ? <AlertCircle size={15}/> : <CheckCircle2 size={15}/>}<span>{error || notice}</span>
+      <button onClick={() => { setError(''); setNotice('') }}><X size={14}/></button>
+    </div>}
+
+    {selectedId === null ? <>
+      <div className="department-kpi-grid">
+        <article><span>Total departments</span><strong>{departments.length}</strong></article>
+        <article><span>Active departments</span><strong>{activeDepartments.length}</strong></article>
+        <article><span>Inactive departments</span><strong>{departments.length - activeDepartments.length}</strong></article>
+        <article><span>Active employees assigned</span><strong>{activeAssigned}</strong></article>
+        <article><span>Employees unassigned</span><strong>{unassigned}</strong></article>
+        <article><span>Total employees</span><strong>{employees.length}</strong></article>
+      </div>
+      <div className="department-directory-panel">
+        <div className="department-directory-toolbar">
+          <div className="search-box"><Search size={16}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search departments"/></div>
+          <select className="date-input" value={status} onChange={e => setStatus(e.target.value)}><option value="all">All statuses</option><option value="active">Active only</option><option value="inactive">Inactive only</option></select>
+          <select className="date-input" value={departmentSort} onChange={e => setDepartmentSort(e.target.value)}><option value="name">Sort by name</option><option value="employees">Sort by employee count</option></select>
+          <button className="icon-btn" onClick={refresh} disabled={loading}><RefreshCw size={15}/></button>
+        </div>
+        {loading ? <div className="department-empty">Loading departments…</div> : <div className="department-directory-grid">
+          {shownDepartments.map(d => {
+            const c = counts(d)
+            return <button className="department-directory-card" key={d.id} onClick={() => setSelectedId(d.id)}>
+              <div className="department-card-top"><span className="department-icon"><Building2 size={18}/></span><span className={d.is_active ? 'status-badge active' : 'status-badge inactive'}>{d.is_active ? 'Active' : 'Inactive'}</span></div>
+              <strong>{d.name}</strong><small>{c.total} employees · {c.active} active · {c.inactive} inactive</small>
+              <div className="department-card-metrics"><span><b>{c.enrolled}</b> face enrolled</span><span><b>{c.needs}</b> need enrollment</span></div>
+              <span className="department-card-open">View department <ArrowLeft size={12}/></span>
+            </button>
+          })}
+          {!shownDepartments.length && <div className="department-empty">No departments match the selected filters.</div>}
+        </div>}
+      </div>
+    </> : <div className="department-detail-shell">
+      <div className="department-detail-heading">
+        <button className="secondary-btn" onClick={() => setSelectedId(null)}><ArrowLeft size={15}/> Departments</button>
+        {details && <div className="department-detail-actions">
+          <button className="secondary-btn" onClick={() => openEditor(details)}><Pencil size={14}/> Rename</button>
+          {details.is_active
+            ? <button className="secondary-btn danger-outline-btn" onClick={() => { setDeactivateTarget(details); setReason(''); setDeactivateMode('unassign') }}>Deactivate</button>
+            : <button className="primary-btn" disabled={busy} onClick={() => void reactivate(details)}><RotateCcw size={14}/> Reactivate</button>}
+        </div>}
+      </div>
+      {!details ? <div className="department-empty">Loading department details…</div> : <>
+        <div className="department-detail-title"><div><div className="eyebrow">DEPARTMENT PROFILE</div><h2>{details.name}</h2><span className={details.is_active ? 'status-badge active' : 'status-badge inactive'}>{details.is_active ? 'Active' : 'Inactive'}</span></div><p>Current workforce allocation and face enrollment coverage.</p></div>
+        <div className="department-detail-kpis">
+          <article><span>Total employees</span><strong>{details.total_employees}</strong></article>
+          <article><span>Active employees</span><strong>{details.active_employees}</strong></article>
+          <article><span>Inactive employees</span><strong>{details.inactive_employees}</strong></article>
+          <article><span>Face enrollment complete</span><strong>{details.face_enrolled_employees}</strong></article>
+          <article><span>Needs enrollment</span><strong>{details.employees_requiring_face_enrollment}</strong></article>
+        </div>
+        <div className="department-employee-panel">
+          <div className="department-employee-toolbar">
+            <div className="search-box"><Search size={15}/><input value={employeeSearch} onChange={e => setEmployeeSearch(e.target.value)} placeholder="Search employee ID or name"/></div>
+            <select className="date-input" value={employeeStatus} onChange={e => setEmployeeStatus(e.target.value)}><option value="all">All employees</option><option value="active">Active only</option><option value="inactive">Inactive only</option></select>
+            <select className="date-input" value={faceStatus} onChange={e => setFaceStatus(e.target.value)}><option value="all">All face statuses</option><option value="complete">Complete</option><option value="needs_attention">Needs attention</option><option value="not_enrolled">Not enrolled</option></select>
+            <select className="date-input" value={employeeSort} onChange={e => setEmployeeSort(e.target.value)}><option value="employee_code">Sort by employee ID</option><option value="full_name">Sort by name</option></select>
+          </div>
+          {selected.length > 0 && <div className="department-bulk-bar"><div><strong>{selected.length} selected</strong><span>{selectedActive} active · {selectedInactive} inactive</span></div><button className="primary-btn" disabled={!details.is_active} onClick={() => { setDestination(''); setReason(''); setBulkOpen(true) }}><ArrowRightLeft size={14}/> Reassign selected</button><button className="text-btn" onClick={() => setSelected([])}>Clear</button></div>}
+          <div className="table-wrap employee-table-wrap"><table className="employee-directory-table department-employee-table">
+            <thead><tr><th><input type="checkbox" aria-label="Select filtered employees" checked={shownEmployees.length > 0 && shownEmployees.every(e => selected.includes(e.id))} onChange={e => setSelected(e.target.checked ? Array.from(new Set([...selected, ...shownEmployees.map(item => item.id)])) : selected.filter(id => !shownEmployees.some(item => item.id === id)))}/></th><th>EMPLOYEE ID</th><th>EMPLOYEE</th><th>FACE ENROLLMENT</th><th>STATUS</th><th>ACTIONS</th></tr></thead>
+            <tbody>{shownEmployees.map(employee => <tr key={employee.id}>
+              <td><input type="checkbox" aria-label={'Select ' + employee.employee_code} checked={selected.includes(employee.id)} onChange={e => setSelected(e.target.checked ? [...selected, employee.id] : selected.filter(id => id !== employee.id))}/></td>
+              <td><span className="employee-code-cell">{employee.employee_code}</span></td>
+              <td><button className="employee-name-link" onClick={() => onViewEmployee(employee)}><span className="avatar">{employee.full_name.slice(0, 1).toUpperCase()}</span><span><strong>{employee.full_name}</strong><small>{employee.department_name || 'Unassigned'}</small></span></button></td>
+              <td><FaceEnrollmentBadge status={employee.face_enrollment_status}/></td>
+              <td><span className={employee.is_active ? 'status-badge active' : 'status-badge inactive'}>{employee.is_active ? 'Active' : 'Inactive'}</span></td>
+              <td><div className="employee-row-actions"><button className="small-btn" onClick={() => onViewEmployee(employee)}><Eye size={13}/> View</button><button className="small-btn" onClick={() => onEditEmployee(employee)}>Edit</button><button className="text-btn" onClick={() => void showHistory(employee)}><History size={13}/> History</button></div></td>
+            </tr>)}{!shownEmployees.length && <tr><td colSpan={6} className="empty-cell">No employees match these filters.</td></tr>}</tbody>
+          </table></div>
+          <div className="department-table-footer"><span>Showing {shownEmployees.length} employees</span><button className="secondary-btn" onClick={() => void loadDetails(details.id)}><RefreshCw size={14}/> Refresh</button></div>
+        </div>
+      </>}
+    </div>}
+
+    {editor && <Modal title={editor === 'new' ? 'Add department' : 'Rename department'} subtitle="Department identity and historic assignments are preserved." onClose={() => !busy && setEditor(null)}>
+      <form className="dialog-form" onSubmit={saveDepartment}>
+        <label>Department name<input required maxLength={100} value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Production"/></label>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={() => setEditor(null)} disabled={busy}>Cancel</button><button className="primary-btn" disabled={busy}>{busy ? 'Saving…' : 'Save department'}</button></div>
+      </form>
+    </Modal>}
+
+    {deactivateTarget && <Modal title="Deactivate department?" subtitle={deactivateTarget.name} onClose={() => !busy && setDeactivateTarget(null)}>
+      <form className="dialog-form" onSubmit={deactivate}>
+        <div className="department-confirm-stats"><strong>{counts(deactivateTarget).total} employees assigned</strong><span>{counts(deactivateTarget).active} active · {counts(deactivateTarget).inactive} inactive</span></div>
+        <label>Employee handling<select value={deactivateMode} onChange={e => setDeactivateMode(e.target.value)}><option value="unassign">Unassign all employees</option><option value="move">Move employees to another active department</option></select></label>
+        {deactivateMode === 'move' && <label>Destination department<select required value={deactivateDestination} onChange={e => setDeactivateDestination(e.target.value)}><option value="">Choose destination</option>{activeDepartments.filter(d => d.id !== deactivateTarget.id).map(d => <option value={d.id} key={d.id}>{d.name}</option>)}</select></label>}
+        <label>Reason<textarea required minLength={3} maxLength={1000} value={reason} onChange={e => setReason(e.target.value)} placeholder="Reason for deactivation"/></label>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={() => setDeactivateTarget(null)} disabled={busy}>Cancel</button><button className="primary-btn danger-btn" disabled={busy}>{busy ? 'Applying…' : 'Confirm deactivation'}</button></div>
+      </form>
+    </Modal>}
+
+    {bulkOpen && <Modal title="Reassign employees" subtitle="Apply the same destination to the selected active and inactive staff." onClose={() => !busy && setBulkOpen(false)}>
+      <form className="dialog-form" onSubmit={reassignSelected}>
+        <div className="department-confirm-stats"><strong>{selected.length} employees selected</strong><span>{selectedActive} active · {selectedInactive} inactive</span></div>
+        <label>Destination department<select value={destination} onChange={e => setDestination(e.target.value)}><option value="">Unassigned</option>{activeDepartments.filter(d => d.id !== details?.id).map(d => <option value={d.id} key={d.id}>{d.name}</option>)}</select></label>
+        <label>Reason<textarea required minLength={3} maxLength={1000} value={reason} onChange={e => setReason(e.target.value)} placeholder="Reason for reassignment"/></label>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={() => setBulkOpen(false)} disabled={busy}>Cancel</button><button className="primary-btn" disabled={busy || !selected.length}>{busy ? 'Updating…' : 'Confirm reassignment'}</button></div>
+      </form>
+    </Modal>}
+
+    {historyEmployee && <Modal title="Department assignment history" subtitle={historyEmployee.full_name + ' · ' + historyEmployee.employee_code} onClose={() => { setHistoryEmployee(null); setHistory(null) }}>
+      {!history ? <div className="department-empty">Loading history…</div> : <div className="department-history-list">
+        {history.assignments.map(item => <article key={item.id}><div><strong>{item.department_name}</strong><span>{item.effective_from} – {item.effective_to || 'Current'}</span></div><p>{item.reason}</p><small>Recorded by {item.created_by}</small></article>)}
+        {!history.assignments.length && <div className="department-empty">No assignment history.</div>}
+      </div>}
+    </Modal>}
+  </section>
+}
+
 function App() {
   const [sessionToken,setSessionToken] = useState(sessionStorage.getItem('attendease_admin_token') || '')
   const [page, setPage] = useState<Page>('Overview')
@@ -2077,6 +2407,7 @@ function App() {
   const [savingEmployeeEdit,setSavingEmployeeEdit]=useState(false)
   const [confirmEmployee,setConfirmEmployee]=useState<Employee|null>(null)
   const [loading, setLoading] = useState(false)
+  const [dataRefreshVersion, setDataRefreshVersion] = useState(0)
 
   async function refresh() {
     try {
@@ -2099,6 +2430,8 @@ function App() {
       setError('')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load employee data')
+    } finally {
+      setDataRefreshVersion(value => value + 1)
     }
   }
 
@@ -2296,12 +2629,12 @@ function App() {
         </>}
       </section>}
 
-      {page === 'Departments' && <section>
-        <div className="page-heading"><div><div className="eyebrow">ORGANIZATION</div><h1>Departments</h1><p>Organize employees by department.</p></div><button className="primary-btn" onClick={() => setDepartmentModal(true)}><Plus size={17}/> Add department</button></div>
-        <div className="department-grid">{departments.map(d => <div className="department-card" key={d.id}><div className="department-icon"><Building2 size={20}/></div><div><strong>{d.name}</strong><span>{employees.filter(e => e.department_id === d.id && e.is_active).length} active employees</span></div><span className="status-badge active">Active</span></div>)}
-          {departments.length === 0 && <div className="panel empty-state">No departments yet. Create departments before registering employees.</div>}
-        </div>
-      </section>}
+      {page === 'Departments' && <DepartmentManagementPage
+        onViewEmployee={employee => { setSelectedEmployee(employee); setPage('Employees') }}
+        onEditEmployee={openEmployeeEdit}
+        refreshKey={dataRefreshVersion}
+        onDataChanged={refresh}
+      />}
 
       {page === 'Face terminal' && <FaceTerminal />}
 
