@@ -63,6 +63,21 @@ def build_monthly_report(
     assignments_by_employee: dict[int, list] = {}
     for assignment in assignment_rows:
         assignments_by_employee.setdefault(assignment.employee_id, []).append(assignment)
+    referenced_department_ids = {
+        assignment.department_id
+        for assignment in assignment_rows
+        if assignment.department_id is not None
+    } | {
+        employee.department_id
+        for employee in employees
+        if employee.department_id is not None
+    }
+    departments_by_id = {
+        department.id: department.name
+        for department in db.query(models.Department).filter(
+            models.Department.id.in_(referenced_department_ids or {-1})
+        ).all()
+    }
 
     def department_for_work_date(employee, work_date):
         rows = assignments_by_employee.get(employee.id, [])
@@ -73,13 +88,10 @@ def build_monthly_report(
         ]
         if matching:
             selected = matching[-1]
-            department = db.query(models.Department).filter(
-                models.Department.id == selected.department_id
-            ).first() if selected.department_id is not None else None
-            return selected.department_id, department.name if department else ""
+            return selected.department_id, departments_by_id.get(selected.department_id, "")
         # Preserve Phase 21 behaviour for dates before the baseline start,
         # and for legacy fixtures that have not been migrated yet.
-        return employee.department_id, employee.department.name if employee.department else ""
+        return employee.department_id, departments_by_id.get(employee.department_id, "")
 
     events_by_employee: dict[int, list] = {employee_id: [] for employee_id in employee_ids}
     if employee_ids:
