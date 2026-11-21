@@ -292,6 +292,7 @@ def test_settings_namespace_fills_fields_missing_from_older_snapshots():
     settings = settings_namespace({
         "standard_required_hours": 9,
         "night_window_start": "02:00:00",
+        "night_window_end": None,
     })
 
     assert settings.standard_required_hours == 9
