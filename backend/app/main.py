@@ -716,8 +716,12 @@ def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admi
         raise HTTPException(status_code=409, detail="Employee ID already exists")
 
     if payload.department_id is not None:
-        department = db.get(models.Department, payload.department_id)
-        if department is None or not department.is_active:
+        department = db.query(models.Department).filter(
+            models.Department.id == payload.department_id,
+            models.Department.company_id == admin.company_id,
+            models.Department.is_active.is_(True),
+        ).first()
+        if department is None:
             raise HTTPException(status_code=404, detail="Department not found")
 
     employee = models.Employee(
