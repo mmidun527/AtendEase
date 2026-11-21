@@ -16,6 +16,7 @@ from app.settings_service import (
     ensure_settings_baseline,
     india_today,
     settings_for_date,
+    settings_namespace,
     shift_assignment_for_date,
 )
 
@@ -285,3 +286,19 @@ def test_calendar_working_day_override_is_still_a_scheduled_workday():
     assert info["is_scheduled_workday"] is True
     assert summary["status"] == "absent"
     db.close()
+
+
+def test_settings_namespace_fills_fields_missing_from_older_snapshots():
+    settings = settings_namespace({
+        "standard_required_hours": 9,
+        "night_window_start": "02:00:00",
+        "night_window_end": None,
+    })
+
+    assert settings.standard_required_hours == 9
+    assert settings.night_required_hours == 7
+    assert settings.night_window_start == time(2, 0)
+    assert settings.night_window_end == time(8, 30)
+    assert settings.attendance_day_start == time(0, 0)
+    assert settings.ot_minimum_minutes == 60
+    assert settings.manual_scan_button_enabled is True
