@@ -2052,9 +2052,13 @@ function DailyAttendanceOverview({
 function DepartmentManagementPage({
   onViewEmployee,
   onEditEmployee,
+  refreshKey,
+  onDataChanged,
 }: {
   onViewEmployee: (employee: Employee) => void
   onEditEmployee: (employee: Employee) => void
+  refreshKey: number
+  onDataChanged: () => Promise<void>
 }) {
   const [departments, setDepartments] = useState<Department[]>([])
   const [employees, setEmployees] = useState<Employee[]>([])
@@ -2109,17 +2113,12 @@ function DepartmentManagementPage({
     }
   }
 
-  async function reloadSelected() {
-    await refresh()
-    if (selectedId !== null) await loadDetails(selectedId)
-  }
-
-  useEffect(() => { void refresh() }, [])
   useEffect(() => {
     setDetails(null)
     setSelected([])
+    void refresh()
     if (selectedId !== null) void loadDetails(selectedId)
-  }, [selectedId])
+  }, [selectedId, refreshKey])
 
   const activeDepartments = departments.filter(d => d.is_active)
   const counts = (department: Department) => {
@@ -2174,8 +2173,7 @@ function DepartmentManagementPage({
         setNotice('Department renamed.')
       }
       setEditor(null)
-      await refresh()
-      if (selectedId !== null) await loadDetails(selectedId)
+      await onDataChanged()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save department')
     } finally {
@@ -2201,7 +2199,7 @@ function DepartmentManagementPage({
       setSelected([])
       setReason('')
       setDestination('')
-      await reloadSelected()
+      await onDataChanged()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not reassign employees')
     } finally {
@@ -2228,7 +2226,7 @@ function DepartmentManagementPage({
       setSelectedId(null)
       setReason('')
       setDeactivateDestination('')
-      await refresh()
+      await onDataChanged()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not deactivate department')
     } finally {
@@ -2409,6 +2407,7 @@ function App() {
   const [savingEmployeeEdit,setSavingEmployeeEdit]=useState(false)
   const [confirmEmployee,setConfirmEmployee]=useState<Employee|null>(null)
   const [loading, setLoading] = useState(false)
+  const [dataRefreshVersion, setDataRefreshVersion] = useState(0)
 
   async function refresh() {
     try {
@@ -2431,6 +2430,8 @@ function App() {
       setError('')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load employee data')
+    } finally {
+      setDataRefreshVersion(value => value + 1)
     }
   }
 
@@ -2631,6 +2632,8 @@ function App() {
       {page === 'Departments' && <DepartmentManagementPage
         onViewEmployee={employee => { setSelectedEmployee(employee); setPage('Employees') }}
         onEditEmployee={openEmployeeEdit}
+        refreshKey={dataRefreshVersion}
+        onDataChanged={refresh}
       />}
 
       {page === 'Face terminal' && <FaceTerminal />}
