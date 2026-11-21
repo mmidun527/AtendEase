@@ -33,6 +33,7 @@ from .attendance_service import now_ist_naive, next_punch_for_employee, employee
 from .face_service import build_template, recognize, detect_face_count, FaceModelUnavailable, FaceProcessingError
 from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
 from .department_service import ensure_initial_assignment, change_employee_department, india_business_date
+from .settings_service import (ensure_settings_baseline, settings_for_date, save_settings_revision, assign_employee_shift, apply_weekly_schedule, current_weekly_schedule, create_annual_holiday, deactivate_annual_holiday, india_today)
 from .schemas import (
     HealthResponse, DepartmentCreate, DepartmentRead, DepartmentUpdate, DepartmentDeactivate, EmployeeDepartmentAssignmentRequest,
     EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate, AutoPunchPayload, PendingPunchResolutionPayload
@@ -67,9 +68,9 @@ def _reconcile_stale_sessions_once():
                 if employee is None:
                     db.rollback()
                     continue
-                settings = db.query(models.AttendanceSettings).first()
+                settings = settings_for_date(db, now.date(), company_id)
                 if settings is None:
-                    settings = models.AttendanceSettings()
+                    settings = models.AttendanceSettings(company_id=company_id)
                 get_or_reconcile_session(db, employee, settings, now)
                 db.commit()
             except Exception:
@@ -140,6 +141,23 @@ async def lifespan(app: FastAPI):
             for column, definition in punch_additions.items():
                 if column not in cols:
                     connection.execute(text(f"ALTER TABLE punch_events ADD COLUMN {column} {definition}"))
+        if "shift_rules" in tables:
+            cols = {c["name"] for c in inspect(engine).get_columns("shift_rules")}
+            for column, definition in {
+                "start_time": "TIME NULL",
+                "end_time": "TIME NULL",
+                "grace_period_minutes": "INTEGER NOT NULL DEFAULT 0",
+            }.items():
+                if column not in cols:
+                    connection.execute(text(f"ALTER TABLE shift_rules ADD COLUMN {column} {definition}"))
+        if "attendance_calendar_days" in tables:
+            cols = {c["name"] for c in inspect(engine).get_columns("attendance_calendar_days")}
+            for column, definition in {
+                "source": "VARCHAR(30) NOT NULL DEFAULT 'manual'",
+                "source_record_id": "INTEGER NULL",
+            }.items():
+                if column not in cols:
+                    connection.execute(text(f"ALTER TABLE attendance_calendar_days ADD COLUMN {column} {definition}"))
         if "admin_users" in tables:
             legacy_name = connection.execute(text("SELECT company_name FROM admin_users WHERE company_name <> '' ORDER BY id LIMIT 1")).scalar()
             if legacy_name:
@@ -180,9 +198,22 @@ async def lifespan(app: FastAPI):
         db.commit()
     ENROLLMENT_DIR.mkdir(parents=True, exist_ok=True)
     with SessionLocal() as db:
-        if db.query(models.AttendanceSettings).count() == 0:
-            db.add(models.AttendanceSettings())
-            db.commit()
+        companies = db.query(models.Company).order_by(models.Company.id.asc()).all()
+        for company in companies:
+            setting = db.query(models.AttendanceSettings).filter(
+                models.AttendanceSettings.company_id == company.id
+            ).order_by(models.AttendanceSettings.id.asc()).first()
+            if setting is None:
+                setting = models.AttendanceSettings(company_id=company.id)
+                db.add(setting)
+                db.flush()
+            ensure_settings_baseline(db, setting)
+        if not companies and db.query(models.AttendanceSettings).count() == 0:
+            setting = models.AttendanceSettings(company_id=1)
+            db.add(setting)
+            db.flush()
+            ensure_settings_baseline(db, setting)
+        db.commit()
         if db.query(models.SubscriptionPlan).count() == 0:
             db.add_all([
                 models.SubscriptionPlan(name="Starter", monthly_price=499, annual_price=4990, max_employees=25, max_admins=2, storage_limit_mb=250, features_json='["Attendance","Monthly reports","Excel export"]'),
@@ -1029,10 +1060,9 @@ def employee_profile(
 
     today = attendance_work_date(db, now_ist_naive())
     start_date = today - timedelta(days=history_days - 1)
-    settings = db.query(models.AttendanceSettings).first()
-    day_start = settings.attendance_day_start if settings else time(0, 0)
-    event_start = datetime.combine(start_date - timedelta(days=1), day_start)
-    event_end = datetime.combine(today + timedelta(days=2), day_start)
+    # Broad prefetch: individual daily summaries use the effective day-start.
+    event_start = datetime.combine(start_date - timedelta(days=1), time(0, 0))
+    event_end = datetime.combine(today + timedelta(days=3), time(0, 0))
     events = db.query(models.PunchEvent).filter(
         models.PunchEvent.employee_id == employee.id,
         models.PunchEvent.is_voided.is_(False),
@@ -1046,7 +1076,6 @@ def employee_profile(
         work_date = start_date + timedelta(days=offset)
         summary = employee_day_summary(
             db, employee, work_date,
-            settings_override=settings,
             events_override=events,
         )
         history.append({
@@ -1360,9 +1389,9 @@ def attendance_status(employee_id: int, db: Session = Depends(get_db), user=Depe
         models.PunchEvent.employee_id == employee_id,
         models.PunchEvent.is_voided.is_(False),
     ).order_by(models.PunchEvent.occurred_at.desc(), models.PunchEvent.id.desc()).first()
-    settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
-    from .session_service import get_or_reconcile_session, session_age_hours
     timestamp = now_ist_naive()
+    settings = settings_for_date(db, timestamp.date(), employee.company_id) or models.AttendanceSettings(company_id=employee.company_id)
+    from .session_service import get_or_reconcile_session, session_age_hours
     current_session = get_or_reconcile_session(db, employee, settings, timestamp)
     db.commit()
     last = db.query(models.PunchEvent).filter(models.PunchEvent.employee_id == employee_id, models.PunchEvent.is_voided.is_(False)).order_by(models.PunchEvent.occurred_at.desc(), models.PunchEvent.id.desc()).first()
@@ -1389,11 +1418,9 @@ def _perform_attendance_punch(db: Session, employee_id: int, confidence: float, 
     if confidence < 0.45:
         raise HTTPException(status_code=403, detail="Face match score is below the minimum punch threshold.")
 
-    settings = db.query(models.AttendanceSettings).first()
+    settings = settings_for_date(db, attendance_work_date(db, timestamp), employee.company_id)
     if settings is None:
-        settings = models.AttendanceSettings()
-        db.add(settings)
-        db.flush()
+        settings = models.AttendanceSettings(company_id=employee.company_id)
 
     current = get_or_reconcile_session(db, employee, settings, timestamp)
     is_stale_session = bool(current and current.status == "stale_pending_review")
@@ -1794,7 +1821,7 @@ def admin_overview(db: Session = Depends(get_db), admin=Depends(require_admin)):
 
     now = now_ist_naive()
     work_date = attendance_work_date(db, now)
-    settings = db.query(models.AttendanceSettings).first()
+    settings = settings_for_date(db, work_date, admin.company_id)
     day_start = settings.attendance_day_start if settings and settings.attendance_day_start else time(0, 0)
     stale_hours = max(1, int(settings.max_open_session_hours if settings else 20))
 
@@ -1807,8 +1834,8 @@ def admin_overview(db: Session = Depends(get_db), admin=Depends(require_admin)):
         models.Department.is_active.is_(True)
     ).count()
 
-    # The company calendar treats explicitly entered dates as non-working;
-    # otherwise, the existing attendance service treats a date as a workday.
+    # Explicit calendar entries can represent either non-working dates or
+    # a special working-day override; unmarked dates remain scheduled workdays.
     calendar_start = work_date - timedelta(days=45)
     calendar_rows = db.query(AttendanceCalendarDay).filter(
         AttendanceCalendarDay.calendar_date >= calendar_start,
@@ -1850,7 +1877,7 @@ def admin_overview(db: Session = Depends(get_db), admin=Depends(require_admin)):
             return {
                 "calendar_day_type": entry.day_type,
                 "calendar_title": entry.title,
-                "is_scheduled_workday": False,
+                "is_scheduled_workday": entry.day_type == "working_day",
             }
         return {
             "calendar_day_type": "working_day",
@@ -2133,6 +2160,59 @@ class AttendanceSettingsPayload(BaseModel):
     face_rearm_seconds: int = Field(default=3, ge=1, le=15)
     manual_scan_button_enabled: bool = True
 
+class ShiftCreatePayload(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    required_hours: int = Field(ge=1, le=24)
+    start_time: time | None = None
+    end_time: time | None = None
+    applies_from: time | None = None
+    grace_period_minutes: int = Field(default=0, ge=0, le=180)
+    is_default: bool = False
+
+
+class ShiftUpdatePayload(ShiftCreatePayload):
+    is_active: bool = True
+
+
+class ShiftAssignmentPayload(BaseModel):
+    employee_ids: list[int] = Field(default_factory=list, max_length=500)
+    department_id: int | None = None
+    effective_from: date = Field(default_factory=india_today)
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class WeeklySchedulePayload(BaseModel):
+    schedule: list[dict] = Field(min_length=7, max_length=7)
+    effective_from: date = Field(default_factory=india_today)
+
+
+class AnnualHolidayPayload(BaseModel):
+    month: int = Field(ge=1, le=12)
+    day: int = Field(ge=1, le=31)
+    title: str = Field(min_length=1, max_length=160)
+    effective_from: date = Field(default_factory=india_today)
+
+
+class CompanySettingsPayload(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+
+
+class AccountUsernamePayload(BaseModel):
+    username: str = Field(min_length=3, max_length=80)
+
+
+class PasswordChangePayload(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=12, max_length=200)
+
+
+class AccountStatusPayload(BaseModel):
+    is_active: bool
+
+
+class AnnualHolidayUpdatePayload(AnnualHolidayPayload):
+    is_active: bool = True
+
 
 class SessionResolutionPayload(BaseModel):
     action: str = Field(pattern=r"^(record_out|void_in)$")
@@ -2154,7 +2234,7 @@ class AttendanceCorrectionPayload(BaseModel):
 class CalendarDayPayload(BaseModel):
     calendar_date: date
     title: str = Field(min_length=1, max_length=160)
-    day_type: str = Field(pattern=r"^(holiday|weekly_off|company_closed)$")
+    day_type: str = Field(pattern=r"^(holiday|weekly_off|company_closed|working_day)$")
 
 
 class TestingPunchPayload(BaseModel):
@@ -2225,37 +2305,542 @@ def bootstrap_status(db: Session = Depends(get_db)):
     return {"registration_open": True}
 
 
+def _settings_response(cfg, effective_from: date | None = None):
+    return {
+        "standard_required_hours": cfg.standard_required_hours,
+        "night_required_hours": cfg.night_required_hours,
+        "night_window_start": cfg.night_window_start.strftime("%H:%M"),
+        "night_window_end": cfg.night_window_end.strftime("%H:%M"),
+        "night_window_enabled": cfg.night_window_enabled,
+        "ot_minimum_minutes": cfg.ot_minimum_minutes,
+        "ot_half_hour_threshold": cfg.ot_half_hour_threshold,
+        "attendance_day_start": cfg.attendance_day_start.strftime("%H:%M"),
+        "max_open_session_hours": cfg.max_open_session_hours,
+        "punch_cooldown_minutes": cfg.punch_cooldown_minutes,
+        "face_stability_seconds": cfg.face_stability_seconds,
+        "recognition_consistent_frames": cfg.recognition_consistent_frames,
+        "face_rearm_seconds": cfg.face_rearm_seconds,
+        "manual_scan_button_enabled": cfg.manual_scan_button_enabled,
+        "effective_from": (effective_from or india_today()).isoformat(),
+    }
+
+
 @app.get("/api/admin/settings")
 def read_attendance_settings(db: Session = Depends(get_db), user=Depends(require_admin)):
-    cfg = db.query(models.AttendanceSettings).first()
+    today = india_today()
+    cfg = settings_for_date(db, today, user.company_id)
     if cfg is None:
-        cfg = models.AttendanceSettings(); db.add(cfg); db.commit(); db.refresh(cfg)
-    return {"standard_required_hours": cfg.standard_required_hours, "night_required_hours": cfg.night_required_hours,
-            "night_window_start": cfg.night_window_start.strftime("%H:%M"), "night_window_end": cfg.night_window_end.strftime("%H:%M"),
-            "night_window_enabled": cfg.night_window_enabled, "ot_minimum_minutes": cfg.ot_minimum_minutes,
-            "ot_half_hour_threshold": cfg.ot_half_hour_threshold, "attendance_day_start": cfg.attendance_day_start.strftime("%H:%M"),
-            "max_open_session_hours": cfg.max_open_session_hours, "punch_cooldown_minutes": cfg.punch_cooldown_minutes,
-            "face_stability_seconds": cfg.face_stability_seconds, "recognition_consistent_frames": cfg.recognition_consistent_frames,
-            "face_rearm_seconds": cfg.face_rearm_seconds,
-            "manual_scan_button_enabled": cfg.manual_scan_button_enabled}
+        cfg = db.query(models.AttendanceSettings).filter(
+            models.AttendanceSettings.company_id == user.company_id
+        ).order_by(models.AttendanceSettings.id.asc()).first()
+    if cfg is None:
+        cfg = models.AttendanceSettings(company_id=user.company_id)
+        db.add(cfg)
+        db.flush()
+    ensure_settings_baseline(db, cfg, actor=user.username)
+    db.commit()
+    return _settings_response(settings_for_date(db, today, user.company_id) or cfg)
+
+
+@app.get("/api/admin/settings/revisions")
+def list_attendance_settings_revisions(db: Session = Depends(get_db), user=Depends(require_admin)):
+    rows = db.query(models.AttendanceSettingsRevision).filter(
+        models.AttendanceSettingsRevision.company_id == user.company_id
+    ).order_by(models.AttendanceSettingsRevision.effective_from.desc()).all()
+    return [{"id": row.id, "effective_from": row.effective_from.isoformat(),
+             "created_by": row.created_by} for row in rows]
 
 
 @app.put("/api/admin/settings")
 def update_attendance_settings(payload: AttendanceSettingsPayload, db: Session = Depends(get_db), user=Depends(require_admin)):
     if payload.night_window_start >= payload.night_window_end:
         raise HTTPException(status_code=422, detail="Night shift window end must be later than its start.")
-    cfg = db.query(models.AttendanceSettings).first()
-    if cfg is None: cfg = models.AttendanceSettings(); db.add(cfg)
-    for key, value in payload.model_dump().items(): setattr(cfg, key, value)
-    _audit(db, user.username, "settings.attendance_rules_updated", "attendance_settings", str(cfg.id),
-           "Attendance and overtime rules updated", payload.model_dump(mode="json"))
+    today = india_today()
+    effective_from = payload.effective_from
+    if effective_from < today:
+        raise HTTPException(status_code=422, detail="Settings cannot be scheduled for a past date.")
+    cfg = db.query(models.AttendanceSettings).filter(
+        models.AttendanceSettings.company_id == user.company_id
+    ).order_by(models.AttendanceSettings.id.asc()).first()
+    if cfg is None:
+        cfg = models.AttendanceSettings(company_id=user.company_id)
+        db.add(cfg)
+        db.flush()
+    ensure_settings_baseline(db, cfg, actor=user.username)
+    values = payload.model_dump(exclude={"effective_from"})
+    before = {key: (getattr(cfg, key).isoformat() if hasattr(getattr(cfg, key), "isoformat") else getattr(cfg, key)) for key in values}
+    save_settings_revision(db, cfg, values, effective_from, user.username)
+    if effective_from == today:
+        for key, value in values.items():
+            setattr(cfg, key, value)
+    _audit(db, user.username, "settings.attendance_rules_scheduled", "attendance_settings", str(cfg.id),
+           "Attendance and overtime rules scheduled", {
+               "effective_from": effective_from.isoformat(),
+               "before": before,
+               "after": payload.model_dump(mode="json"),
+           })
     db.commit()
-    return read_attendance_settings(db, user)
+    return _settings_response(settings_for_date(db, today, user.company_id) or cfg, effective_from)
+
+
+@app.get("/api/admin/company")
+def get_company_settings(db: Session = Depends(get_db), user=Depends(require_admin)):
+    company = db.query(models.Company).filter(models.Company.id == user.company_id).first()
+    if company is None:
+        raise HTTPException(status_code=404, detail="Company not found.")
+    return {"id": company.id, "name": company.name, "is_active": company.is_active,
+            "created_at": company.created_at.isoformat() if company.created_at else None}
+
+
+@app.patch("/api/admin/company")
+def update_company_settings(payload: CompanySettingsPayload, db: Session = Depends(get_db), user=Depends(require_admin)):
+    company = db.query(models.Company).filter(models.Company.id == user.company_id).first()
+    if company is None:
+        raise HTTPException(status_code=404, detail="Company not found.")
+    name = payload.name.strip()
+    if len(name) < 2:
+        raise HTTPException(status_code=422, detail="Company name is required.")
+    before = company.name
+    company.name = name
+    for account in db.query(models.AdminUser).filter(
+        models.AdminUser.company_id == user.company_id
+    ).all():
+        account.company_name = name
+    _audit(db, user.username, "company.settings_updated", "company", str(company.id),
+           "Company name updated", {"before": before, "after": name})
+    db.commit()
+    return {"id": company.id, "name": company.name, "is_active": company.is_active}
+
+
+@app.get("/api/admin/accounts")
+def list_company_accounts(db: Session = Depends(get_db), user=Depends(require_admin)):
+    rows = db.query(models.AdminUser).filter(
+        models.AdminUser.company_id == user.company_id
+    ).order_by(models.AdminUser.created_at.asc(), models.AdminUser.id.asc()).all()
+    return [{"id": row.id, "username": row.username, "role": row.role,
+             "is_active": row.is_active, "created_at": row.created_at.isoformat(),
+             "is_current": row.id == user.id} for row in rows]
+
+
+@app.patch("/api/admin/account")
+def update_own_account(payload: AccountUsernamePayload, db: Session = Depends(get_db), user=Depends(require_admin)):
+    username = payload.username.strip()
+    duplicate_id = db.execute(text(
+        "SELECT id FROM admin_users WHERE username = :username AND id <> :current_id"
+    ), {"username": username, "current_id": user.id}).scalar_one_or_none()
+    if duplicate_id is not None:
+        raise HTTPException(status_code=409, detail="Username already exists.")
+    previous = user.username
+    user.username = username
+    _audit(db, previous, "account.username_updated", "admin_user", str(user.id),
+           "Account username updated", {"before": previous, "after": username})
+    db.commit()
+    return {"message": "Username updated. Sign in again with the new username.", "username": username}
+
+
+@app.post("/api/admin/account/change-password")
+def change_own_password(payload: PasswordChangePayload, db: Session = Depends(get_db), user=Depends(require_admin)):
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    try:
+        user.password_hash = hash_password(payload.new_password)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    _audit(db, user.username, "account.password_changed", "admin_user", str(user.id),
+           "Password changed", None)
+    db.commit()
+    return {"message": "Password changed. Sign in again."}
+
+
+@app.patch("/api/admin/accounts/{account_id}/status")
+def set_company_account_status(account_id: int, payload: AccountStatusPayload,
+                               db: Session = Depends(get_db), user=Depends(require_admin)):
+    account = db.query(models.AdminUser).filter(
+        models.AdminUser.id == account_id,
+        models.AdminUser.company_id == user.company_id,
+    ).first()
+    if account is None:
+        raise HTTPException(status_code=404, detail="Account not found.")
+    if account.id == user.id and not payload.is_active:
+        raise HTTPException(status_code=409, detail="You cannot deactivate your own signed-in account.")
+    if account.role == "admin" and account.is_active and not payload.is_active:
+        active_admins = db.query(models.AdminUser).filter(
+            models.AdminUser.company_id == user.company_id,
+            models.AdminUser.role == "admin",
+            models.AdminUser.is_active.is_(True),
+        ).count()
+        if active_admins <= 1:
+            raise HTTPException(status_code=409, detail="The company must retain at least one active Admin.")
+    account.is_active = payload.is_active
+    _audit(db, user.username, "account.status_updated", "admin_user", str(account.id),
+           "Account activation status updated", {"is_active": payload.is_active})
+    db.commit()
+    return {"id": account.id, "username": account.username, "role": account.role, "is_active": account.is_active}
+
+
+@app.get("/api/admin/shifts")
+def list_company_shifts(db: Session = Depends(get_db), user=Depends(require_admin)):
+    rows = db.query(models.ShiftRule).filter(
+        models.ShiftRule.company_id == user.company_id
+    ).order_by(models.ShiftRule.is_active.desc(), models.ShiftRule.name.asc()).all()
+    today = india_today()
+    output = []
+    for shift in rows:
+        assignments = db.query(models.EmployeeShiftAssignment).filter(
+            models.EmployeeShiftAssignment.company_id == user.company_id,
+            models.EmployeeShiftAssignment.shift_rule_id == shift.id,
+            models.EmployeeShiftAssignment.effective_from <= today,
+            (models.EmployeeShiftAssignment.effective_to.is_(None))
+            | (models.EmployeeShiftAssignment.effective_to > today),
+        ).all()
+        output.append({
+            "id": shift.id, "name": shift.name, "required_hours": shift.required_hours,
+            "start_time": shift.start_time.strftime("%H:%M") if shift.start_time else None,
+            "end_time": shift.end_time.strftime("%H:%M") if shift.end_time else None,
+            "applies_from": shift.applies_from.strftime("%H:%M") if shift.applies_from else None,
+            "grace_period_minutes": shift.grace_period_minutes,
+            "is_default": shift.is_default, "is_active": shift.is_active,
+            "assigned_employee_count": len(assignments),
+        })
+    return output
+
+
+def _validate_shift_times(payload):
+    if (payload.start_time is None) != (payload.end_time is None):
+        raise HTTPException(status_code=422, detail="Provide both shift start and end times, or leave both empty.")
+
+
+@app.post("/api/admin/shifts", status_code=201)
+def create_company_shift(payload: ShiftCreatePayload, db: Session = Depends(get_db), user=Depends(require_admin)):
+    _validate_shift_times(payload)
+    name = payload.name.strip()
+    if db.query(models.ShiftRule).filter(
+        models.ShiftRule.company_id == user.company_id,
+        models.ShiftRule.name.ilike(name),
+    ).first():
+        raise HTTPException(status_code=409, detail="A shift with this name already exists.")
+    if payload.is_default:
+        db.query(models.ShiftRule).filter(
+            models.ShiftRule.company_id == user.company_id,
+            models.ShiftRule.is_default.is_(True),
+        ).update({models.ShiftRule.is_default: False}, synchronize_session=False)
+    shift = models.ShiftRule(
+        company_id=user.company_id, name=name, required_hours=payload.required_hours,
+        start_time=payload.start_time, end_time=payload.end_time,
+        applies_from=payload.applies_from, grace_period_minutes=payload.grace_period_minutes,
+        is_default=payload.is_default, is_active=True,
+    )
+    db.add(shift)
+    db.flush()
+    _audit(db, user.username, "shift.created", "shift_rule", str(shift.id),
+           "Shift created", payload.model_dump(mode="json"))
+    db.commit()
+    return {"id": shift.id, "name": shift.name, "required_hours": shift.required_hours,
+            "start_time": shift.start_time.strftime("%H:%M") if shift.start_time else None,
+            "end_time": shift.end_time.strftime("%H:%M") if shift.end_time else None,
+            "applies_from": shift.applies_from.strftime("%H:%M") if shift.applies_from else None,
+            "grace_period_minutes": shift.grace_period_minutes,
+            "is_default": shift.is_default, "is_active": shift.is_active,
+            "assigned_employee_count": 0}
+
+
+@app.patch("/api/admin/shifts/{shift_id}")
+def update_company_shift(shift_id: int, payload: ShiftUpdatePayload,
+                         db: Session = Depends(get_db), user=Depends(require_admin)):
+    _validate_shift_times(payload)
+    shift = db.query(models.ShiftRule).filter(
+        models.ShiftRule.id == shift_id,
+        models.ShiftRule.company_id == user.company_id,
+    ).first()
+    if shift is None:
+        raise HTTPException(status_code=404, detail="Shift not found.")
+    name = payload.name.strip()
+    duplicate = db.query(models.ShiftRule).filter(
+        models.ShiftRule.company_id == user.company_id,
+        models.ShiftRule.name.ilike(name),
+        models.ShiftRule.id != shift_id,
+    ).first()
+    if duplicate:
+        raise HTTPException(status_code=409, detail="A shift with this name already exists.")
+    if payload.is_default:
+        db.query(models.ShiftRule).filter(
+            models.ShiftRule.company_id == user.company_id,
+            models.ShiftRule.id != shift_id,
+        ).update({models.ShiftRule.is_default: False}, synchronize_session=False)
+    before = {"name": shift.name, "required_hours": shift.required_hours,
+              "is_active": shift.is_active}
+    for key in ("name", "required_hours", "start_time", "end_time", "applies_from",
+                "grace_period_minutes", "is_default", "is_active"):
+        setattr(shift, key, name if key == "name" else getattr(payload, key))
+    _audit(db, user.username, "shift.updated", "shift_rule", str(shift.id),
+           "Shift edited; existing effective-dated assignment snapshots retained",
+           {"before": before, "after": payload.model_dump(mode="json")})
+    db.commit()
+    return {"id": shift.id, "name": shift.name, "required_hours": shift.required_hours,
+            "start_time": shift.start_time.strftime("%H:%M") if shift.start_time else None,
+            "end_time": shift.end_time.strftime("%H:%M") if shift.end_time else None,
+            "applies_from": shift.applies_from.strftime("%H:%M") if shift.applies_from else None,
+            "grace_period_minutes": shift.grace_period_minutes,
+            "is_default": shift.is_default, "is_active": shift.is_active}
+
+
+@app.post("/api/admin/shifts/{shift_id}/assign")
+def assign_company_shift(shift_id: int, payload: ShiftAssignmentPayload,
+                         db: Session = Depends(get_db), user=Depends(require_admin)):
+    ids = list(dict.fromkeys(payload.employee_ids))
+    if payload.department_id is not None:
+        department = db.query(models.Department).filter(
+            models.Department.id == payload.department_id,
+            models.Department.company_id == user.company_id,
+            models.Department.is_active.is_(True),
+        ).first()
+        if department is None:
+            raise HTTPException(status_code=404, detail="Active department not found.")
+        ids.extend(row.id for row in db.query(models.Employee).filter(
+            models.Employee.company_id == user.company_id,
+            models.Employee.department_id == department.id,
+            models.Employee.is_active.is_(True),
+        ).all())
+        ids = list(dict.fromkeys(ids))
+    if not ids:
+        raise HTTPException(status_code=422, detail="Select employees or a department.")
+    if payload.effective_from < india_today():
+        raise HTTPException(status_code=422, detail="Shift assignments cannot be backdated.")
+    try:
+        for employee_id in ids:
+            assign_employee_shift(db, employee_id, shift_id, user.company_id,
+                                  user.username, payload.reason, payload.effective_from)
+        _audit(db, user.username, "shift.employees_assigned", "shift_rule", str(shift_id),
+               payload.reason, {"employee_ids": ids, "effective_from": payload.effective_from.isoformat()})
+        db.commit()
+        return {"assigned_count": len(ids), "employee_ids": ids,
+                "effective_from": payload.effective_from.isoformat()}
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/admin/shifts/assignments")
+def list_shift_assignments(on_date: date | None = None, db: Session = Depends(get_db), user=Depends(require_admin)):
+    selected_date = on_date or india_today()
+    employees = db.query(models.Employee).filter(
+        models.Employee.company_id == user.company_id
+    ).order_by(models.Employee.employee_code).all()
+    output = []
+    for employee in employees:
+        assignment = db.query(models.EmployeeShiftAssignment).filter(
+            models.EmployeeShiftAssignment.company_id == user.company_id,
+            models.EmployeeShiftAssignment.employee_id == employee.id,
+            models.EmployeeShiftAssignment.effective_from <= selected_date,
+            (models.EmployeeShiftAssignment.effective_to.is_(None))
+            | (models.EmployeeShiftAssignment.effective_to > selected_date),
+        ).order_by(models.EmployeeShiftAssignment.effective_from.desc()).first()
+        output.append({
+            "employee_id": employee.id, "employee_code": employee.employee_code,
+            "full_name": employee.full_name, "department_id": employee.department_id,
+            "department_name": employee.department.name if employee.department else "Unassigned",
+            "shift_id": assignment.shift_rule_id if assignment else None,
+            "shift_name": assignment.shift_name_snapshot if assignment else "Company default",
+            "required_hours": assignment.required_hours_snapshot if assignment else None,
+            "effective_from": assignment.effective_from.isoformat() if assignment else None,
+        })
+    return output
+
+
+@app.get("/api/admin/calendar/weekly")
+def get_weekly_calendar(db: Session = Depends(get_db), user=Depends(require_admin)):
+    return {"schedule": current_weekly_schedule(db, user.company_id, india_today())}
+
+
+@app.put("/api/admin/calendar/weekly")
+def put_weekly_calendar(payload: WeeklySchedulePayload,
+                        db: Session = Depends(get_db), user=Depends(require_admin)):
+    try:
+        result = apply_weekly_schedule(db, user.company_id, payload.schedule,
+                                       payload.effective_from, user.username)
+        _audit(db, user.username, "calendar.weekly_schedule_updated", "weekly_calendar",
+               None, "Recurring weekly schedule updated", {
+                   "effective_from": payload.effective_from.isoformat(),
+                   "schedule": payload.schedule, "generated": result,
+               })
+        db.commit()
+        return {"message": "Recurring schedule saved.", **result}
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/admin/calendar/annual-holidays")
+def list_annual_holidays(db: Session = Depends(get_db), user=Depends(require_admin)):
+    rows = db.query(models.AnnualHolidayRule).filter(
+        models.AnnualHolidayRule.company_id == user.company_id
+    ).order_by(models.AnnualHolidayRule.month, models.AnnualHolidayRule.day).all()
+    return [{"id": row.id, "month": row.month, "day": row.day, "title": row.title,
+             "effective_from": row.effective_from.isoformat(), "is_active": row.is_active}
+            for row in rows]
+
+
+@app.post("/api/admin/calendar/annual-holidays", status_code=201)
+def add_annual_holiday(payload: AnnualHolidayPayload,
+                       db: Session = Depends(get_db), user=Depends(require_admin)):
+    try:
+        row = create_annual_holiday(db, user.company_id, payload.month, payload.day,
+                                    payload.title, payload.effective_from, user.username)
+        _audit(db, user.username, "calendar.annual_holiday_created", "annual_holiday",
+               str(row.id), "Recurring annual holiday created", payload.model_dump(mode="json"))
+        db.commit()
+        return {"id": row.id, "month": row.month, "day": row.day, "title": row.title,
+                "effective_from": row.effective_from.isoformat(), "is_active": row.is_active}
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.patch("/api/admin/calendar/annual-holidays/{rule_id}")
+def update_annual_holiday(rule_id: int, payload: AnnualHolidayUpdatePayload,
+                          db: Session = Depends(get_db), user=Depends(require_admin)):
+    row = db.query(models.AnnualHolidayRule).filter(
+        models.AnnualHolidayRule.id == rule_id,
+        models.AnnualHolidayRule.company_id == user.company_id,
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Recurring holiday not found.")
+    duplicate_rule = db.query(models.AnnualHolidayRule).filter(
+        models.AnnualHolidayRule.company_id == user.company_id,
+        models.AnnualHolidayRule.month == payload.month,
+        models.AnnualHolidayRule.day == payload.day,
+        models.AnnualHolidayRule.title.ilike(payload.title.strip()),
+        models.AnnualHolidayRule.id != rule_id,
+    ).first()
+    if duplicate_rule:
+        raise HTTPException(status_code=409, detail="A matching recurring holiday already exists.")
+    if payload.effective_from < india_today():
+        raise HTTPException(status_code=422, detail="Recurring holiday changes cannot be backdated.")
+    if payload.month not in range(1, 13) or payload.day > __import__("calendar").monthrange(2000, payload.month)[1]:
+        raise HTTPException(status_code=422, detail="Provide a valid month and day.")
+    old_title, old_month, old_day = row.title, row.month, row.day
+    future = db.query(models.AttendanceCalendarDay).filter(
+        models.AttendanceCalendarDay.company_id == user.company_id,
+        models.AttendanceCalendarDay.source == "annual_holiday",
+        models.AttendanceCalendarDay.source_record_id == row.id,
+        models.AttendanceCalendarDay.calendar_date >= india_today(),
+    ).all()
+    for entry in future:
+        db.delete(entry)
+    row.title = payload.title.strip()
+    row.month = payload.month
+    row.day = payload.day
+    row.effective_from = payload.effective_from
+    row.is_active = payload.is_active
+    if row.is_active:
+        from .settings_service import create_annual_holiday
+        # Re-materialize via a separate active rule helper while preserving this rule id.
+        for year in range(row.effective_from.year, min(row.effective_from.year + 5, 2100) + 1):
+            try:
+                holiday_date = date(year, row.month, row.day)
+            except ValueError:
+                continue
+            if holiday_date < row.effective_from:
+                continue
+            existing = db.query(models.AttendanceCalendarDay).filter(
+                models.AttendanceCalendarDay.company_id == user.company_id,
+                models.AttendanceCalendarDay.calendar_date == holiday_date,
+            ).first()
+            if existing is None:
+                db.add(models.AttendanceCalendarDay(
+                    company_id=user.company_id, calendar_date=holiday_date,
+                    title=row.title, day_type="holiday", source="annual_holiday",
+                    source_record_id=row.id, created_by=user.username,
+                ))
+    _audit(db, user.username, "calendar.annual_holiday_updated", "annual_holiday", str(row.id),
+           "Recurring annual holiday updated", {"before": {"title": old_title, "month": old_month, "day": old_day},
+                                               "after": payload.model_dump(mode="json")})
+    db.commit()
+    return {"id": row.id, "month": row.month, "day": row.day, "title": row.title,
+            "effective_from": row.effective_from.isoformat(), "is_active": row.is_active}
+
+
+@app.post("/api/admin/calendar/annual-holidays/{rule_id}/deactivate")
+def remove_annual_holiday(rule_id: int, db: Session = Depends(get_db), user=Depends(require_admin)):
+    try:
+        removed = deactivate_annual_holiday(db, user.company_id, rule_id, india_today())
+        _audit(db, user.username, "calendar.annual_holiday_deactivated", "annual_holiday",
+               str(rule_id), "Future generated dates removed; historical calendar retained",
+               {"future_records_removed": removed})
+        db.commit()
+        return {"message": "Recurring holiday deactivated.", "future_records_removed": removed}
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/admin/calendar/preview")
+def preview_company_calendar(year: int, month: int, db: Session = Depends(get_db), user=Depends(require_admin)):
+    if year < 2000 or year > 2100 or month not in range(1, 13):
+        raise HTTPException(status_code=422, detail="Invalid year or month.")
+    from calendar import monthrange
+    start = date(year, month, 1)
+    end = date(year, month, monthrange(year, month)[1])
+    rows = db.query(models.AttendanceCalendarDay).filter(
+        models.AttendanceCalendarDay.company_id == user.company_id,
+        models.AttendanceCalendarDay.calendar_date >= start,
+        models.AttendanceCalendarDay.calendar_date <= end,
+    ).order_by(models.AttendanceCalendarDay.calendar_date).all()
+    return [{"id": row.id, "calendar_date": row.calendar_date.isoformat(), "title": row.title,
+             "day_type": row.day_type, "source": row.source}
+            for row in rows]
+
+
+@app.patch("/api/admin/calendar/manual/{calendar_id}")
+def edit_manual_calendar_day(calendar_id: int, payload: CalendarDayPayload,
+                             db: Session = Depends(get_db), user=Depends(require_admin)):
+    row = db.query(models.AttendanceCalendarDay).filter(
+        models.AttendanceCalendarDay.id == calendar_id,
+        models.AttendanceCalendarDay.company_id == user.company_id,
+        models.AttendanceCalendarDay.source == "manual",
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Manual calendar entry not found.")
+    if row.calendar_date < india_today() or payload.calendar_date < india_today():
+        raise HTTPException(status_code=409, detail="Historical calendar entries cannot be edited.")
+    duplicate = db.query(models.AttendanceCalendarDay).filter(
+        models.AttendanceCalendarDay.company_id == user.company_id,
+        models.AttendanceCalendarDay.calendar_date == payload.calendar_date,
+        models.AttendanceCalendarDay.id != calendar_id,
+    ).first()
+    if duplicate:
+        raise HTTPException(status_code=409, detail="A calendar entry already exists for this date.")
+    before = {"calendar_date": row.calendar_date.isoformat(), "title": row.title, "day_type": row.day_type}
+    row.calendar_date = payload.calendar_date
+    row.title = payload.title.strip()
+    row.day_type = payload.day_type
+    _audit(db, user.username, "calendar.manual_entry_updated", "calendar_day", str(row.id),
+           "Manual calendar entry updated", {"before": before, "after": payload.model_dump(mode="json")})
+    db.commit()
+    return {"id": row.id, "calendar_date": row.calendar_date.isoformat(),
+            "title": row.title, "day_type": row.day_type, "created_by": row.created_by}
+
+
+@app.get("/api/admin/account/me")
+def account_profile(db: Session = Depends(get_db), user=Depends(require_admin)):
+    company = db.query(models.Company).filter(models.Company.id == user.company_id).first()
+    return {"id": user.id, "username": user.username, "role": user.role,
+            "company_name": company.name if company else user.company_name,
+            "company_id": user.company_id, "is_active": user.is_active}
 
 
 @app.get("/api/terminal/config")
 def terminal_config(db: Session = Depends(get_db), user=Depends(get_current_admin)):
-    cfg = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    company_id = getattr(user, "company_id", None)
+    if company_id is None:
+        # Compatibility for internal callers/tests without an authenticated
+        # company context. Real requests always carry the tenant identifier.
+        cfg = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    else:
+        cfg = settings_for_date(db, india_today(), company_id) or models.AttendanceSettings(company_id=company_id)
     return {
         "face_stability_seconds": cfg.face_stability_seconds,
         "recognition_consistent_frames": cfg.recognition_consistent_frames,
@@ -2339,7 +2924,7 @@ def create_testing_punch(
     db.commit()
     db.refresh(event)
     from .session_service import get_or_reconcile_session
-    settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    settings = settings_for_date(db, attendance_work_date(db, now_ist_naive()), employee.company_id) or models.AttendanceSettings(company_id=employee.company_id)
     get_or_reconcile_session(db, employee, settings, now_ist_naive())
     db.commit()
     refresh_daily_record(db, employee, attendance_work_date(db, stamp))
@@ -2368,7 +2953,7 @@ def create_testing_punches_bulk(payload: TestingPunchBulkPayload, db: Session = 
     _audit(db, user.username, "testing.punches_bulk_created", "employee", str(employee.id), "Bulk test vector imported", {"count": len(records)})
     db.commit()
     from .session_service import get_or_reconcile_session
-    settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    settings = settings_for_date(db, attendance_work_date(db, now_ist_naive()), employee.company_id) or models.AttendanceSettings(company_id=employee.company_id)
     get_or_reconcile_session(db, employee, settings, now_ist_naive())
     db.commit()
     return {"created_count": len(records), "message": f"Created {len(records)} testing punches."}
@@ -2404,7 +2989,7 @@ def delete_testing_punch(
            "Temporary testing punch removed", before)
     db.commit()
     if employee:
-        settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+        settings = settings_for_date(db, attendance_work_date(db, now_ist_naive()), employee.company_id) or models.AttendanceSettings(company_id=employee.company_id)
         from .session_service import get_or_reconcile_session
         get_or_reconcile_session(db, employee, settings, now_ist_naive())
         db.commit()
@@ -2581,7 +3166,7 @@ def resolve_pending_attendance_punch(
 def list_stale_attendance_sessions(db: Session = Depends(get_db), user=Depends(require_admin)):
     from .session_service import get_or_reconcile_session, session_age_hours
     now = now_ist_naive()
-    settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    settings = settings_for_date(db, attendance_work_date(db, now), user.company_id) or models.AttendanceSettings(company_id=user.company_id)
     employees = db.query(models.Employee).filter(models.Employee.is_active.is_(True)).all()
     for employee in employees:
         get_or_reconcile_session(db, employee, settings, now)
@@ -2719,7 +3304,9 @@ def correct_attendance_event(
     db.commit()
     employee = db.get(models.Employee, event.employee_id)
     if employee:
-        settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+        settings = settings_for_date(
+            db, attendance_work_date(db, now_ist_naive()), employee.company_id
+        ) or models.AttendanceSettings(company_id=employee.company_id)
         from .session_service import get_or_reconcile_session
         get_or_reconcile_session(db, employee, settings, now_ist_naive())
         db.commit()
@@ -2785,17 +3372,29 @@ def add_attendance_calendar_day(
     title = payload.title.strip()
     if not title:
         raise HTTPException(status_code=422, detail="Calendar title is required.")
+    if payload.calendar_date < india_today():
+        raise HTTPException(status_code=422, detail="New calendar overrides cannot be backdated.")
     existing = db.query(models.AttendanceCalendarDay).filter(
+        models.AttendanceCalendarDay.company_id == user.company_id,
         models.AttendanceCalendarDay.calendar_date == payload.calendar_date
     ).first()
-    if existing:
-        raise HTTPException(status_code=409, detail="A calendar entry already exists for this date.")
-    row = models.AttendanceCalendarDay(
-        calendar_date=payload.calendar_date, title=title, day_type=payload.day_type,
-        created_by=user.username,
-    )
-    db.add(row)
-    _audit(db, user.username, "calendar.created", "calendar_day", payload.calendar_date.isoformat(),
+    if existing and existing.source != "manual":
+        existing.title = title
+        existing.day_type = payload.day_type
+        existing.source = "manual"
+        existing.source_record_id = None
+        row = existing
+        action = "calendar.override_created"
+    elif existing:
+        raise HTTPException(status_code=409, detail="A manual calendar entry already exists for this date.")
+    else:
+        row = models.AttendanceCalendarDay(
+            calendar_date=payload.calendar_date, title=title, day_type=payload.day_type,
+            source="manual", created_by=user.username,
+        )
+        db.add(row)
+        action = "calendar.created"
+    _audit(db, user.username, action, "calendar_day", payload.calendar_date.isoformat(),
            None, {"title": title, "day_type": payload.day_type})
     db.commit()
     db.refresh(row)
@@ -2807,9 +3406,16 @@ def add_attendance_calendar_day(
 def delete_attendance_calendar_day(
     calendar_id: int, db: Session = Depends(get_db), user=Depends(require_admin)
 ):
-    row = db.get(models.AttendanceCalendarDay, calendar_id)
+    row = db.query(models.AttendanceCalendarDay).filter(
+        models.AttendanceCalendarDay.id == calendar_id,
+        models.AttendanceCalendarDay.company_id == user.company_id,
+    ).first()
     if row is None:
         raise HTTPException(status_code=404, detail="Calendar entry not found.")
+    if row.source != "manual":
+        raise HTTPException(status_code=409, detail="Recurring calendar records must be changed through their recurring rule.")
+    if row.calendar_date < india_today():
+        raise HTTPException(status_code=409, detail="Historical calendar entries cannot be removed.")
     details = {"calendar_date": row.calendar_date.isoformat(), "title": row.title, "day_type": row.day_type}
     db.delete(row)
     _audit(db, user.username, "calendar.deleted", "calendar_day", str(calendar_id),
