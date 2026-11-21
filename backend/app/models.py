@@ -68,6 +68,37 @@ class Employee(TenantMixin, Base):
         back_populates="employee", cascade="all, delete-orphan"
     )
 
+class EmployeeDepartmentAssignment(TenantMixin, Base):
+    """Effective-dated department attribution for one employee."""
+
+    __tablename__ = "employee_department_assignments"
+    __table_args__ = (
+        Index(
+            "ix_department_assignment_employee_date",
+            "company_id", "employee_id", "effective_from",
+        ),
+        Index(
+            "ix_department_assignment_open",
+            "company_id", "employee_id", "effective_to",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[int] = mapped_column(
+        ForeignKey("employees.id"), nullable=False, index=True
+    )
+    department_id: Mapped[int | None] = mapped_column(
+        ForeignKey("departments.id"), nullable=True, index=True
+    )
+    effective_from: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, nullable=False
+    )
+    created_by: Mapped[str] = mapped_column(String(80), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class ShiftRule(TenantMixin, Base):
     __tablename__ = "shift_rules"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -238,7 +269,7 @@ class AttendanceSettings(TenantMixin, Base):
     manual_scan_button_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
-_TENANT_MODELS = [Department, Employee, ShiftRule, FaceTemplate, FaceEnrollmentImage, PunchEvent, AttendanceSession, PendingAttendancePunch, DailyAttendance, AdminUser, AuditLog, FaceRecognitionGrant, AttendanceCalendarDay, AttendanceSettings]
+_TENANT_MODELS = [Department, Employee, EmployeeDepartmentAssignment, ShiftRule, FaceTemplate, FaceEnrollmentImage, PunchEvent, AttendanceSession, PendingAttendancePunch, DailyAttendance, AdminUser, AuditLog, FaceRecognitionGrant, AttendanceCalendarDay, AttendanceSettings]
 
 @event.listens_for(OrmSession, "do_orm_execute")
 def _apply_company_scope(execute_state):
