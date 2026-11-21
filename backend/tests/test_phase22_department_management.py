@@ -187,7 +187,7 @@ def test_monthly_department_filter_selects_only_matching_historical_days():
     }
     assert assembly_report["employee_count"] == 1
     assert {row["work_date"] for row in assembly_report["daily"]} == {
-        "2026-06-16"
+        f"2026-06-{day:02d}" for day in range(16, 31)
     }
     db.close()
 
