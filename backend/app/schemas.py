@@ -15,6 +15,21 @@ class DepartmentRead(BaseModel):
     name: str
     is_active: bool
 
+class DepartmentUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class DepartmentDeactivate(BaseModel):
+    action: str = Field(pattern=r"^(move|unassign)$")
+    destination_department_id: int | None = None
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class EmployeeDepartmentAssignmentRequest(BaseModel):
+    employee_ids: list[int] = Field(min_length=1, max_length=500)
+    destination_department_id: int | None = None
+    reason: str = Field(min_length=3, max_length=1000)
+
 class EmployeeCreate(BaseModel):
     employee_code: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
     full_name: str = Field(min_length=1, max_length=160)
@@ -24,6 +39,7 @@ class EmployeeUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=160)
     department_id: int | None = None
     is_active: bool | None = None
+    department_change_reason: str | None = Field(default=None, min_length=3, max_length=1000)
 
 class EmployeeRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
