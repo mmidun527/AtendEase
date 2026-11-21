@@ -1087,3 +1087,16 @@ footer{color:#a0acba;font-size:10px}
 @media(max-width:650px){.settings-tabs{margin:0 -2px}.settings-tabs button{padding:9px 11px}.settings-input-row,.settings-input-row-two,.settings-input-row-three,.settings-readonly-grid,.settings-weekdays{grid-template-columns:1fr}.settings-shift-row{grid-template-columns:1fr auto;align-items:start}.settings-shift-time{grid-column:1/-1}.settings-employee-picker{grid-template-columns:1fr}.settings-holiday-row{grid-template-columns:42px minmax(0,1fr) auto;row-gap:7px}.settings-holiday-row .text-btn,.settings-holiday-row .small-btn{justify-self:start}.settings-calendar-form{grid-template-columns:1fr}.settings-effective-date{grid-template-columns:1fr}.settings-calendar-day{min-height:48px;padding:5px}.settings-calendar-day small{font-size:7px}.settings-calendar-empty{min-height:48px}.settings-form-footer{align-items:stretch;flex-direction:column}.settings-form-footer .primary-btn{width:100%;justify-content:center}}
 
 .settings-calendar-actions{display:flex;align-items:center;gap:8px;white-space:nowrap}
+
+
+/* Phase 23 settings safety confirmations */
+.settings-weekly-preview{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid #d8e5f2;border-radius:10px;background:#f7faff}
+.settings-weekly-preview>div:first-child strong{display:block;color:#294969;font-size:12px}
+.settings-weekly-preview>div:first-child span{display:block;margin-top:4px;color:#7b8da1;font-size:9px}
+.settings-weekly-preview p{margin:0;color:#61758b;font-size:10px;line-height:1.6}
+.settings-weekly-preview>small{color:#6f8298;font-size:9px;font-weight:700}
+.settings-weekly-preview-dates{display:flex;flex-wrap:wrap;gap:6px}
+.settings-weekly-preview-dates span{padding:5px 8px;border:1px solid #e1eaf3;border-radius:6px;background:#fff;color:#45617d;font-size:9px;font-variant-numeric:tabular-nums}
+.settings-weekly-preview .settings-weekly-preview-note{padding-top:9px;border-top:1px solid #e4edf6;color:#7a8b9e}
+.settings-weekly-preview-actions{display:flex;justify-content:flex-end;gap:8px}
+@media(max-width:650px){.settings-weekly-preview-actions{flex-direction:column}.settings-weekly-preview-actions button{width:100%;justify-content:center}}
