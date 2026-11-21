@@ -2065,6 +2065,7 @@ function DepartmentManagementPage({
   const [notice, setNotice] = useState('')
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
+  const [departmentSort, setDepartmentSort] = useState('name')
   const [employeeSearch, setEmployeeSearch] = useState('')
   const [employeeStatus, setEmployeeStatus] = useState('all')
   const [faceStatus, setFaceStatus] = useState('all')
@@ -2137,7 +2138,10 @@ function DepartmentManagementPage({
   const shownDepartments = departments
     .filter(d => status === 'all' || (status === 'active' ? d.is_active : !d.is_active))
     .filter(d => d.name.toLowerCase().includes(search.trim().toLowerCase()))
-    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice()
+    .sort((a, b) => departmentSort === 'employees'
+      ? getDepartmentMetrics(employees.filter(e => e.department_id === b.id)).total - getDepartmentMetrics(employees.filter(e => e.department_id === a.id)).total
+      : a.name.localeCompare(b.name))
   const shownEmployees = filterDepartmentEmployees(details?.employees || [], {
     search: employeeSearch,
     status: employeeStatus as 'all' | 'active' | 'inactive',
@@ -2282,6 +2286,7 @@ function DepartmentManagementPage({
         <div className="department-directory-toolbar">
           <div className="search-box"><Search size={16}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search departments"/></div>
           <select className="date-input" value={status} onChange={e => setStatus(e.target.value)}><option value="all">All statuses</option><option value="active">Active only</option><option value="inactive">Inactive only</option></select>
+          <select className="date-input" value={departmentSort} onChange={e => setDepartmentSort(e.target.value)}><option value="name">Sort by name</option><option value="employees">Sort by employee count</option></select>
           <button className="icon-btn" onClick={refresh} disabled={loading}><RefreshCw size={15}/></button>
         </div>
         {loading ? <div className="department-empty">Loading departments…</div> : <div className="department-directory-grid">
