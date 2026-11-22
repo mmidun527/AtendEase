@@ -3186,9 +3186,11 @@ def developer_company_list(search:str="",status:str="all",sort:str="created_desc
             except ValueError: raise HTTPException(status_code=422,detail="created_before must be YYYY-MM-DD.")
         employee_count_query=db.query(models.Employee.company_id.label("company_id"),func.count(models.Employee.id).label("employee_count")).group_by(models.Employee.company_id).subquery()
         q=q.outerjoin(employee_count_query,models.Company.id==employee_count_query.c.company_id)
+        activity_query=db.query(models.AuditLog.company_id.label("company_id"),func.max(models.AuditLog.created_at).label("last_activity")).group_by(models.AuditLog.company_id).subquery()
+        q=q.outerjoin(activity_query,models.Company.id==activity_query.c.company_id)
         if min_employees is not None: q=q.filter(func.coalesce(employee_count_query.c.employee_count,0)>=max(0,min_employees))
         if max_employees is not None: q=q.filter(func.coalesce(employee_count_query.c.employee_count,0)<=max(0,max_employees))
-        sort_map={"name_asc":models.Company.name.asc(),"name_desc":models.Company.name.desc(),"created_asc":models.Company.created_at.asc(),"created_desc":models.Company.created_at.desc(),"employees_asc":func.coalesce(employee_count_query.c.employee_count,0).asc(),"employees_desc":func.coalesce(employee_count_query.c.employee_count,0).desc()}
+        sort_map={"name_asc":models.Company.name.asc(),"name_desc":models.Company.name.desc(),"created_asc":models.Company.created_at.asc(),"created_desc":models.Company.created_at.desc(),"employees_asc":func.coalesce(employee_count_query.c.employee_count,0).asc(),"employees_desc":func.coalesce(employee_count_query.c.employee_count,0).desc(),"last_activity_asc":activity_query.c.last_activity.asc(),"last_activity_desc":activity_query.c.last_activity.desc()}
         q=q.order_by(sort_map.get(sort,models.Company.created_at.desc()))
         total=q.count(); page=max(1,page); page_size=max(1,min(100,page_size))
         rows=q.offset((page-1)*page_size).limit(page_size).all()
