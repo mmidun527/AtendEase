@@ -3232,11 +3232,14 @@ def developer_company_profile(company_id:int,developer=Depends(_require_develope
         punches=db.query(models.PunchEvent).filter(models.PunchEvent.company_id==c.id).count()
         recent_punches=db.query(models.PunchEvent).filter(models.PunchEvent.company_id==c.id).order_by(models.PunchEvent.occurred_at.desc()).limit(1).all()
         audit=db.query(models.AuditLog).filter(models.AuditLog.company_id==c.id).order_by(models.AuditLog.created_at.desc()).limit(30).all()
+        latest_audit=db.query(func.max(models.AuditLog.created_at)).filter(models.AuditLog.company_id==c.id).scalar()
+        latest_punch=db.query(func.max(models.PunchEvent.occurred_at)).filter(models.PunchEvent.company_id==c.id).scalar()
+        last_activity=max([dt for dt in (latest_audit,latest_punch) if dt is not None]) if latest_audit or latest_punch else None
         plan=db.get(models.SubscriptionPlan,c.plan_id) if c.plan_id else None
         settings=db.query(models.AttendanceSettings).filter(models.AttendanceSettings.company_id==c.id).first()
         shifts=db.query(models.ShiftRule).filter(models.ShiftRule.company_id==c.id).all()
         developer_history=db.query(models.DeveloperAuditLog).filter(models.DeveloperAuditLog.entity_type=="company",models.DeveloperAuditLog.entity_id==str(c.id)).order_by(models.DeveloperAuditLog.created_at.desc()).limit(50).all()
-        return {"company":{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,"plan_name":plan.name if plan else "Custom / unassigned","max_employees":c.max_employees,"max_admins":c.max_admins,"storage_limit_mb":c.storage_limit_mb,"subscription_expires_at":c.subscription_expires_at.isoformat() if c.subscription_expires_at else None},
+        return {"company":{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,"plan_name":plan.name if plan else "Custom / unassigned","max_employees":c.max_employees,"max_admins":c.max_admins,"storage_limit_mb":c.storage_limit_mb,"subscription_expires_at":c.subscription_expires_at.isoformat() if c.subscription_expires_at else None,"last_activity_at":last_activity.isoformat() if last_activity else None},
         "developer_history":[{"id":x.id,"actor":x.actor_username,"action":x.action,"details":x.details,"created_at":x.created_at.isoformat() if x.created_at else None} for x in developer_history],
         "employees":{"total":len(emp),"active":sum(x.is_active for x in emp),"inactive":sum(not x.is_active for x in emp),"items":[{"id":x.id,"employee_code":x.employee_code,"full_name":x.full_name,"is_active":x.is_active,"created_at":x.created_at.isoformat() if x.created_at else None} for x in emp[:100]]},
         "accounts":{"total":len(admins),"admins":sum(x.role=="admin" for x in admins),"items":[{"id":x.id,"username":x.username,"role":x.role,"is_active":x.is_active,"created_at":x.created_at.isoformat() if x.created_at else None} for x in admins]},
