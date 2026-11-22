@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text, inspect, update
+from sqlalchemy import text, inspect, update, func
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -3179,7 +3179,9 @@ def developer_company_list(search:str="",status:str="all",sort:str="created_desc
         q=q.order_by(sort_map.get(sort,models.Company.created_at.desc()))
         total=q.count(); page=max(1,page); page_size=max(1,min(100,page_size))
         rows=q.offset((page-1)*page_size).limit(page_size).all()
-        return {"total":total,"page":page,"page_size":page_size,"pages":max(1,(total+page_size-1)//page_size),"companies":[{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,**_company_usage(db,c)} for c in rows]}
+        ids=[c.id for c in rows]
+        activity_map={cid:dt for cid,dt in db.query(models.AuditLog.company_id,func.max(models.AuditLog.created_at)).filter(models.AuditLog.company_id.in_(ids)).group_by(models.AuditLog.company_id).all()} if ids else {}
+        return {"total":total,"page":page,"page_size":page_size,"pages":max(1,(total+page_size-1)//page_size),"companies":[{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"last_activity":activity_map.get(c.id).isoformat() if activity_map.get(c.id) else None,"is_active":c.is_active,**_company_usage(db,c)} for c in rows]}
     finally: _restore_scope(db,previous)
 
 @app.post("/api/developer/companies/create",status_code=201)
