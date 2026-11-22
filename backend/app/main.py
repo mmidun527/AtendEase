@@ -3004,11 +3004,7 @@ def developer_testing_employees(company_id: int, developer=Depends(_require_deve
     company, previous = _developer_test_company(db, company_id, developer)
     try:
         employees = db.query(models.Employee).filter(models.Employee.is_active.is_(True)).order_by(models.Employee.employee_code).all()
-        return [{"id":e.id,"employee_code":e.employee_code,"full_name":e.full_name,"is_active":e.is_active,
-                 "department_id":e.department_id,"department_name":e.department.name if e.department else None,
-                 "created_at":e.created_at.isoformat() if e.created_at else None,
-                 "enrollment_image_count":0,"face_enrollment_status":"not_enrolled","recognition_ready":False}
-                for e in employees]
+        return [employee_to_read(employee, db).model_dump() for employee in employees]
     finally:
         _developer_test_restore_scope(db, previous)
 
