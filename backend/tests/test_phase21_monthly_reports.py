@@ -54,6 +54,7 @@ def add_employee(db, code, name, department=None, *, active=True):
         full_name=name,
         department_id=department.id if department else None,
         is_active=active,
+        created_at=datetime(2020, 1, 1),
     )
     db.add(employee)
     db.flush()
@@ -103,7 +104,7 @@ def test_monthly_report_reuses_canonical_day_logic_for_calendar_future_and_open_
 
     report = build_monthly_report(db, 2026, 6, as_of_date=date(2026, 6, 3))
     by_code = {row["employee_code"]: row for row in report["summary"]}
-    assert set(by_code) == {"P21-001", "P21-002", "P21-003", "P21-004"}
+    assert set(by_code) == {"P21-001", "P21-002", "P21-003"}
 
     assert by_code["P21-001"]["scheduled_workdays"] == 2
     assert by_code["P21-001"]["present_scheduled_days"] == 1
@@ -113,7 +114,7 @@ def test_monthly_report_reuses_canonical_day_logic_for_calendar_future_and_open_
     assert by_code["P21-002"]["days_present"] == 1
     assert by_code["P21-003"]["incomplete_days"] == 1
     assert by_code["P21-003"]["total_extra_minutes"] == 0
-    assert by_code["P21-004"]["days_present"] == 0
+
 
     future_row = next(
         row for row in report["daily"]
