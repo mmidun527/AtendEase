@@ -3207,7 +3207,8 @@ def developer_create_company(payload:DeveloperCompanyCreatePayload,developer=Dep
     try:
         name=payload.company_name.strip()
         username=payload.admin_username.strip()
-        if not name or not username: raise HTTPException(status_code=422,detail="Company name and Admin username are required.")
+        if len(name)<2: raise HTTPException(status_code=422,detail="Company name must contain at least 2 non-whitespace characters.")
+        if len(username)<3: raise HTTPException(status_code=422,detail="Admin username must contain at least 3 non-whitespace characters.")
         if db.query(models.AdminUser).filter(models.AdminUser.username==username).first(): raise HTTPException(status_code=409,detail="Username already exists.")
         company=models.Company(name=name,is_active=True); db.add(company); db.flush()
         starter=db.query(models.SubscriptionPlan).filter(models.SubscriptionPlan.name=="Starter",models.SubscriptionPlan.is_active.is_(True)).first()
