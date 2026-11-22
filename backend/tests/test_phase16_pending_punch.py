@@ -33,7 +33,7 @@ def make_employee(db, code="EMP16"):
     db.add(company)
     db.flush()
     db.info["company_id"] = company.id
-    employee = models.Employee(employee_code=code, full_name="Phase Sixteen Employee")
+    employee = models.Employee(employee_code=code, full_name="Phase Sixteen Employee", created_at=datetime(2020, 1, 1))
     settings = models.AttendanceSettings(
         standard_required_hours=8,
         max_open_session_hours=20,

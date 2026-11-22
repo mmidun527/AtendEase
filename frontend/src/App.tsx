@@ -23,7 +23,7 @@ const nav = [
   { label: 'Departments' as Page, icon: Building2 },
   { label: 'Settings' as Page, icon: Settings },
   { label: 'Session review' as Page, icon: AlertCircle },
-  { label: 'Testing' as Page, icon: Activity },
+
 ]
 
 
@@ -197,7 +197,7 @@ function MonthlyReportsPage() {
             <td><span className="report-session-summary">{row.sessions.length ? row.sessions.map(session => session.in_at.slice(11, 16) + '–' + (session.out_at ? session.out_at.slice(11, 16) : 'OPEN')).join(' · ') : '—'}</span></td>
             <td>{worked(row.total_minutes)}</td>
             <td>{worked(row.required_minutes)}</td>
-            <td className={row.extra_minutes < 0 ? 'short-hours-value' : ''}>{row.open_session ? '—' : signedTime(row.extra_minutes)}</td>
+            <td className={row.extra_minutes < 0 ? 'short-hours-value' : ''}>{row.open_session ? '00:00' : signedTime(row.extra_minutes)}</td>
           </tr>)}
           {!rows.length && <tr><td colSpan={9} className="empty-cell">No scheduled or recorded attendance dates for this selection.</td></tr>}
         </tbody>
@@ -628,7 +628,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
                 <td>{row.department||'Unassigned'}</td><td>{row.first_in?.slice(11,16)||'—'}</td>
                 <td>{row.last_out?.slice(11,16)||(row.open_session?<span className="working-now">Working</span>:'—')}</td>
                 <td className="numeric-cell">{hhmm(row.total_minutes)}</td><td className="numeric-cell">{hhmm(row.required_minutes)}</td>
-                <td className={row.extra_minutes<0?'short-hours-value numeric-cell':'numeric-cell'}>{signedMinutes(row.extra_minutes)}</td>
+                <td className={row.extra_minutes<0?'short-hours-value numeric-cell':'numeric-cell'}>{row.open_session?'00:00':signedMinutes(row.extra_minutes)}</td>
                 <td className="numeric-cell">{hhmm(Math.round(row.ot_hours*60))}</td>
                 <td><span className={'attendance-status '+row.status}>{statusLabel(row.status)}</span></td>
                 <td><button className="small-btn" onClick={()=>setExpandedEmployee(expandedEmployee===row.employee_id?null:row.employee_id)}>{expandedEmployee===row.employee_id?'Hide':'Details'}</button></td>
@@ -1442,7 +1442,8 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
 }
 
 function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
-  const [tab,setTab]=useState<'Overview'|'Companies'|'Plans'|'Audit'|'System'>('Overview')
+  const [tab,setTab]=useState<'Overview'|'Companies'|'Plans'|'Audit'|'System'|'Testing'>('Overview')
+  const [testingCompanyId,setTestingCompanyId]=useState('')
   const [data,setData]=useState<DeveloperOverviewData|null>(null)
   const [plans,setPlans]=useState<SubscriptionPlan[]>([])
   const [audit,setAudit]=useState<any[]>([])
@@ -1461,7 +1462,7 @@ function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
   const [companyDialogValue,setCompanyDialogValue]=useState('')
   const [companyConfirm,setCompanyConfirm]=useState<DeveloperCompany|null>(null)
   const [savingCompany,setSavingCompany]=useState(false)
-  const tabs:('Overview'|'Companies'|'Plans'|'Audit'|'System')[]=['Overview','Companies','Plans','Audit','System']
+  const tabs:('Overview'|'Companies'|'Plans'|'Audit'|'System'|'Testing')[]=['Overview','Companies','Plans','Audit','System','Testing']
   async function loadAll(){
     setLoading(true);setError('')
     try{const [o,p,a,s]=await Promise.all([developerApi.overview(),developerApi.plans(),developerApi.audit(),developerApi.system()]);setData(o);setPlans(p);setAudit(a);setSystem(s)}
@@ -1540,6 +1541,7 @@ function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
         <label>Plan name<input value={planName} onChange={e=>setPlanName(e.target.value)} required minLength={2}/></label><label>Monthly price (₹)<input type="number" min="0" value={monthly} onChange={e=>setMonthly(e.target.value)} required/></label><label>Annual price (₹)<input type="number" min="0" value={annual} onChange={e=>setAnnual(e.target.value)} required/></label><label>Max employees<input type="number" min="1" value={maxEmployees} onChange={e=>setMaxEmployees(e.target.value)} required/></label><label>Max admins<input type="number" min="1" value={maxAdmins} onChange={e=>setMaxAdmins(e.target.value)} required/></label><label>Storage limit (MB)<input type="number" min="1" value={storage} onChange={e=>setStorage(e.target.value)} required/></label><button className="primary-btn">Create plan</button>
       </form></div><div className="dev-panel"><h2>Subscription plans</h2><div className="dev-table"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Annual</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>{plans.map(p=><tr key={p.id}><td><strong>{p.name}</strong></td><td>₹{p.monthly_price.toLocaleString('en-IN')}</td><td>₹{p.annual_price.toLocaleString('en-IN')}</td><td>{p.max_employees}</td><td>{p.max_admins}</td><td>{p.storage_limit_mb} MB</td><td><span className={`dev-pill ${p.is_active?'':'off'}`}>{p.is_active?'Active':'Disabled'}</span></td><td><button className="secondary-btn" onClick={()=>togglePlan(p)}>{p.is_active?'Disable':'Enable'}</button></td></tr>)}</tbody></table></div></div></>}
       {tab==='Audit'&&<div className="dev-panel"><h2>Developer audit log</h2><p className="dev-muted">Authentication outcomes and developer changes to company and plan configuration.</p><div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>{audit.map(x=><tr key={x.id}><td>{new Date(x.created_at).toLocaleString()}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td><small>{x.details||'—'}</small></td></tr>)}</tbody></table></div>{!audit.length&&<p className="dev-muted">No developer audit events yet.</p>}</div>}
+      {tab==='Testing'&&<div className="dev-panel"><h2>Developer attendance testing</h2><p className="dev-muted">Choose a company workspace to create and remove isolated test punches. These operations are developer-authorized and scoped to the selected company.</p><label>Company workspace<select className="date-input" value={testingCompanyId} onChange={e=>setTestingCompanyId(e.target.value)}><option value="">Select company</option>{(data?.companies||[]).map(company=><option key={company.company_id} value={company.company_id}>{company.company_name} · ID {company.company_id}</option>)}</select></label>{testingCompanyId?<TestingPage employees={[]} developerCompanyId={Number(testingCompanyId)}/>:<p className="dev-muted">Select a company to load its active employees and testing punches.</p>}</div>}
       {tab==='System'&&<div className="dev-grid"><div className="dev-panel"><h2>Service health</h2>{[['API',system?.api],['Database',system?.database],['Version',system?.app_version],['Database engine',system?.database_dialect],['Python',system?.python_version],['Private storage path',system?.private_storage_path_exists?'Available':'Missing'],['YuNet model',system?.face_models?.yunet?'Available':'Missing'],['SFace model',system?.face_models?.sface?'Available':'Missing']].map(([k,v])=><div className="system-line" key={String(k)}><span>{k}</span><strong>{v??'—'}</strong></div>)}</div><div className="dev-panel"><h2>Disk usage</h2><p className="dev-muted">Filesystem metrics for private data volume or app directory.</p><strong>{system?.disk?.free_bytes?bytes(system.disk.free_bytes)+' free':'—'}</strong><div className="dev-pre">{system?.disk?JSON.stringify(system.disk,null,2):'No disk data available'}</div></div></div>}
       <div className="dev-footer">AttendEase · Developer console · Phase 16</div>
     </main>
@@ -2154,7 +2156,9 @@ function AdminSettingsPage() {
   </section>
 }
 
-function TestingPage({employees}:{employees:Employee[]}) {
+function TestingPage({employees,developerCompanyId}:{employees:Employee[];developerCompanyId?:number}) {
+  const [developerEmployees,setDeveloperEmployees]=useState<Employee[]>([])
+  const effectiveEmployees=developerCompanyId?developerEmployees:employees
   const now = new Date()
   const localDate = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`
   const localTime = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`
@@ -2170,18 +2174,20 @@ function TestingPage({employees}:{employees:Employee[]}) {
   const [deleteCandidate,setDeleteCandidate] = useState<import('./api').TestingPunch|null>(null)
   const [vector,setVector] = useState('2026-11-02 17:00,IN\n2026-11-02 21:00,OUT\n2026-11-02 21:30,IN\n2026-11-03 09:00,OUT\n2026-11-04 00:30,IN\n2026-11-04 08:00,OUT\n2026-11-05 01:30,IN\n2026-11-05 08:30,OUT\n2026-11-05 23:00,IN\n2026-11-06 09:00,OUT\n2026-11-07 00:30,IN\n2026-11-07 09:30,OUT\n2026-11-09 08:30,IN\n2026-11-09 13:30,OUT\n2026-11-09 14:00,IN\n2026-11-09 18:00,OUT\n2026-11-10 09:00,IN\n2026-11-10 15:00,OUT')
   const [year,monthNum] = month.split('-').map(Number)
-  async function load(){try{setRows(await adminApi.testingPunches(year,monthNum));setError('')}catch(e){setError(e instanceof Error?e.message:'Could not load test punches')}}
-  useEffect(()=>{load()},[month])
-  async function create(e:FormEvent){e.preventDefault();setBusy(true);setError('');setNotice('');try{await adminApi.createTestingPunch({employee_id:Number(employeeId),event_type:eventType,occurred_at:`${punchDate}T${punchTime}:00`});setNotice('Testing punch created.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not create punch')}finally{setBusy(false)}}
-  async function importVector(){setBusy(true);setError('');setNotice('');try{const rows=vector.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map((line,i)=>{const [stamp,type]=line.split(',').map(v=>v.trim());if(!stamp||!['IN','OUT'].includes((type||'').toUpperCase()))throw new Error(`Line ${i+1}: use YYYY-MM-DD HH:MM,IN or OUT`);return {occurred_at:stamp.replace(' ','T')+(stamp.length===16?':00':''),event_type:type.toUpperCase() as 'IN'|'OUT'}});const result=await adminApi.bulkTestingPunches({employee_id:Number(employeeId),rows});setNotice(result.message);await load()}catch(e){setError(e instanceof Error?e.message:'Could not import vector')}finally{setBusy(false)}}
+  async function load(){try{setRows(developerCompanyId?await developerApi.testingPunches(developerCompanyId,year,monthNum):await adminApi.testingPunches(year,monthNum));setError('')}catch(e){setError(e instanceof Error?e.message:'Could not load test punches')}}
+  useEffect(()=>{load()},[month,developerCompanyId])
+  useEffect(()=>{if(!developerCompanyId){setDeveloperEmployees([]);return};setDeveloperEmployees([]);setEmployeeId('');developerApi.testingEmployees(developerCompanyId).then(setDeveloperEmployees).catch(e=>setError(e instanceof Error?e.message:'Could not load employees for testing'))},[developerCompanyId])
+  useEffect(()=>{if(effectiveEmployees.length&&!employeeId)setEmployeeId(String(effectiveEmployees[0].id))},[effectiveEmployees,employeeId])
+  async function create(e:FormEvent){e.preventDefault();setBusy(true);setError('');setNotice('');try{await (developerCompanyId?developerApi.createTestingPunch(developerCompanyId,{employee_id:Number(employeeId),event_type:eventType,occurred_at:`${punchDate}T${punchTime}:00`}):adminApi.createTestingPunch({employee_id:Number(employeeId),event_type:eventType,occurred_at:`${punchDate}T${punchTime}:00`}));setNotice('Testing punch created.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not create punch')}finally{setBusy(false)}}
+  async function importVector(){setBusy(true);setError('');setNotice('');try{const rows=vector.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map((line,i)=>{const [stamp,type]=line.split(',').map(v=>v.trim());if(!stamp||!['IN','OUT'].includes((type||'').toUpperCase()))throw new Error(`Line ${i+1}: use YYYY-MM-DD HH:MM,IN or OUT`);return {occurred_at:stamp.replace(' ','T')+(stamp.length===16?':00':''),event_type:type.toUpperCase() as 'IN'|'OUT'}});const result=await (developerCompanyId?developerApi.bulkTestingPunches(developerCompanyId,{employee_id:Number(employeeId),rows}):adminApi.bulkTestingPunches({employee_id:Number(employeeId),rows}));setNotice(result.message);await load()}catch(e){setError(e instanceof Error?e.message:'Could not import vector')}finally{setBusy(false)}}
   async function remove(id:number){const row=rows.find(x=>x.id===id);if(row)setDeleteCandidate(row)}
-  async function confirmRemove(){if(!deleteCandidate)return;try{await adminApi.deleteTestingPunch(deleteCandidate.id);setDeleteCandidate(null);setNotice('Testing punch deleted.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not delete test punch')}}
+  async function confirmRemove(){if(!deleteCandidate)return;try{await (developerCompanyId?developerApi.deleteTestingPunch(developerCompanyId,deleteCandidate.id):adminApi.deleteTestingPunch(deleteCandidate.id));setDeleteCandidate(null);setNotice('Testing punch deleted.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not delete test punch')}}
   return <section>
-    <div className="page-heading"><div><div className="eyebrow">TEMPORARY ADMIN TOOL</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div><span className="phase-pill">Phase 16</span></div>
+    <div className="page-heading"><div><div className="eyebrow">{developerCompanyId?'DEVELOPER TOOL · SELECTED COMPANY':'TEMPORARY ADMIN TOOL'}</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div><span className="phase-pill">Phase 16</span></div>
     {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
     <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Create test punch</h2><p>Select any employee, date, time and event type. This does not require face recognition.</p></div></div>
       <form className="calendar-form" onSubmit={create}>
-        <label>Employee<select required value={employeeId} onChange={e=>setEmployeeId(e.target.value)}><option value="">Select employee</option>{employees.map(x=><option key={x.id} value={x.id}>{x.employee_code} · {x.full_name}</option>)}</select></label>
+        <label>Employee<select required value={employeeId} onChange={e=>setEmployeeId(e.target.value)}><option value="">Select employee</option>{effectiveEmployees.map(x=><option key={x.id} value={x.id}>{x.employee_code} · {x.full_name}</option>)}</select></label>
         <label>Event<select value={eventType} onChange={e=>setEventType(e.target.value as 'IN'|'OUT')}><option value="IN">IN</option><option value="OUT">OUT</option></select></label>
         <label>Date<input type="date" required value={punchDate} onChange={e=>setPunchDate(e.target.value)}/></label>
         <label>Time<input type="time" required value={punchTime} onChange={e=>setPunchTime(e.target.value)}/></label>
@@ -2723,7 +2729,7 @@ function App() {
   const [sessionToken,setSessionToken] = useState(sessionStorage.getItem('attendease_admin_token') || '')
   const [page, setPage] = useState<Page>('Overview')
   const role = sessionStorage.getItem('attendease_admin_role') || 'admin'
-  const visibleNav = role === 'terminal' ? nav.filter(x=>x.label==='Face terminal') : nav
+  const visibleNav = role === 'terminal' ? nav.filter(x=>x.label==='Face terminal') : nav.filter(x=>x.label!=='Testing')
   const [health, setHealth] = useState<Health | null>(null)
   const [employees, setEmployees] = useState<Employee[]>([])
   const [allEmployees, setAllEmployees] = useState<Employee[]>([])
@@ -2983,7 +2989,7 @@ function App() {
       {page === 'Monthly reports' && <MonthlyReportsPage />}
       {page === 'Settings' && <AdminSettingsPage />}
       {page === 'Session review' && <SessionReviewPage />}
-      {page === 'Testing' && <TestingPage employees={employees.filter(e=>e.is_active)} />}
+      {page === 'Testing' && role === 'developer' && <TestingPage employees={[]} />}
 
       <footer>AttendEase · Employee Attendance Management · Phase 16</footer>
     </main>

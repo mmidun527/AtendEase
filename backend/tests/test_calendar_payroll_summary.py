@@ -20,7 +20,7 @@ class CalendarIntegratedSummaryTests(unittest.TestCase):
         Base.metadata.create_all(engine)
         self.Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
         self.db = self.Session()
-        self.employee = models.Employee(employee_code="EMP7", full_name="Test Employee")
+        self.employee = models.Employee(employee_code="EMP7", full_name="Test Employee", created_at=datetime(2020, 1, 1))
         self.db.add(self.employee)
         self.db.flush()
 

@@ -642,7 +642,7 @@ def employee_statistics(db: Session = Depends(get_db), admin=Depends(require_adm
     }
     active = [employee for employee in employees if employee.is_active]
     inactive = len(employees) - len(active)
-    completed = sum(1 for employee in employees if employee.id in template_ids)
+    completed = sum(1 for employee in active if employee.id in template_ids)
     active_missing = sum(1 for employee in active if employee.id not in template_ids)
     return {
         "total_employees": len(employees),
@@ -1028,7 +1028,9 @@ def employee_profile(
         raise HTTPException(status_code=422, detail="History days must be between 7 and 90")
 
     today = attendance_work_date(db, now_ist_naive())
-    start_date = today - timedelta(days=history_days - 1)
+    requested_start = today - timedelta(days=history_days - 1)
+    employee_created_date = employee.created_at.date() if employee.created_at else requested_start
+    start_date = max(requested_start, employee_created_date)
     settings = db.query(models.AttendanceSettings).first()
     day_start = settings.attendance_day_start if settings else time(0, 0)
     event_start = datetime.combine(start_date - timedelta(days=1), day_start)
@@ -1042,7 +1044,8 @@ def employee_profile(
     ).order_by(models.PunchEvent.occurred_at.asc(), models.PunchEvent.id.asc()).all()
 
     history = []
-    for offset in range(history_days):
+    effective_history_days = max(0, (today - start_date).days + 1)
+    for offset in range(effective_history_days):
         work_date = start_date + timedelta(days=offset)
         summary = employee_day_summary(
             db, employee, work_date,
@@ -1070,7 +1073,8 @@ def employee_profile(
     return {
         "employee": employee_to_read(employee, db).model_dump(),
         "attendance_summary": {
-            "history_days": history_days,
+            "history_days": len(history),
+            "employee_created_date": employee_created_date.isoformat(),
             "scheduled_days": scheduled,
             "days_present": present,
             "absent_days": absent,
@@ -1569,7 +1573,8 @@ def create_attendance_punch(payload: PunchCreate, db: Session = Depends(get_db),
 def attendance_day(work_date: date | None = None, db: Session = Depends(get_db), admin=Depends(require_admin)):
     selected_date = work_date or attendance_work_date(db, now_ist_naive())
     employees = db.query(models.Employee).filter(
-        models.Employee.is_active.is_(True)
+        models.Employee.is_active.is_(True),
+        models.Employee.created_at <= datetime.combine(selected_date, time.max),
     ).order_by(models.Employee.employee_code).all()
 
     rows = [employee_day_summary(db, employee, selected_date) for employee in employees]
@@ -1859,6 +1864,10 @@ def admin_overview(db: Session = Depends(get_db), admin=Depends(require_admin)):
         }
 
     def summaries_for(selected_date):
+        eligible_employees = [
+            employee for employee in active_employees
+            if not employee.created_at or employee.created_at.date() <= selected_date
+        ]
         return [
             employee_day_summary(
                 db,
@@ -1868,7 +1877,7 @@ def admin_overview(db: Session = Depends(get_db), admin=Depends(require_admin)):
                 events_override=events_by_employee.get(employee.id, []),
                 day_info_override=day_info(selected_date),
             )
-            for employee in active_employees
+            for employee in eligible_employees
         ]
 
     trend = []
@@ -2970,3 +2979,127 @@ def developer_system(_dev=Depends(_require_developer),db:Session=Depends(get_db)
     out["private_storage_path_exists"]=PRIVATE_DATA_DIR.exists()
     return out
 
+
+
+# Phase 25: developer-scoped attendance test workspace.
+# These routes intentionally require a developer token and an explicit tenant ID.
+def _developer_test_company(db: Session, company_id: int, developer):
+    previous = db.info.get("company_id")
+    db.info.pop("company_id", None)
+    company = db.query(models.Company).filter(models.Company.id == company_id).first()
+    if company is None:
+        raise HTTPException(status_code=404, detail="Company not found.")
+    db.info["company_id"] = company_id
+    return company, previous
+
+
+def _developer_test_restore_scope(db: Session, previous):
+    db.info.pop("company_id", None)
+    if previous is not None:
+        db.info["company_id"] = previous
+
+
+@app.get("/api/developer/companies/{company_id}/testing/employees")
+def developer_testing_employees(company_id: int, developer=Depends(_require_developer), db: Session=Depends(get_db)):
+    company, previous = _developer_test_company(db, company_id, developer)
+    try:
+        employees = db.query(models.Employee).filter(models.Employee.is_active.is_(True)).order_by(models.Employee.employee_code).all()
+        return [employee_to_read(employee, db).model_dump() for employee in employees]
+    finally:
+        _developer_test_restore_scope(db, previous)
+
+
+@app.get("/api/developer/companies/{company_id}/testing/punches")
+def developer_testing_punches(company_id:int, year:int, month:int, developer=Depends(_require_developer), db:Session=Depends(get_db)):
+    if year < 2000 or year > 2100 or month not in range(1,13):
+        raise HTTPException(status_code=422,detail="Provide a valid year and month")
+    company, previous = _developer_test_company(db, company_id, developer)
+    try:
+        from calendar import monthrange
+        start = datetime(year,month,1)
+        end = datetime(year,month,monthrange(year,month)[1],23,59,59)
+        rows = db.query(models.PunchEvent,models.Employee).join(models.Employee,models.Employee.id==models.PunchEvent.employee_id).filter(
+            models.PunchEvent.company_id==company_id,models.PunchEvent.source=="testing",
+            models.PunchEvent.occurred_at>=start,models.PunchEvent.occurred_at<=end,
+        ).order_by(models.PunchEvent.occurred_at.desc()).all()
+        return [{"id":event.id,"employee_id":employee.id,"employee_code":employee.employee_code,
+            "full_name":employee.full_name,"event_type":event.event_type,
+            "occurred_at":event.occurred_at.isoformat(sep=" ",timespec="seconds")} for event,employee in rows]
+    finally:
+        _developer_test_restore_scope(db, previous)
+
+
+@app.post("/api/developer/companies/{company_id}/testing/punches",status_code=201)
+def developer_create_testing_punch(company_id:int,payload:TestingPunchPayload,developer=Depends(_require_developer),db:Session=Depends(get_db)):
+    company, previous = _developer_test_company(db,company_id,developer)
+    try:
+        employee=db.query(models.Employee).filter(models.Employee.id==payload.employee_id,models.Employee.is_active.is_(True)).first()
+        if employee is None: raise HTTPException(status_code=404,detail="Active employee not found")
+        stamp=payload.occurred_at
+        if stamp.tzinfo is not None: stamp=stamp.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+        event=models.PunchEvent(employee_id=employee.id,event_type=payload.event_type,occurred_at=stamp,source="testing",confidence=None)
+        db.add(event)
+        db.flush()
+        _dev_audit(db,developer["sub"],"developer.testing_punch_created","punch_event",str(event.id),{"company_id":company_id,"employee_id":employee.id,"event_type":payload.event_type,"occurred_at":stamp.isoformat(sep=" ")})
+        db.commit();db.refresh(event)
+        from .session_service import get_or_reconcile_session
+        settings=db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+        get_or_reconcile_session(db,employee,settings,now_ist_naive());db.commit()
+        refresh_daily_record(db,employee,attendance_work_date(db,stamp))
+        return {"id":event.id,"employee_id":employee.id,"employee_code":employee.employee_code,"full_name":employee.full_name,"event_type":event.event_type,"occurred_at":event.occurred_at.isoformat(sep=" ",timespec="seconds"),"source":"testing"}
+    finally:
+        _developer_test_restore_scope(db,previous)
+
+
+@app.post("/api/developer/companies/{company_id}/testing/punches/bulk",status_code=201)
+def developer_bulk_testing_punches(company_id:int,payload:TestingPunchBulkPayload,developer=Depends(_require_developer),db:Session=Depends(get_db)):
+    company, previous = _developer_test_company(db,company_id,developer)
+    try:
+        employee=db.query(models.Employee).filter(models.Employee.id==payload.employee_id,models.Employee.is_active.is_(True)).first()
+        if employee is None: raise HTTPException(status_code=404,detail="Active employee not found")
+        records=[]
+        for index,row in enumerate(payload.rows,start=1):
+            try:
+                event_type=str(row.get("event_type","")).upper().strip()
+                occurred_at=_datetime.fromisoformat(str(row.get("occurred_at","")))
+                if event_type not in {"IN","OUT"}: raise ValueError()
+                if occurred_at.tzinfo is not None: occurred_at=occurred_at.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+            except Exception as exc:
+                raise HTTPException(status_code=422,detail=f"Row {index}: provide a valid ISO date/time and IN or OUT event") from exc
+            records.append(models.PunchEvent(employee_id=employee.id,event_type=event_type,occurred_at=occurred_at,source="testing"))
+        db.add_all(records)
+        _dev_audit(db,developer["sub"],"developer.testing_punches_bulk_created","employee",str(employee.id),{"company_id":company_id,"count":len(records)})
+        db.commit()
+        from .session_service import get_or_reconcile_session
+        settings=db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+        get_or_reconcile_session(db,employee,settings,now_ist_naive());db.commit()
+        for row in records: refresh_daily_record(db,employee,attendance_work_date(db,row.occurred_at))
+        return {"created_count":len(records),"message":f"Created {len(records)} testing punches."}
+    finally:
+        _developer_test_restore_scope(db,previous)
+
+
+@app.delete("/api/developer/companies/{company_id}/testing/punches/{event_id}")
+def developer_delete_testing_punch(company_id:int,event_id:int,developer=Depends(_require_developer),db:Session=Depends(get_db)):
+    company, previous = _developer_test_company(db,company_id,developer)
+    try:
+        event=db.query(models.PunchEvent).filter(models.PunchEvent.id==event_id,models.PunchEvent.company_id==company_id,models.PunchEvent.source=="testing").first()
+        if event is None: raise HTTPException(status_code=404,detail="Testing punch not found")
+        employee=db.query(models.Employee).filter(models.Employee.id==event.employee_id).first()
+        work_date=attendance_work_date(db,event.occurred_at)
+        related=db.query(models.AttendanceSession).filter((models.AttendanceSession.in_event_id==event_id)|(models.AttendanceSession.out_event_id==event_id)).all()
+        for session in related:
+            if session.in_event_id==event_id:
+                session.status="void";session.resolved_by=developer["sub"];session.resolved_at=now_ist_naive();session.resolution_reason="Developer removed a test punch."
+            elif session.out_event_id==event_id:
+                session.out_event_id=None;session.ended_at=None;session.status="open"
+        db.delete(event)
+        _dev_audit(db,developer["sub"],"developer.testing_punch_deleted","punch_event",str(event_id),{"company_id":company_id,"employee_id":employee.id if employee else None})
+        db.commit()
+        if employee:
+            from .session_service import get_or_reconcile_session
+            settings=db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+            get_or_reconcile_session(db,employee,settings,now_ist_naive());db.commit();refresh_daily_record(db,employee,work_date)
+        return {"message":"Testing punch deleted"}
+    finally:
+        _developer_test_restore_scope(db,previous)

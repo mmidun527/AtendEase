@@ -55,6 +55,7 @@ def add_employee(db, code, name, department):
         employee_code=code,
         full_name=name,
         department_id=department.id if department else None,
+        created_at=datetime(2020, 1, 1),
     )
     db.add(employee)
     db.flush()
@@ -203,6 +204,24 @@ def test_punch_log_filters_keep_valid_and_voided_records_and_order_by_timestamp(
 
     descending = query_punch_events(db, work_date=target, employee_id=employee.id, sort="desc")
     assert descending[0]["occurred_at"] >= descending[-1]["occurred_at"]
+    db.close()
+
+
+def test_employee_creation_date_excludes_pre_creation_attendance_rows():
+    db = make_db()
+    _, production, _ = setup_company(db)
+    employee = models.Employee(
+        employee_code="CREATED-001",
+        full_name="Newly Created Employee",
+        department_id=production.id,
+        created_at=datetime(2026, 6, 3, 12, 0),
+    )
+    db.add(employee)
+    db.commit()
+
+    rows = build_attendance_rows(db, date(2026, 6, 1), date(2026, 6, 4))
+    employee_rows = [row for row in rows if row["employee_code"] == "CREATED-001"]
+    assert [row["work_date"] for row in employee_rows] == ["2026-06-03", "2026-06-04"]
     db.close()
 
 
