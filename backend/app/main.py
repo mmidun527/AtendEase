@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text, inspect, update, func
+from sqlalchemy import text, inspect, update, func, case
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -3187,10 +3187,12 @@ def developer_company_list(search:str="",status:str="all",sort:str="created_desc
         employee_count_query=db.query(models.Employee.company_id.label("company_id"),func.count(models.Employee.id).label("employee_count")).group_by(models.Employee.company_id).subquery()
         q=q.outerjoin(employee_count_query,models.Company.id==employee_count_query.c.company_id)
         activity_query=db.query(models.AuditLog.company_id.label("company_id"),func.max(models.AuditLog.created_at).label("last_activity")).group_by(models.AuditLog.company_id).subquery()
-        q=q.outerjoin(activity_query,models.Company.id==activity_query.c.company_id)
+        punch_activity_query=db.query(models.PunchEvent.company_id.label("company_id"),func.max(models.PunchEvent.occurred_at).label("last_punch")).group_by(models.PunchEvent.company_id).subquery()
+        q=q.outerjoin(activity_query,models.Company.id==activity_query.c.company_id).outerjoin(punch_activity_query,models.Company.id==punch_activity_query.c.company_id)
+        last_activity_expr=case((activity_query.c.last_activity.is_(None),punch_activity_query.c.last_punch),(punch_activity_query.c.last_punch.is_(None),activity_query.c.last_activity),(punch_activity_query.c.last_punch>=activity_query.c.last_activity,punch_activity_query.c.last_punch),else_=activity_query.c.last_activity)
         if min_employees is not None: q=q.filter(func.coalesce(employee_count_query.c.employee_count,0)>=max(0,min_employees))
         if max_employees is not None: q=q.filter(func.coalesce(employee_count_query.c.employee_count,0)<=max(0,max_employees))
-        sort_map={"name_asc":models.Company.name.asc(),"name_desc":models.Company.name.desc(),"created_asc":models.Company.created_at.asc(),"created_desc":models.Company.created_at.desc(),"employees_asc":func.coalesce(employee_count_query.c.employee_count,0).asc(),"employees_desc":func.coalesce(employee_count_query.c.employee_count,0).desc(),"last_activity_asc":activity_query.c.last_activity.asc(),"last_activity_desc":activity_query.c.last_activity.desc()}
+        sort_map={"name_asc":models.Company.name.asc(),"name_desc":models.Company.name.desc(),"created_asc":models.Company.created_at.asc(),"created_desc":models.Company.created_at.desc(),"employees_asc":func.coalesce(employee_count_query.c.employee_count,0).asc(),"employees_desc":func.coalesce(employee_count_query.c.employee_count,0).desc(),"last_activity_asc":last_activity_expr.asc(),"last_activity_desc":last_activity_expr.desc()}
         q=q.order_by(sort_map.get(sort,models.Company.created_at.desc()))
         total=q.count(); page=max(1,page); page_size=max(1,min(100,page_size))
         rows=q.offset((page-1)*page_size).limit(page_size).all()
