@@ -207,6 +207,24 @@ def test_punch_log_filters_keep_valid_and_voided_records_and_order_by_timestamp(
     db.close()
 
 
+def test_employee_creation_date_excludes_pre_creation_attendance_rows():
+    db = make_db()
+    _, production, _ = setup_company(db)
+    employee = models.Employee(
+        employee_code="CREATED-001",
+        full_name="Newly Created Employee",
+        department_id=production.id,
+        created_at=datetime(2026, 6, 3, 12, 0),
+    )
+    db.add(employee)
+    db.commit()
+
+    rows = build_attendance_rows(db, date(2026, 6, 1), date(2026, 6, 4))
+    employee_rows = [row for row in rows if row["employee_code"] == "CREATED-001"]
+    assert [row["work_date"] for row in employee_rows] == ["2026-06-03", "2026-06-04"]
+    db.close()
+
+
 def test_future_day_is_upcoming_not_absent_and_preserves_calendar_status():
     db = make_db()
     _, production, _ = setup_company(db)
