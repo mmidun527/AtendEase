@@ -3394,6 +3394,11 @@ function DepartmentManagementPage({
   </section>
 }
 
+
+function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
+  const [legacy,setLegacy]=useState(false)
+  return legacy ? <LegacyDeveloperConsole onLogout={onLogout} onReturn={()=>setLegacy(false)}/> : <DeveloperSaaSControlCenter onLogout={onLogout} onLegacy={()=>setLegacy(true}/>;
+}
 function App() {
   const [sessionToken,setSessionToken] = useState(sessionStorage.getItem('attendease_admin_token') || '')
   const [page, setPage] = useState<Page>('Overview')
