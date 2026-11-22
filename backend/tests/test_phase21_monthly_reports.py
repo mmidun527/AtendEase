@@ -126,6 +126,23 @@ def test_monthly_report_reuses_canonical_day_logic_for_calendar_future_and_open_
     db.close()
 
 
+
+def test_monthly_report_excludes_employees_created_after_period_end():
+    db = make_db()
+    _, production = setup_company(db)
+    created_after_period = add_employee(
+        db, "P21-FUTURE", "Created After Month", production,
+        active=True,
+    )
+    created_after_period.created_at = datetime(2026, 7, 1)
+    db.commit()
+
+    report = build_monthly_report(db, 2026, 6, as_of_date=date(2026, 6, 30))
+    assert "P21-FUTURE" not in {row["employee_code"] for row in report["summary"]}
+    assert not any(row["employee_code"] == "P21-FUTURE" for row in report["daily"])
+    db.close()
+
+
 def test_monthly_analytics_aggregates_departments_and_unassigned_without_dropping_company_totals():
     summary = [
         {
