@@ -188,7 +188,8 @@ def test_employee_profile_returns_company_scoped_attendance_summary_and_history(
     db = make_db()
     company = add_company(db)
     employee = models.Employee(
-        employee_code="E18-HIST", full_name="History Employee"
+        employee_code="E18-HIST", full_name="History Employee",
+        created_at=now_ist_naive() - timedelta(days=30),
     )
     settings = models.AttendanceSettings(
         standard_required_hours=8,
