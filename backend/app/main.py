@@ -1028,7 +1028,9 @@ def employee_profile(
         raise HTTPException(status_code=422, detail="History days must be between 7 and 90")
 
     today = attendance_work_date(db, now_ist_naive())
-    start_date = today - timedelta(days=history_days - 1)
+    requested_start = today - timedelta(days=history_days - 1)
+    employee_created_date = employee.created_at.date() if employee.created_at else requested_start
+    start_date = max(requested_start, employee_created_date)
     settings = db.query(models.AttendanceSettings).first()
     day_start = settings.attendance_day_start if settings else time(0, 0)
     event_start = datetime.combine(start_date - timedelta(days=1), day_start)
@@ -1070,7 +1072,8 @@ def employee_profile(
     return {
         "employee": employee_to_read(employee, db).model_dump(),
         "attendance_summary": {
-            "history_days": history_days,
+            "history_days": len(history),
+            "employee_created_date": employee_created_date.isoformat(),
             "scheduled_days": scheduled,
             "days_present": present,
             "absent_days": absent,
