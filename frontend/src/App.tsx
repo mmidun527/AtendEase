@@ -23,7 +23,7 @@ const nav = [
   { label: 'Departments' as Page, icon: Building2 },
   { label: 'Settings' as Page, icon: Settings },
   { label: 'Session review' as Page, icon: AlertCircle },
-  { label: 'Testing' as Page, icon: Activity },
+
 ]
 
 
