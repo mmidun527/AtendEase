@@ -37,7 +37,10 @@ def build_monthly_report(
 
     employees = (
         db.query(models.Employee)
-        .filter(models.Employee.is_active.is_(True))
+        .filter(
+            models.Employee.is_active.is_(True),
+            models.Employee.created_at <= datetime.combine(month_end, time.max),
+        )
         .options(joinedload(models.Employee.department))
         .order_by(models.Employee.employee_code)
         .all()
