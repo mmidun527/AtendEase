@@ -1442,127 +1442,72 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
 }
 
 function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
-  const [tab,setTab]=useState<'Overview'|'Companies'|'Plans'|'Audit'|'System'|'Testing'>('Overview')
-  const [testingCompanyId,setTestingCompanyId]=useState('')
-  const [data,setData]=useState<DeveloperOverviewData|null>(null)
-  const [plans,setPlans]=useState<SubscriptionPlan[]>([])
-  const [audit,setAudit]=useState<any[]>([])
-  const [system,setSystem]=useState<any>(null)
+  type View='Overview'|'Companies'
+  const [view,setView]=useState<View>('Overview')
+  const [overview,setOverview]=useState<any>(null)
+  const [period,setPeriod]=useState('30d')
+  const [rows,setRows]=useState<any[]>([])
+  const [total,setTotal]=useState(0)
+  const [page,setPage]=useState(1)
+  const [status,setStatus]=useState('all')
+  const [sort,setSort]=useState('created_desc')
+  const [search,setSearch]=useState('')
+  const [loading,setLoading]=useState(false)
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
-  const [loading,setLoading]=useState(false)
-  const [search,setSearch]=useState('')
-  const [planName,setPlanName]=useState('')
-  const [monthly,setMonthly]=useState('499')
-  const [annual,setAnnual]=useState('4990')
-  const [maxEmployees,setMaxEmployees]=useState('25')
-  const [maxAdmins,setMaxAdmins]=useState('2')
-  const [storage,setStorage]=useState('250')
-  const [companyDialog,setCompanyDialog]=useState<{company:DeveloperCompany;kind:'rename'|'expiry'}|null>(null)
-  const [companyDialogValue,setCompanyDialogValue]=useState('')
-  const [companyConfirm,setCompanyConfirm]=useState<DeveloperCompany|null>(null)
-  const [savingCompany,setSavingCompany]=useState(false)
-  const tabs:('Overview'|'Companies'|'Plans'|'Audit'|'System'|'Testing')[]=['Overview','Companies','Plans','Audit','System','Testing']
-  async function loadAll(){
-    setLoading(true);setError('')
-    try{const [o,p,a,s]=await Promise.all([developerApi.overview(),developerApi.plans(),developerApi.audit(),developerApi.system()]);setData(o);setPlans(p);setAudit(a);setSystem(s)}
-    catch(e){setError(e instanceof Error?e.message:'Could not load platform data')}finally{setLoading(false)}
-  }
-  useEffect(()=>{loadAll()},[])
-  const companies=(data?.companies||[]).filter(c=>(c.company_name+' '+c.company_id).toLowerCase().includes(search.toLowerCase()))
-  const bytes=(n:number)=>n<1048576?`${(n/1024).toFixed(1)} KB`:`${(n/1048576).toFixed(1)} MB`
-  async function status(c:DeveloperCompany){
-    setCompanyConfirm(c)
-  }
-  async function confirmCompanyStatus(){
-    if(!companyConfirm)return
-    const c=companyConfirm
-    const active=!c.is_active
-    try{
-      await developerApi.updateCompany(c.company_id,{is_active:active})
-      setCompanyConfirm(null)
-      setNotice(`Company ${active?'activated':'suspended'}.`)
-      await loadAll()
-    }catch(e){setError(e instanceof Error?e.message:'Could not update company')}
-  }
-  function rename(c:DeveloperCompany){
-    setCompanyDialog({company:c,kind:'rename'})
-    setCompanyDialogValue(c.company_name)
-  }
-  async function assignPlan(c:DeveloperCompany,value:string){
-    try{await developerApi.updateCompany(c.company_id,{plan_id:value?Number(value):null});setNotice('Subscription limits updated.');await loadAll()}
-    catch(e){setError(e instanceof Error?e.message:'Could not assign plan')}
-  }
-  function setExpiry(c:DeveloperCompany){
-    const current=c.subscription_expires_at?new Date(c.subscription_expires_at).toISOString().slice(0,10):''
-    setCompanyDialog({company:c,kind:'expiry'})
-    setCompanyDialogValue(current)
-  }
-  async function saveCompanyDialog(e:FormEvent){
-    e.preventDefault()
-    if(!companyDialog)return
-    const {company,kind}=companyDialog
-    if(kind==='rename'&&!companyDialogValue.trim()){setError('Company name is required.');return}
-    if(kind==='expiry'&&companyDialogValue&&!/^\\d{4}-\\d{2}-\\d{2}$/.test(companyDialogValue)){setError('Enter the date as YYYY-MM-DD.');return}
-    setSavingCompany(true);setError('')
-    try{
-      const payload=kind==='rename'
-        ? {name:companyDialogValue.trim()}
-        : {subscription_expires_at:companyDialogValue?companyDialogValue+'T23:59:59':null}
-      await developerApi.updateCompany(company.company_id,payload)
-      setCompanyDialog(null)
-      setNotice(kind==='rename'?'Company name updated.':'Subscription expiry updated.')
-      await loadAll()
-    }catch(e){setError(e instanceof Error?e.message:'Could not update company')}
-    finally{setSavingCompany(false)}
-  }
-  async function savePlan(e:FormEvent){
-    e.preventDefault();setError('');setNotice('')
-    try{
-      await developerApi.createPlan({name:planName.trim(),monthly_price:Number(monthly),annual_price:Number(annual),max_employees:Number(maxEmployees),max_admins:Number(maxAdmins),storage_limit_mb:Number(storage),features:['Face attendance','Monthly reports','Excel export'],is_active:true})
-      setPlanName('');setNotice('Plan created.');await loadAll()
-    }catch(e){setError(e instanceof Error?e.message:'Could not create plan')}
-  }
-  async function togglePlan(p:SubscriptionPlan){
-    try{await developerApi.updatePlan(p.id,{...p,is_active:!p.is_active});setNotice('Plan status updated.');await loadAll()}
-    catch(e){setError(e instanceof Error?e.message:'Could not update plan')}
-  }
+  const [companyModal,setCompanyModal]=useState(false)
+  const [createForm,setCreateForm]=useState({company_name:'',admin_username:'',admin_password:''})
+  const [profile,setProfile]=useState<any>(null)
+  const [profileLoading,setProfileLoading]=useState(false)
+  const [editCompany,setEditCompany]=useState<any>(null)
+  const [editName,setEditName]=useState('')
+  const [statusDialog,setStatusDialog]=useState<any>(null)
+  const [reason,setReason]=useState('')
+  const [saving,setSaving]=useState(false)
+  const [pages,setPages]=useState(1)
+  const loadOverview=async()=>{try{setOverview(await developerApi.saasOverview(period))}catch(e){setError(e instanceof Error?e.message:'Dashboard could not load')}}
+  const loadCompanies=async()=>{setLoading(true);try{const d=await developerApi.companyList({search,status,sort,page,page_size:20});setRows(d.companies);setTotal(d.total);setPages(d.pages)}catch(e){setError(e instanceof Error?e.message:'Company list could not load')}finally{setLoading(false)}}
+  useEffect(()=>{loadOverview()},[period])
+  useEffect(()=>{if(view==='Companies')loadCompanies()},[view,search,status,sort,page])
+  const stats=overview?.stats
+  const trend=overview?.registrations||[]
+  const maxTrend=Math.max(1,...trend.map((x:any)=>x.count))
+  async function openProfile(id:number){setProfileLoading(true);setProfile(null);try{setProfile(await developerApi.companyProfile(id))}catch(e){setError(e instanceof Error?e.message:'Could not load company profile')}finally{setProfileLoading(false)}}
+  async function createCompany(e:FormEvent){e.preventDefault();setSaving(true);setError('');try{await developerApi.createCompany(createForm);setCompanyModal(false);setCreateForm({company_name:'',admin_username:'',admin_password:''});setNotice('Company created successfully.');await loadOverview();await loadCompanies()}catch(e){setError(e instanceof Error?e.message:'Company creation failed')}finally{setSaving(false)}}
+  async function saveName(e:FormEvent){e.preventDefault();if(!editCompany)return;setSaving(true);try{await developerApi.updateCompany(editCompany.company_id,{name:editName.trim()});setEditCompany(null);setNotice('Company information updated.');await loadOverview();await loadCompanies()}catch(e){setError(e instanceof Error?e.message:'Company update failed')}finally{setSaving(false)}}
+  async function saveStatus(){if(!statusDialog)return;setSaving(true);try{await developerApi.updateCompany(statusDialog.company_id,{is_active:!statusDialog.is_active});setStatusDialog(null);setReason('');setNotice(statusDialog.is_active?'Company suspended.':'Company reactivated.');await loadOverview();await loadCompanies()}catch(e){setError(e instanceof Error?e.message:'Status update failed')}finally{setSaving(false)}}
+  const countFor=(label:string)=>overview?.status_breakdown?.find((x:any)=>x.status===label)?.count||0
+  const recent=overview?.recent_companies||[]
+  const attention=overview?.attention||[]
+  const card=(title:string,value:any,desc:string,icon:string)=><div className="dev-kpi" key={title}><span className="dev-kpi-icon">{icon}</span><span>{title}</span><strong>{value??'—'}</strong><small>{desc}</small></div>
   return <div className="dev-shell">
-    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Developer console · Phase 16</small></div>{tabs.map(t=><button key={t} className={`dev-nav ${tab===t?'active':''}`} onClick={()=>setTab(t)}>{t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
+    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Developer · Platform</small></div>{(['Overview','Companies'] as View[]).map(t=><button key={t} className={`dev-nav ${view===t?'active':''}`} onClick={()=>{setView(t);setProfile(null)}}>{t==='Overview'?'▦':'▣'} {t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
     <main className="dev-main">
-      <header className="dev-top"><span>Platform administration / {tab}</span><button className="secondary-btn" onClick={loadAll} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
-      <div className="dev-title"><div className="eyebrow">ATTENDEASE PLATFORM OPERATIONS</div><h1>{tab==='Overview'?'Developer dashboard':tab}</h1><p>Manage tenant workspaces, subscriptions, usage and platform health.</p></div>
-      {error&&<div className="dev-alert">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
-      {tab==='Overview'&&<><div className="dev-kpis">
-        {[{label:'Companies',value:data?.company_count},{label:'Active companies',value:data?.active_company_count},{label:'Suspended',value:data?.suspended_company_count},{label:'Accounts',value:data?.account_count},{label:'Employees',value:data?.employee_count},{label:'Active employees',value:data?.active_employee_count},{label:'Punch events',value:data?.punch_event_count},{label:'Enrollment storage',value:bytes(data?.storage_bytes||0)}].map(x=><div className="dev-kpi" key={x.label}><span>{x.label}</span><strong>{x.value??'—'}</strong></div>)}
-      </div><div className="dev-panel"><h2>Company usage</h2><p className="dev-muted">Cross-company totals. Biometric images and face templates are never displayed in the dashboard.</p><div className="dev-table"><table><thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Employees</th><th>Accounts</th><th>Punch events</th></tr></thead><tbody>{(data?.companies||[]).slice(0,10).map(c=><tr key={c.company_id}><td><strong>{c.company_name}</strong><small>ID {c.company_id}</small></td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td>{c.plan_name}</td><td>{c.active_employees}/{c.max_employees}</td><td>{c.accounts}</td><td>{c.punch_events}</td></tr>)}</tbody></table></div></div></>}
-      {tab==='Companies'&&<div className="dev-panel"><h2>Company management</h2><p className="dev-muted">Rename workspaces, activate or suspend access, and assign subscription plans. Plan limits are enforced by the API.</p><input className="date-input dev-search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search company name or ID"/><div className="dev-table"><table><thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Subscription expiry</th><th>Actions</th></tr></thead><tbody>{companies.map(c=><tr key={c.company_id}><td><strong>{c.company_name}</strong><small>Created {c.created_at?new Date(c.created_at).toLocaleDateString():'—'}</small></td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td><select value={c.plan_id??''} onChange={e=>assignPlan(c,e.target.value)}><option value="">Custom</option>{plans.filter(p=>p.is_active).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></td><td>{c.active_employees}/{c.max_employees}</td><td>{c.admins}/{c.max_admins}</td><td>{c.storage_mb.toFixed(1)}/{c.storage_limit_mb} MB</td><td>{c.subscription_expires_at?new Date(c.subscription_expires_at).toLocaleDateString():'No expiry'}</td><td><div className="dev-actions"><button className="secondary-btn" onClick={()=>rename(c)}>Rename</button><button className="secondary-btn" onClick={()=>setExpiry(c)}>Set expiry</button><button className="small-btn" onClick={()=>status(c)}>{c.is_active?'Suspend':'Activate'}</button></div></td></tr>)}</tbody></table></div></div>}
-      {tab==='Plans'&&<><div className="dev-panel"><h2>Create subscription plan</h2><p className="dev-muted">Prices and entitlements are metadata only; billing and payment collection are not connected in this phase.</p><form className="dev-form" onSubmit={savePlan}>
-        <label>Plan name<input value={planName} onChange={e=>setPlanName(e.target.value)} required minLength={2}/></label><label>Monthly price (₹)<input type="number" min="0" value={monthly} onChange={e=>setMonthly(e.target.value)} required/></label><label>Annual price (₹)<input type="number" min="0" value={annual} onChange={e=>setAnnual(e.target.value)} required/></label><label>Max employees<input type="number" min="1" value={maxEmployees} onChange={e=>setMaxEmployees(e.target.value)} required/></label><label>Max admins<input type="number" min="1" value={maxAdmins} onChange={e=>setMaxAdmins(e.target.value)} required/></label><label>Storage limit (MB)<input type="number" min="1" value={storage} onChange={e=>setStorage(e.target.value)} required/></label><button className="primary-btn">Create plan</button>
-      </form></div><div className="dev-panel"><h2>Subscription plans</h2><div className="dev-table"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Annual</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>{plans.map(p=><tr key={p.id}><td><strong>{p.name}</strong></td><td>₹{p.monthly_price.toLocaleString('en-IN')}</td><td>₹{p.annual_price.toLocaleString('en-IN')}</td><td>{p.max_employees}</td><td>{p.max_admins}</td><td>{p.storage_limit_mb} MB</td><td><span className={`dev-pill ${p.is_active?'':'off'}`}>{p.is_active?'Active':'Disabled'}</span></td><td><button className="secondary-btn" onClick={()=>togglePlan(p)}>{p.is_active?'Disable':'Enable'}</button></td></tr>)}</tbody></table></div></div></>}
-      {tab==='Audit'&&<div className="dev-panel"><h2>Developer audit log</h2><p className="dev-muted">Authentication outcomes and developer changes to company and plan configuration.</p><div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>{audit.map(x=><tr key={x.id}><td>{new Date(x.created_at).toLocaleString()}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td><small>{x.details||'—'}</small></td></tr>)}</tbody></table></div>{!audit.length&&<p className="dev-muted">No developer audit events yet.</p>}</div>}
-      {tab==='Testing'&&<div className="dev-panel"><h2>Developer attendance testing</h2><p className="dev-muted">Choose a company workspace to create and remove isolated test punches. These operations are developer-authorized and scoped to the selected company.</p><label>Company workspace<select className="date-input" value={testingCompanyId} onChange={e=>setTestingCompanyId(e.target.value)}><option value="">Select company</option>{(data?.companies||[]).map(company=><option key={company.company_id} value={company.company_id}>{company.company_name} · ID {company.company_id}</option>)}</select></label>{testingCompanyId?<TestingPage employees={[]} developerCompanyId={Number(testingCompanyId)}/>:<p className="dev-muted">Select a company to load its active employees and testing punches.</p>}</div>}
-      {tab==='System'&&<div className="dev-grid"><div className="dev-panel"><h2>Service health</h2>{[['API',system?.api],['Database',system?.database],['Version',system?.app_version],['Database engine',system?.database_dialect],['Python',system?.python_version],['Private storage path',system?.private_storage_path_exists?'Available':'Missing'],['YuNet model',system?.face_models?.yunet?'Available':'Missing'],['SFace model',system?.face_models?.sface?'Available':'Missing']].map(([k,v])=><div className="system-line" key={String(k)}><span>{k}</span><strong>{v??'—'}</strong></div>)}</div><div className="dev-panel"><h2>Disk usage</h2><p className="dev-muted">Filesystem metrics for private data volume or app directory.</p><strong>{system?.disk?.free_bytes?bytes(system.disk.free_bytes)+' free':'—'}</strong><div className="dev-pre">{system?.disk?JSON.stringify(system.disk,null,2):'No disk data available'}</div></div></div>}
-      <div className="dev-footer">AttendEase · Developer console · Phase 16</div>
+      <header className="dev-top"><span>Platform / {view}</span><button className="secondary-btn" onClick={()=>view==='Overview'?loadOverview():loadCompanies()} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
+      <div className="dev-title"><div className="eyebrow">ATTENDEASE PLATFORM OPERATIONS</div><h1>{view==='Overview'?'SaaS Overview':'Company Management'}</h1><p>{view==='Overview'?'Your platform at a glance—companies, usage, growth and activity.':'View and manage every company registered on AtendEase.'}</p></div>
+      {error&&<div className="dev-alert">{error}<button className="text-action" onClick={()=>setError('')}>Dismiss</button></div>}{notice&&<div className="report-notice">{notice}<button className="text-action" onClick={()=>setNotice('')}>×</button></div>}
+      {view==='Overview'&&<>{stats&&<div className="dev-kpis">
+        {card('Total companies',stats.total_companies,'Registered workspaces','🏢')}{card('Active companies',stats.active_companies,'Currently enabled','✓')}{card('Suspended',stats.suspended_companies,'Access restricted','⛔')}{card('Employees',stats.total_employees,'Across all companies','👥')}{card('Users',stats.total_users,'Registered accounts','◉')}{card('Admins',stats.total_admins,'Company administrators','🛡')}
+      </div>}
+      <div className="dev-panel"><div className="panel-heading"><div><h2>Company registrations</h2><p className="dev-muted">Real registrations grouped by time from company creation records.</p></div><select className="date-input" value={period} onChange={e=>setPeriod(e.target.value)}><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="90d">Last 90 days</option><option value="12m">Last 12 months</option><option value="all">All time</option></select></div>
+        {trend.length?<div className="dev-trend"><div className="dev-trend-bars">{trend.map((p:any,i:number)=><div className="dev-trend-column" key={p.period} title={`${p.period}: ${p.count} registrations`}><span style={{height:`${Math.max(3,p.count/maxTrend*100)}%`}}/><small>{trend.length<=12?p.period: i%Math.ceil(trend.length/10)===0?p.period:''}</small></div>)}</div></div>:<div className="dev-muted">No registration history available for this range.</div>}
+      </div>
+      <div className="dev-grid"><div className="dev-panel"><h2>Company status</h2><div className="dev-status-bars"><div><span>Active</span><strong>{countFor('Active')}</strong><i style={{width:`${stats?.total_companies?countFor('Active')/stats.total_companies*100:0}%`}}/></div><div><span>Suspended</span><strong>{countFor('Suspended')}</strong><i className="suspended" style={{width:`${stats?.total_companies?countFor('Suspended')/stats.total_companies*100:0}%`}}/></div></div></div>
+      <div className="dev-panel"><div className="panel-heading"><h2>Recent registrations</h2><button className="text-action" onClick={()=>setView('Companies')}>View all →</button></div>{recent.length?recent.map((c:any)=><div className="dev-company-row" key={c.company_id} onClick={()=>openProfile(c.company_id)}><div><strong>{c.company_name||c.name}</strong><small>Registered {c.created_at?new Date(c.created_at).toLocaleDateString():'—'} · {c.employees} employees · {c.admins} admins</small></div><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></div>):<p className="dev-muted">No companies yet.</p>}</div></div>
+      {attention.length>0&&<div className="dev-panel"><h2>Requires attention</h2>{attention.map((c:any)=><div className="dev-company-row" key={c.company_id} onClick={()=>openProfile(c.company_id)}><div><strong>{c.name}</strong><small>{c.reason} · Registered {c.created_at?new Date(c.created_at).toLocaleDateString():'—'}</small></div><span className="dev-pill off">Suspended</span></div>)}</div>}
+      <div className="dev-panel"><h2>Quick actions</h2><div className="dev-actions"><button className="primary-btn" onClick={()=>setView('Companies')}>All companies</button><button className="secondary-btn" onClick={()=>setCompanyModal(true)}>+ Add company</button><button className="secondary-btn" onClick={()=>{setStatus('active');setView('Companies')}}>Active companies</button><button className="secondary-btn" onClick={()=>{setStatus('suspended');setView('Companies')}}>Suspended companies</button></div></div>
+      </>}
+      {view==='Companies'&&<><div className="dev-kpis">{card('Companies',overview?.stats?.total_companies,'All workspaces','🏢')}{card('Active',overview?.stats?.active_companies,'Enabled accounts','✓')}{card('Suspended',overview?.stats?.suspended_companies,'Restricted accounts','⛔')}{card('Recent',recent.length,'Recent registrations','🆕')}</div>
+      <div className="dev-panel"><div className="panel-heading"><div><h2>Companies</h2><p className="dev-muted">Search, filter, inspect, and manage company accounts.</p></div><button className="primary-btn" onClick={()=>setCompanyModal(true)}>+ Add company</button></div>
+        <div className="dev-filter-row"><input className="date-input dev-search" value={search} onChange={e=>{setSearch(e.target.value);setPage(1)}} placeholder="Search name or company ID"/><select className="date-input" value={status} onChange={e=>{setStatus(e.target.value);setPage(1)}}><option value="all">All statuses</option><option value="active">Active</option><option value="suspended">Suspended</option></select><select className="date-input" value={sort} onChange={e=>{setSort(e.target.value);setPage(1)}}><option value="created_desc">Newest</option><option value="created_asc">Oldest</option><option value="name_asc">Name A–Z</option><option value="name_desc">Name Z–A</option></select></div>
+        <div className="dev-table"><table><thead><tr><th>Company</th><th>ID</th><th>Registered</th><th>Employees</th><th>Admins</th><th>Status</th><th>Actions</th></tr></thead><tbody>{rows.map((c:any)=><tr key={c.company_id}><td><strong>{c.name}</strong></td><td>{c.company_id}</td><td>{c.created_at?new Date(c.created_at).toLocaleDateString():'—'}</td><td>{c.active_employees}/{c.employees}</td><td>{c.admins}</td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td><div className="dev-actions"><button className="secondary-btn" onClick={()=>openProfile(c.company_id)}>View</button><button className="secondary-btn" onClick={()=>{setEditCompany(c);setEditName(c.name)}}>Edit</button><button className="small-btn" onClick={()=>setStatusDialog(c)}>{c.is_active?'Suspend':'Reactivate'}</button></div></td></tr>)}</tbody></table>{loading&&<p className="dev-muted">Loading companies…</p>}{!loading&&!rows.length&&<p className="dev-muted">No companies match your search.</p>}</div><div className="dev-pagination"><span>{total} companies · Page {page} of {pages}</span><div><button className="secondary-btn" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Previous</button><button className="secondary-btn" disabled={page>=pages} onClick={()=>setPage(p=>p+1)}>Next</button></div></div>
+      </div></>}
+      <div className="dev-footer">AttendEase · Developer · SaaS management</div>
     </main>
-    {companyDialog&&<Modal title={companyDialog.kind==='rename'?'Rename company':'Set subscription expiry'} subtitle={companyDialog.company.company_name} onClose={()=>!savingCompany&&setCompanyDialog(null)}>
-      <form className="dialog-form" onSubmit={saveCompanyDialog}>
-        <label>{companyDialog.kind==='rename'?'Company name':'Expiry date'}
-          <input
-            type={companyDialog.kind==='rename'?'text':'date'}
-            value={companyDialogValue}
-            onChange={e=>setCompanyDialogValue(e.target.value)}
-            required={companyDialog.kind==='rename'}
-          />
-        </label>
-        {companyDialog.kind==='expiry'&&<p className="field-hint">Leave the date empty to remove the expiry. Otherwise, access remains valid through the selected local date.</p>}
-        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setCompanyDialog(null)} disabled={savingCompany}>Cancel</button><button className="primary-btn" disabled={savingCompany}>{savingCompany?'Saving…':'Save changes'}</button></div>
-      </form>
-    </Modal>}
-    {companyConfirm&&<Modal title={companyConfirm.is_active?'Suspend company?':'Activate company?'} subtitle={companyConfirm.company_name} onClose={()=>setCompanyConfirm(null)}>
-      <p className="dialog-copy">{companyConfirm.is_active?'All company users will be blocked from signing in until the workspace is reactivated. Existing attendance history will be retained.':'Company users will be allowed to sign in again, subject to subscription expiry and limits.'}</p>
-      <div className="form-actions"><button className="secondary-btn" onClick={()=>setCompanyConfirm(null)}>Cancel</button><button className="primary-btn danger-btn" onClick={confirmCompanyStatus}>{companyConfirm.is_active?'Suspend workspace':'Activate workspace'}</button></div>
-    </Modal>}
+    {companyModal&&<Modal title="Register company" subtitle="Create a company workspace and its first Admin account." onClose={()=>!saving&&setCompanyModal(false)}><form className="dialog-form" onSubmit={createCompany}><label>Company name<input required minLength={2} maxLength={160} value={createForm.company_name} onChange={e=>setCreateForm({...createForm,company_name:e.target.value})}/></label><label>Admin username<input required minLength={3} maxLength={80} value={createForm.admin_username} onChange={e=>setCreateForm({...createForm,admin_username:e.target.value})}/></label><label>Initial Admin password<input required minLength={12} type="password" value={createForm.admin_password} onChange={e=>setCreateForm({...createForm,admin_password:e.target.value})}/><small>Minimum 12 characters</small></label><div className="form-actions"><button className="secondary-btn" type="button" onClick={()=>setCompanyModal(false)}>Cancel</button><button className="primary-btn" disabled={saving}>{saving?'Creating…':'Create company'}</button></div></form></Modal>}
+    {editCompany&&<Modal title="Edit company" subtitle={`Company ID ${editCompany.company_id}`} onClose={()=>!saving&&setEditCompany(null)}><form className="dialog-form" onSubmit={saveName}><label>Company name<input required minLength={2} maxLength={160} value={editName} onChange={e=>setEditName(e.target.value)}/></label><div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setEditCompany(null)}>Cancel</button><button className="primary-btn" disabled={saving}>{saving?'Saving…':'Save'}</button></div></form></Modal>}
+    {statusDialog&&<Modal title={statusDialog.is_active?'Suspend company':'Reactivate company'} subtitle={statusDialog.name} onClose={()=>!saving&&setStatusDialog(null)}><p className="dialog-copy">{statusDialog.is_active?'This will block company users from accessing AtendEase. Their attendance and employee data will remain intact.':'Company access will be restored, subject to its subscription status.'}</p>{statusDialog.is_active&&<label>Reason for suspension<textarea value={reason} onChange={e=>setReason(e.target.value)} placeholder="Provide the reason (recommended)" rows={3}/></label>}<div className="form-actions"><button className="secondary-btn" onClick={()=>setStatusDialog(null)}>Cancel</button><button className="primary-btn danger-btn" disabled={saving}>{saving?'Saving…':statusDialog.is_active?'Suspend':'Reactivate'}</button></div><div style={{display:'none'}}>{reason}</div></Modal>}
+    {(profileLoading||profile)&&<Modal title={profileLoading?'Loading company profile…':profile.company.name} subtitle={profileLoading?'Please wait':`Company ID ${profile.company.company_id} · ${profile.company.is_active?'Active':'Suspended'}`} onClose={()=>{setProfile(null);setProfileLoading(false)}}>{profileLoading?<p>Loading company profile…</p>:<div className="dev-profile"><div className="dev-kpis">{card('Employees',profile.employees.total,`${profile.employees.active} active · ${profile.employees.inactive} inactive`,'👥')}{card('Admin accounts',profile.accounts.admins,'Company administrators','🛡')}{card('Punch events',profile.attendance.punch_events,'Attendance records','⌚')}</div><h3>Company information</h3><p>Registered {profile.company.created_at?new Date(profile.company.created_at).toLocaleString():'—'}</p><p>Plan: {profile.company.plan_name} · Employee limit {profile.company.max_employees} · Storage {profile.company.storage_limit_mb} MB</p><h3>Admins</h3>{profile.accounts.items.map((a:any)=><p key={a.id}>{a.username} · {a.role} · {a.is_active?'Active':'Inactive'} · {a.created_at?new Date(a.created_at).toLocaleDateString():'—'}</p>)}<h3>Attendance & settings</h3><p>Latest punch: {profile.attendance.latest_punch_at?new Date(profile.attendance.latest_punch_at).toLocaleString():'No activity recorded'}</p>{profile.settings.attendance&&<p>Standard hours {profile.settings.attendance.standard_required_hours} · Night hours {profile.settings.attendance.night_required_hours} · Day starts {profile.settings.attendance.attendance_day_start}</p>}<h3>Employees</h3>{profile.employees.items.map((e:any)=><p key={e.id}>{e.employee_code} · {e.full_name} · {e.is_active?'Active':'Inactive'}</p>)}<h3>Company activity</h3>{profile.activity.length?profile.activity.map((a:any)=><p key={a.id}><small>{new Date(a.created_at).toLocaleString()} · {a.actor_username}</small><br/>{a.action} — {a.details}</p>):<p>No audit activity recorded.</p>}</div>}</Modal>}
   </div>
 }
 
