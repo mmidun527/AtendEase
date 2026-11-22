@@ -65,6 +65,7 @@ export type EmployeeProfile = {
   employee: Employee
   attendance_summary: {
     history_days: number
+    employee_created_date: string
     scheduled_days: number
     days_present: number
     absent_days: number
