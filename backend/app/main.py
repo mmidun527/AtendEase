@@ -3169,7 +3169,7 @@ def developer_saas_overview(period: str = "30d", developer=Depends(_require_deve
     finally: _restore_scope(db,previous)
 
 @app.get("/api/developer/companies/list")
-def developer_company_list(search:str="",status:str="all",sort:str="created_desc",page:int=1,page_size:int=25,developer=Depends(_require_developer),db:Session=Depends(get_db)):
+def developer_company_list(search:str="",status:str="all",sort:str="created_desc",created_after:str="",created_before:str="",min_employees:int|None=None,max_employees:int|None=None,page:int=1,page_size:int=25,developer=Depends(_require_developer),db:Session=Depends(get_db)):
     previous=_developer_unscoped(db)
     try:
         q=db.query(models.Company)
@@ -3178,7 +3178,17 @@ def developer_company_list(search:str="",status:str="all",sort:str="created_desc
             else: q=q.filter(models.Company.name.ilike(f"%{search.strip()}%"))
         if status=="active": q=q.filter(models.Company.is_active.is_(True))
         elif status=="suspended": q=q.filter(models.Company.is_active.is_(False))
-        sort_map={"name_asc":models.Company.name.asc(),"name_desc":models.Company.name.desc(),"created_asc":models.Company.created_at.asc(),"created_desc":models.Company.created_at.desc()}
+        if created_after:
+            try: q=q.filter(models.Company.created_at>=datetime.combine(date.fromisoformat(created_after),time.min))
+            except ValueError: raise HTTPException(status_code=422,detail="created_after must be YYYY-MM-DD.")
+        if created_before:
+            try: q=q.filter(models.Company.created_at<=datetime.combine(date.fromisoformat(created_before),time.max))
+            except ValueError: raise HTTPException(status_code=422,detail="created_before must be YYYY-MM-DD.")
+        employee_count_query=db.query(models.Employee.company_id.label("company_id"),func.count(models.Employee.id).label("employee_count")).group_by(models.Employee.company_id).subquery()
+        q=q.outerjoin(employee_count_query,models.Company.id==employee_count_query.c.company_id)
+        if min_employees is not None: q=q.filter(func.coalesce(employee_count_query.c.employee_count,0)>=max(0,min_employees))
+        if max_employees is not None: q=q.filter(func.coalesce(employee_count_query.c.employee_count,0)<=max(0,max_employees))
+        sort_map={"name_asc":models.Company.name.asc(),"name_desc":models.Company.name.desc(),"created_asc":models.Company.created_at.asc(),"created_desc":models.Company.created_at.desc(),"employees_asc":func.coalesce(employee_count_query.c.employee_count,0).asc(),"employees_desc":func.coalesce(employee_count_query.c.employee_count,0).desc()}
         q=q.order_by(sort_map.get(sort,models.Company.created_at.desc()))
         total=q.count(); page=max(1,page); page_size=max(1,min(100,page_size))
         rows=q.offset((page-1)*page_size).limit(page_size).all()
