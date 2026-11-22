@@ -67,3 +67,41 @@ def test_developer_testing_endpoints_are_company_scoped_and_only_mutate_testing_
     assert api_main.developer_testing_punches(company_a.id, 2026, 6, developer, db) == []
     assert db.query(models.PunchEvent).filter(models.PunchEvent.employee_id == employee_b.id).count() == 1
     db.close()
+
+
+# Phase 26 Developer Control Center regression checks
+def test_developer_company_create_rejects_whitespace_name():
+    db = make_db()
+    payload = api_main.DeveloperCompanyCreatePayload(
+        company_name="   ", admin_username="new-admin", admin_password="long-enough-password"
+    )
+    try:
+        api_main.developer_create_company(payload, {"sub": "developer-test"}, db)
+    except api_main.HTTPException as exc:
+        assert exc.status_code == 422
+    else:
+        raise AssertionError("Whitespace-only company name should be rejected")
+    assert db.query(models.Company).count() == 0
+
+
+def test_developer_company_update_rejects_whitespace_name():
+    db = make_db()
+    company = models.Company(name="Phase 26 Test Company")
+    db.add(company)
+    db.commit()
+    payload = api_main.DeveloperCompanyUpdate(name="   ")
+    try:
+        api_main.developer_update_company(company.id, payload, {"sub": "developer-test"}, db)
+    except api_main.HTTPException as exc:
+        assert exc.status_code == 422
+    else:
+        raise AssertionError("Whitespace-only company name should be rejected")
+    db.refresh(company)
+    assert company.name == "Phase 26 Test Company"
+
+
+def test_phase26_preserves_preexisting_developer_console_models():
+    assert hasattr(models, "DeveloperFeatureSetting")
+    assert hasattr(models, "CompanyFeatureOverride")
+    assert hasattr(models, "DeveloperRegistrationSetting")
+    assert hasattr(models, "CompanySuspensionHistory")
