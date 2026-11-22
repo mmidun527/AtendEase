@@ -2833,6 +2833,7 @@ class DeveloperLoginPayload(BaseModel):
 class DeveloperCompanyUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=160)
     is_active: bool | None = None
+    reason: str | None = Field(default=None, max_length=1000)
     plan_id: int | None = None
     max_employees: int | None = Field(default=None, ge=1, le=100000)
     max_admins: int | None = Field(default=None, ge=1, le=1000)
@@ -2915,6 +2916,10 @@ def developer_update_company(company_id:int,payload:DeveloperCompanyUpdate,devel
         c=db.get(models.Company,company_id)
         if c is None: raise HTTPException(status_code=404,detail="Company not found.")
         changes=payload.model_dump(exclude_unset=True)
+        status_change = changes.get("is_active") is not None and changes.get("is_active") != c.is_active
+        reason = (changes.pop("reason", None) or "").strip()
+        if status_change and not changes.get("is_active") and len(reason)<5:
+            raise HTTPException(status_code=422,detail="A suspension reason of at least 5 characters is required.")
         if changes.get("plan_id") is not None:
             plan=db.get(models.SubscriptionPlan,changes["plan_id"])
             if plan is None or not plan.is_active: raise HTTPException(status_code=404,detail="Active subscription plan not found.")
@@ -2925,7 +2930,7 @@ def developer_update_company(company_id:int,payload:DeveloperCompanyUpdate,devel
             accounts = db.query(models.AdminUser).filter(models.AdminUser.company_id == c.id).all()
             for account in accounts:
                 account.company_name = c.name
-        _dev_audit(db,developer["sub"],"developer.company_updated","company",str(c.id),{"before":before,"after":changes});db.commit()
+        _dev_audit(db,developer["sub"],"developer.company_updated","company",str(c.id),{"before":before,"after":changes,"reason":reason or None});db.commit()
         return {"message":"Company updated.","company_id":c.id,"company_name":c.name,"is_active":c.is_active,"plan_id":c.plan_id}
     finally: _restore_scope(db,previous)
 
