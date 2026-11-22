@@ -1044,7 +1044,8 @@ def employee_profile(
     ).order_by(models.PunchEvent.occurred_at.asc(), models.PunchEvent.id.asc()).all()
 
     history = []
-    for offset in range(history_days):
+    effective_history_days = max(0, (today - start_date).days + 1)
+    for offset in range(effective_history_days):
         work_date = start_date + timedelta(days=offset)
         summary = employee_day_summary(
             db, employee, work_date,
