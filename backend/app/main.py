@@ -642,7 +642,7 @@ def employee_statistics(db: Session = Depends(get_db), admin=Depends(require_adm
     }
     active = [employee for employee in employees if employee.is_active]
     inactive = len(employees) - len(active)
-    completed = sum(1 for employee in employees if employee.id in template_ids)
+    completed = sum(1 for employee in active if employee.id in template_ids)
     active_missing = sum(1 for employee in active if employee.id not in template_ids)
     return {
         "total_employees": len(employees),
