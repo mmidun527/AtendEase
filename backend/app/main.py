@@ -3157,7 +3157,10 @@ def developer_saas_overview(period: str = "30d", developer=Depends(_require_deve
                     cursor=(cursor.replace(year=cursor.year+1,month=1) if cursor.month==12 else cursor.replace(month=cursor.month+1))
         activity=db.query(models.DeveloperAuditLog).filter(models.DeveloperAuditLog.entity_type=="company").order_by(models.DeveloperAuditLog.created_at.desc()).limit(20).all()
         company_names={c.id:c.name for c in companies}
-        recent_activity=[{"id":a.id,"action":a.action,"company_id":int(a.entity_id) if a.entity_id and a.entity_id.isdigit() else None,"company_name":company_names.get(int(a.entity_id), "Company") if a.entity_id and a.entity_id.isdigit() else "Platform","actor":a.actor_username,"details":a.details,"created_at":a.created_at.isoformat() if a.created_at else None} for a in activity]
+        recent_activity=[{"id":"audit-"+str(a.id),"action":a.action,"company_id":int(a.entity_id) if a.entity_id and a.entity_id.isdigit() else None,"company_name":company_names.get(int(a.entity_id), "Company") if a.entity_id and a.entity_id.isdigit() else "Platform","actor":a.actor_username,"details":a.details,"created_at":a.created_at.isoformat() if a.created_at else None} for a in activity]
+        recent_activity.extend([{"id":"registration-"+str(c.id),"action":"company.registered","company_id":c.id,"company_name":c.name,"actor":"Registration","details":"Company workspace registered.","created_at":c.created_at.isoformat() if c.created_at else None} for c in companies if c.created_at])
+        recent_activity.sort(key=lambda x:x.get("created_at") or "",reverse=True)
+        recent_activity=recent_activity[:20]
         return {"period":period,"bucket":bucket,"stats":{"total_companies":len(companies),"active_companies":active,"suspended_companies":suspended,"total_employees":employees,"total_users":accounts,"total_admins":admins},
             "registrations":[{"period":k,"count":v} for k,v in sorted(registrations.items())],"status_breakdown":[{"status":"Active","count":active},{"status":"Suspended","count":suspended}],
             "recent_companies":[{"company_id":c.id,"company_name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,**_company_usage(db,c)} for c in companies[:8]],
