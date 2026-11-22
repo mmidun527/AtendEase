@@ -3154,7 +3154,7 @@ def developer_saas_overview(period: str = "30d", developer=Depends(_require_deve
                 cursor=start.date().replace(day=1)
                 while cursor<=now.date():
                     key=cursor.strftime("%Y-%m"); registrations.setdefault(key,0)
-                    cursor=(cursor.replace(year=cursor.year+1,month=1) if cursor.month==12 else cursor.replace(month=cursor.month+1)
+                    cursor=(cursor.replace(year=cursor.year+1,month=1) if cursor.month==12 else cursor.replace(month=cursor.month+1))
         return {"period":period,"bucket":bucket,"stats":{"total_companies":len(companies),"active_companies":active,"suspended_companies":suspended,"total_employees":employees,"total_users":accounts,"total_admins":admins},
             "registrations":[{"period":k,"count":v} for k,v in sorted(registrations.items())],"status_breakdown":[{"status":"Active","count":active},{"status":"Suspended","count":suspended}],
             "recent_companies":[{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,**_company_usage(db,c)} for c in companies[:8]],
