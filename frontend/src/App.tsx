@@ -197,7 +197,7 @@ function MonthlyReportsPage() {
             <td><span className="report-session-summary">{row.sessions.length ? row.sessions.map(session => session.in_at.slice(11, 16) + '–' + (session.out_at ? session.out_at.slice(11, 16) : 'OPEN')).join(' · ') : '—'}</span></td>
             <td>{worked(row.total_minutes)}</td>
             <td>{worked(row.required_minutes)}</td>
-            <td className={row.extra_minutes < 0 ? 'short-hours-value' : ''}>{row.open_session ? '—' : signedTime(row.extra_minutes)}</td>
+            <td className={row.extra_minutes < 0 ? 'short-hours-value' : ''}>{row.open_session ? '00:00' : signedTime(row.extra_minutes)}</td>
           </tr>)}
           {!rows.length && <tr><td colSpan={9} className="empty-cell">No scheduled or recorded attendance dates for this selection.</td></tr>}
         </tbody>
