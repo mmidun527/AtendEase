@@ -289,3 +289,40 @@ def _assign_company_scope(session, flush_context, instances):
     for obj in session.new:
         if isinstance(obj, tuple(_TENANT_MODELS)) and getattr(obj, "company_id", None) is None:
             obj.company_id = company_id
+
+
+# Phase 26: Developer Control Center persisted platform configuration
+class DeveloperFeatureSetting(Base):
+    __tablename__ = "developer_feature_settings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    feature_key: Mapped[str] = mapped_column(String(80), unique=True, nullable=False, index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(80), nullable=False, default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+class CompanyFeatureOverride(Base):
+    __tablename__ = "company_feature_overrides"
+    __table_args__ = (UniqueConstraint("company_id", "feature_key", name="uq_company_feature_override"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    company_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    feature_key: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(80), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+class DeveloperRegistrationSetting(Base):
+    __tablename__ = "developer_registration_settings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    registration_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    registration_message: Mapped[str] = mapped_column(Text, default="Company registration is currently unavailable.", nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(80), nullable=False, default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+class CompanySuspensionHistory(Base):
+    __tablename__ = "company_suspension_history"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    company_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(30), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    actor_username: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
