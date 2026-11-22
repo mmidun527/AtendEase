@@ -2157,9 +2157,7 @@ function AdminSettingsPage() {
 }
 
 
-function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
-  const [showLegacy,setShowLegacy]=useState(false)
-  if(showLegacy)return <LegacyDeveloperConsole onLogout={onLogout} onReturn={()=>setShowLegacy(false)}/>;
+function DeveloperSaaSControlCenter({onLogout,onLegacy}:{onLogout:()=>void;onLegacy:()=>void}) {
   type View='Overview'|'Companies'
   const [view,setView]=useState<View>('Overview')
   const [overview,setOverview]=useState<any>(null)
@@ -2204,7 +2202,7 @@ function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
   const attention=overview?.attention||[]
   const card=(title:string,value:any,desc:string,icon:string)=><div className="dev-kpi" key={title}><span className="dev-kpi-icon">{icon}</span><span>{title}</span><strong>{value??'—'}</strong><small>{desc}</small></div>
   return <div className="dev-shell">
-    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Developer · Platform</small></div>{(['Overview','Companies'] as View[]).map(t=><button key={t} className={`dev-nav ${view===t?'active':''}`} onClick={()=>{setView(t);setProfile(null)}}>{t==='Overview'?'▦':'▣'} {t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
+    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Developer · Platform</small></div>{(['Overview','Companies'] as View[]).map(t=><button key={t} className={`dev-nav ${view===t?'active':''}`} onClick={()=>{setView(t);setProfile(null)}}>{t==='Overview'?'▦':'▣'} {t}</button>)}<button className="secondary-btn" onClick={onLegacy}>Legacy developer tools</button><div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
     <main className="dev-main">
       <header className="dev-top"><span>Platform / {view}</span><button className="secondary-btn" onClick={()=>view==='Overview'?loadOverview():loadCompanies()} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
       <div className="dev-title"><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12}}><div><div className="eyebrow">ATTENDEASE PLATFORM OPERATIONS</div></div><button className="secondary-btn" onClick={()=>setShowLegacy(true)}>Legacy developer tools</button></div><h1>{view==='Overview'?'SaaS Overview':'Company Management'}</h1><p>{view==='Overview'?'Your platform at a glance—companies, usage, growth and activity.':'View and manage every company registered on AtendEase.'}</p></div>
@@ -3397,7 +3395,7 @@ function DepartmentManagementPage({
 
 function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
   const [legacy,setLegacy]=useState(false)
-  return legacy ? <LegacyDeveloperConsole onLogout={onLogout} onReturn={()=>setLegacy(false)}/> : <DeveloperSaaSControlCenter onLogout={onLogout} onLegacy={()=>setLegacy(true}/>;
+  return legacy ? <LegacyDeveloperConsole onLogout={onLogout} onReturn={()=>setLegacy(false)}/> : <DeveloperSaaSControlCenter onLogout={onLogout} onLegacy={()=>setLegacy(true)}/>;
 }
 function App() {
   const [sessionToken,setSessionToken] = useState(sessionStorage.getItem('attendease_admin_token') || '')
