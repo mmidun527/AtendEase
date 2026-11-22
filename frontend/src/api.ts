@@ -1029,4 +1029,9 @@ export const developerApi = {
   updatePlan:(id:number,payload:Omit<SubscriptionPlan,'id'>)=>developerRequest<{message:string}>(`/api/developer/plans/${id}`,{method:'PATCH',body:JSON.stringify(payload)}),
   audit:()=>developerRequest<any[]>('/api/developer/audit?limit=200'),
   system:()=>developerRequest<any>('/api/developer/system'),
+  testingEmployees:(companyId:number)=>developerRequest<Employee[]>(`/api/developer/companies/${companyId}/testing/employees`),
+  testingPunches:(companyId:number,year:number,month:number)=>developerRequest<TestingPunch[]>(`/api/developer/companies/${companyId}/testing/punches?year=${year}&month=${month}`),
+  createTestingPunch:(companyId:number,payload:{employee_id:number;event_type:'IN'|'OUT';occurred_at:string})=>developerRequest<TestingPunch>(`/api/developer/companies/${companyId}/testing/punches`,{method:'POST',body:JSON.stringify(payload)}),
+  bulkTestingPunches:(companyId:number,payload:{employee_id:number;rows:{event_type:'IN'|'OUT';occurred_at:string}[]})=>developerRequest<{created_count:number;message:string}>(`/api/developer/companies/${companyId}/testing/punches/bulk`,{method:'POST',body:JSON.stringify(payload)}),
+  deleteTestingPunch:(companyId:number,id:number)=>developerRequest<{message:string}>(`/api/developer/companies/${companyId}/testing/punches/${id}`,{method:'DELETE'}),
 }
