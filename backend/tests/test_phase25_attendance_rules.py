@@ -37,6 +37,12 @@ def test_developer_testing_endpoints_are_company_scoped_and_only_mutate_testing_
         company_id=company_a.id, is_active=False, created_at=datetime(2020, 1, 1),
     )
     db.add_all([employee_a, employee_b, inactive_a])
+    db.flush()
+    foreign_testing_event = models.PunchEvent(
+        employee_id=employee_b.id, event_type="IN",
+        occurred_at=datetime(2026, 6, 1, 9, 0), source="testing",
+    )
+    db.add(foreign_testing_event)
     db.commit()
     developer = {"sub": "developer-test"}
 
@@ -59,5 +65,5 @@ def test_developer_testing_endpoints_are_company_scoped_and_only_mutate_testing_
     removed = api_main.developer_delete_testing_punch(company_a.id, created["id"], developer, db)
     assert removed["message"] == "Testing punch deleted"
     assert api_main.developer_testing_punches(company_a.id, 2026, 6, developer, db) == []
-    assert db.query(models.PunchEvent).filter(models.PunchEvent.employee_id == employee_b.id).count() == 0
+    assert db.query(models.PunchEvent).filter(models.PunchEvent.employee_id == employee_b.id).count() == 1
     db.close()
