@@ -1573,7 +1573,8 @@ def create_attendance_punch(payload: PunchCreate, db: Session = Depends(get_db),
 def attendance_day(work_date: date | None = None, db: Session = Depends(get_db), admin=Depends(require_admin)):
     selected_date = work_date or attendance_work_date(db, now_ist_naive())
     employees = db.query(models.Employee).filter(
-        models.Employee.is_active.is_(True)
+        models.Employee.is_active.is_(True),
+        models.Employee.created_at <= datetime.combine(selected_date, time.max),
     ).order_by(models.Employee.employee_code).all()
 
     rows = [employee_day_summary(db, employee, selected_date) for employee in employees]
@@ -1863,6 +1864,10 @@ def admin_overview(db: Session = Depends(get_db), admin=Depends(require_admin)):
         }
 
     def summaries_for(selected_date):
+        eligible_employees = [
+            employee for employee in active_employees
+            if not employee.created_at or employee.created_at.date() <= selected_date
+        ]
         return [
             employee_day_summary(
                 db,
@@ -1872,7 +1877,7 @@ def admin_overview(db: Session = Depends(get_db), admin=Depends(require_admin)):
                 events_override=events_by_employee.get(employee.id, []),
                 day_info_override=day_info(selected_date),
             )
-            for employee in active_employees
+            for employee in eligible_employees
         ]
 
     trend = []
