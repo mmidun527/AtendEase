@@ -2154,7 +2154,9 @@ function AdminSettingsPage() {
   </section>
 }
 
-function TestingPage({employees}:{employees:Employee[]}) {
+function TestingPage({employees,developerCompanyId}:{employees:Employee[];developerCompanyId?:number}) {
+  const [developerEmployees,setDeveloperEmployees]=useState<Employee[]>([])
+  const effectiveEmployees=developerCompanyId?developerEmployees:employees
   const now = new Date()
   const localDate = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`
   const localTime = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`
@@ -2170,18 +2172,20 @@ function TestingPage({employees}:{employees:Employee[]}) {
   const [deleteCandidate,setDeleteCandidate] = useState<import('./api').TestingPunch|null>(null)
   const [vector,setVector] = useState('2026-11-02 17:00,IN\n2026-11-02 21:00,OUT\n2026-11-02 21:30,IN\n2026-11-03 09:00,OUT\n2026-11-04 00:30,IN\n2026-11-04 08:00,OUT\n2026-11-05 01:30,IN\n2026-11-05 08:30,OUT\n2026-11-05 23:00,IN\n2026-11-06 09:00,OUT\n2026-11-07 00:30,IN\n2026-11-07 09:30,OUT\n2026-11-09 08:30,IN\n2026-11-09 13:30,OUT\n2026-11-09 14:00,IN\n2026-11-09 18:00,OUT\n2026-11-10 09:00,IN\n2026-11-10 15:00,OUT')
   const [year,monthNum] = month.split('-').map(Number)
-  async function load(){try{setRows(await adminApi.testingPunches(year,monthNum));setError('')}catch(e){setError(e instanceof Error?e.message:'Could not load test punches')}}
-  useEffect(()=>{load()},[month])
-  async function create(e:FormEvent){e.preventDefault();setBusy(true);setError('');setNotice('');try{await adminApi.createTestingPunch({employee_id:Number(employeeId),event_type:eventType,occurred_at:`${punchDate}T${punchTime}:00`});setNotice('Testing punch created.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not create punch')}finally{setBusy(false)}}
-  async function importVector(){setBusy(true);setError('');setNotice('');try{const rows=vector.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map((line,i)=>{const [stamp,type]=line.split(',').map(v=>v.trim());if(!stamp||!['IN','OUT'].includes((type||'').toUpperCase()))throw new Error(`Line ${i+1}: use YYYY-MM-DD HH:MM,IN or OUT`);return {occurred_at:stamp.replace(' ','T')+(stamp.length===16?':00':''),event_type:type.toUpperCase() as 'IN'|'OUT'}});const result=await adminApi.bulkTestingPunches({employee_id:Number(employeeId),rows});setNotice(result.message);await load()}catch(e){setError(e instanceof Error?e.message:'Could not import vector')}finally{setBusy(false)}}
+  async function load(){try{setRows(developerCompanyId?await developerApi.testingPunches(developerCompanyId,year,monthNum):await adminApi.testingPunches(year,monthNum));setError('')}catch(e){setError(e instanceof Error?e.message:'Could not load test punches')}}
+  useEffect(()=>{load()},[month,developerCompanyId])
+  useEffect(()=>{if(!developerCompanyId)return;developerApi.testingEmployees(developerCompanyId).then(setDeveloperEmployees).catch(e=>setError(e instanceof Error?e.message:'Could not load employees for testing'))},[developerCompanyId])
+  useEffect(()=>{if(!employeeId&&effectiveEmployees.length)setEmployeeId(String(effectiveEmployees[0].id)},[effectiveEmployees,employeeId])
+  async function create(e:FormEvent){e.preventDefault();setBusy(true);setError('');setNotice('');try{await (developerCompanyId?developerApi.createTestingPunch(developerCompanyId,{employee_id:Number(employeeId),event_type:eventType,occurred_at:`${punchDate}T${punchTime}:00`}):adminApi.createTestingPunch({employee_id:Number(employeeId),event_type:eventType,occurred_at:`${punchDate}T${punchTime}:00`}));setNotice('Testing punch created.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not create punch')}finally{setBusy(false)}}
+  async function importVector(){setBusy(true);setError('');setNotice('');try{const rows=vector.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map((line,i)=>{const [stamp,type]=line.split(',').map(v=>v.trim());if(!stamp||!['IN','OUT'].includes((type||'').toUpperCase()))throw new Error(`Line ${i+1}: use YYYY-MM-DD HH:MM,IN or OUT`);return {occurred_at:stamp.replace(' ','T')+(stamp.length===16?':00':''),event_type:type.toUpperCase() as 'IN'|'OUT'}});const result=await (developerCompanyId?developerApi.bulkTestingPunches(developerCompanyId,{employee_id:Number(employeeId),rows}):adminApi.bulkTestingPunches({employee_id:Number(employeeId),rows}));setNotice(result.message);await load()}catch(e){setError(e instanceof Error?e.message:'Could not import vector')}finally{setBusy(false)}}
   async function remove(id:number){const row=rows.find(x=>x.id===id);if(row)setDeleteCandidate(row)}
-  async function confirmRemove(){if(!deleteCandidate)return;try{await adminApi.deleteTestingPunch(deleteCandidate.id);setDeleteCandidate(null);setNotice('Testing punch deleted.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not delete test punch')}}
+  async function confirmRemove(){if(!deleteCandidate)return;try{await (developerCompanyId?developerApi.deleteTestingPunch(developerCompanyId,deleteCandidate.id):adminApi.deleteTestingPunch(deleteCandidate.id));setDeleteCandidate(null);setNotice('Testing punch deleted.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not delete test punch')}}
   return <section>
-    <div className="page-heading"><div><div className="eyebrow">TEMPORARY ADMIN TOOL</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div><span className="phase-pill">Phase 16</span></div>
+    <div className="page-heading"><div><div className="eyebrow">{developerCompanyId?'DEVELOPER TOOL · SELECTED COMPANY':'TEMPORARY ADMIN TOOL'}</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div><span className="phase-pill">Phase 16</span></div>
     {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
     <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Create test punch</h2><p>Select any employee, date, time and event type. This does not require face recognition.</p></div></div>
       <form className="calendar-form" onSubmit={create}>
-        <label>Employee<select required value={employeeId} onChange={e=>setEmployeeId(e.target.value)}><option value="">Select employee</option>{employees.map(x=><option key={x.id} value={x.id}>{x.employee_code} · {x.full_name}</option>)}</select></label>
+        <label>Employee<select required value={employeeId} onChange={e=>setEmployeeId(e.target.value)}><option value="">Select employee</option>{effectiveEmployees.map(x=><option key={x.id} value={x.id}>{x.employee_code} · {x.full_name}</option>)}</select></label>
         <label>Event<select value={eventType} onChange={e=>setEventType(e.target.value as 'IN'|'OUT')}><option value="IN">IN</option><option value="OUT">OUT</option></select></label>
         <label>Date<input type="date" required value={punchDate} onChange={e=>setPunchDate(e.target.value)}/></label>
         <label>Time<input type="time" required value={punchTime} onChange={e=>setPunchTime(e.target.value)}/></label>
