@@ -55,6 +55,7 @@ def add_employee(db, code, name, department):
         employee_code=code,
         full_name=name,
         department_id=department.id if department else None,
+        created_at=datetime(2020, 1, 1),
     )
     db.add(employee)
     db.flush()
