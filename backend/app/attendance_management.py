@@ -102,6 +102,9 @@ def build_attendance_rows(
             }
         )
         for employee in employees:
+            employee_created_date = employee.created_at.date() if employee.created_at else start_date
+            if current < employee_created_date:
+                continue
             row = employee_day_summary(
                 db,
                 employee,
