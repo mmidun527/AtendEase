@@ -37,6 +37,7 @@ def build_monthly_report(
 
     employees = (
         db.query(models.Employee)
+        .filter(models.Employee.is_active.is_(True))
         .options(joinedload(models.Employee.department))
         .order_by(models.Employee.employee_code)
         .all()
@@ -142,8 +143,11 @@ def build_monthly_report(
     for employee in employees:
         employee_days = []
         employee_department = employee.department.name if employee.department else ""
+        employee_created_date = employee.created_at.date() if employee.created_at else month_start
         for day_number in range(1, month_end.day + 1):
             work_date = date(year, month, day_number)
+            if work_date < employee_created_date:
+                continue
             row = employee_day_summary(
                 db,
                 employee,
