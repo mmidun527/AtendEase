@@ -3196,7 +3196,9 @@ def developer_company_list(search:str="",status:str="all",sort:str="created_desc
         rows=q.offset((page-1)*page_size).limit(page_size).all()
         ids=[c.id for c in rows]
         activity_map={cid:dt for cid,dt in db.query(models.AuditLog.company_id,func.max(models.AuditLog.created_at)).filter(models.AuditLog.company_id.in_(ids)).group_by(models.AuditLog.company_id).all()} if ids else {}
-        return {"total":total,"page":page,"page_size":page_size,"pages":max(1,(total+page_size-1)//page_size),"companies":[{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"last_activity":activity_map.get(c.id).isoformat() if activity_map.get(c.id) else None,"is_active":c.is_active,**_company_usage(db,c)} for c in rows]}
+        punch_map={cid:dt for cid,dt in db.query(models.PunchEvent.company_id,func.max(models.PunchEvent.occurred_at)).filter(models.PunchEvent.company_id.in_(ids)).group_by(models.PunchEvent.company_id).all()} if ids else {}
+        last_activity_map={cid:max([dt for dt in (activity_map.get(cid),punch_map.get(cid)) if dt is not None]) if activity_map.get(cid) or punch_map.get(cid) else None for cid in ids}
+        return {"total":total,"page":page,"page_size":page_size,"pages":max(1,(total+page_size-1)//page_size),"companies":[{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"last_activity":last_activity_map.get(c.id).isoformat() if last_activity_map.get(c.id) else None,"is_active":c.is_active,**_company_usage(db,c)} for c in rows]}
     finally: _restore_scope(db,previous)
 
 @app.post("/api/developer/companies/create",status_code=201)
