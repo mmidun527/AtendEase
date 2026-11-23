@@ -192,3 +192,16 @@ def test_admin_testing_punch_endpoints_cannot_access_foreign_company_records():
 
     assert db.query(models.PunchEvent).filter(models.PunchEvent.id == foreign_event.id).first() is not None
     db.close()
+
+
+def test_developer_test_company_restores_previous_scope_when_company_not_found():
+    db = make_db()
+    db.info["company_id"] = 123456
+    try:
+        api_main._developer_test_company(db, 987654, {"sub": "developer-test"})
+    except api_main.HTTPException as exc:
+        assert exc.status_code == 404
+    else:
+        raise AssertionError("Unknown company should fail")
+    assert db.info.get("company_id") == 123456
+    db.close()
