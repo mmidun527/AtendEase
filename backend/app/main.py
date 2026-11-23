@@ -3398,9 +3398,14 @@ def developer_saas_overview(period: str = "30d", developer=Depends(_require_deve
     try:
         _phase28_restore_expired_companies(db)
         companies = db.query(models.Company).order_by(models.Company.created_at.desc()).all()
-        employees = db.query(models.Employee).count()
-        accounts = db.query(models.AdminUser).count()
-        admins = db.query(models.AdminUser).filter(models.AdminUser.role=="admin").count()
+        usage_by_company = _company_usage_map(db, [company.id for company in companies])
+        employees = sum(int(item["employees"]) for item in usage_by_company.values())
+        accounts = sum(int(item["accounts"]) for item in usage_by_company.values())
+        admins = sum(int(item["admins"]) for item in usage_by_company.values())
+        recent_usage = {
+            company_id: usage_by_company[company_id]
+            for company_id in [company.id for company in companies[:8]]
+        }
         active = sum(1 for c in companies if c.is_active)
         suspended = len(companies)-active
         now=datetime.utcnow()
