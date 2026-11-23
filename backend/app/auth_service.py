@@ -144,7 +144,7 @@ def authenticate_admin_token(credentials: HTTPAuthorizationCredentials | None, d
 def get_current_admin(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: Session = Depends(get_db),
-    request: Request | None = None,
+    request: Request = None,
 ):
     allow_reset = bool(request and request.url.path == "/api/auth/change-password")
     return authenticate_admin_token(credentials, db, allow_password_reset=allow_reset)
