@@ -90,6 +90,7 @@ def authenticate_admin_token(credentials: HTTPAuthorizationCredentials | None, d
         if user.locked_until and user.locked_until > now:
             raise HTTPException(status_code=423, detail="This account is temporarily locked. Contact your company administrator.")
         sid = payload.get("sid")
+        session = None
         if sid:
             session = db.query(models.UserSession).filter(
                 models.UserSession.session_id == sid,
@@ -100,7 +101,6 @@ def authenticate_admin_token(credentials: HTTPAuthorizationCredentials | None, d
             ).first()
             if session is None:
                 raise ValueError("session revoked")
-            session.last_activity_at = now
             db.info["current_session_id"] = sid
         elif int(getattr(user, "token_version", 0) or 0) != 0:
             raise ValueError("legacy token revoked")
@@ -135,8 +135,22 @@ def authenticate_admin_token(credentials: HTTPAuthorizationCredentials | None, d
         if company.subscription_expires_at and company.subscription_expires_at <= now:
             raise HTTPException(status_code=403, detail="This company's subscription has expired. Contact AttendEase support.")
         db.info["company_id"] = user.company_id
-        user.last_activity_at = now
-        db.commit()
+        activity_interval = timedelta(minutes=5)
+        user_activity_due = (
+            user.last_activity_at is None
+            or now - user.last_activity_at >= activity_interval
+        )
+        session_activity_due = bool(
+            session and (
+                session.last_activity_at is None
+                or now - session.last_activity_at >= activity_interval
+            )
+        )
+        if user_activity_due or session_activity_due:
+            user.last_activity_at = now
+            if session is not None:
+                session.last_activity_at = now
+            db.commit()
         return user
     except HTTPException:
         raise
