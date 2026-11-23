@@ -3105,12 +3105,32 @@ def developer_update_company(company_id:int,payload:DeveloperCompanyUpdate,devel
             plan=db.get(models.SubscriptionPlan,changes["plan_id"])
             if plan is None or not plan.is_active: raise HTTPException(status_code=404,detail="Active subscription plan not found.")
             changes.update(max_employees=plan.max_employees,max_admins=plan.max_admins,storage_limit_mb=plan.storage_limit_mb)
+        status_value = changes.pop("is_active", None)
         before={k:(getattr(c,k).isoformat() if isinstance(getattr(c,k),datetime) else getattr(c,k)) for k in changes}
         for k,v in changes.items(): setattr(c,k,v)
         if "name" in changes:
             accounts = db.query(models.AdminUser).filter(models.AdminUser.company_id == c.id).all()
             for account in accounts:
                 account.company_name = c.name
+        if status_change:
+            now = datetime.utcnow()
+            if status_value is False:
+                c.is_active = False
+                c.suspension_reason = reason
+                c.suspended_at = now
+                c.suspended_by = developer["sub"]
+                c.suspension_expires_at = None
+                _phase28_record_company_status(db, c, developer["sub"], "company_suspended",
+                    "active", "suspended", reason)
+            else:
+                old_expiry = c.suspension_expires_at
+                c.is_active = True
+                c.suspension_reason = None
+                c.suspended_at = None
+                c.suspended_by = None
+                c.suspension_expires_at = None
+                _phase28_record_company_status(db, c, developer["sub"], "company_reactivated",
+                    "suspended", "active", reason or "Access restored by Developer.", old_expiry)
         _dev_audit(db,developer["sub"],"developer.company_updated","company",str(c.id),{"before":before,"after":changes,"reason":reason or None});db.commit()
         return {"message":"Company updated.","company_id":c.id,"company_name":c.name,"is_active":c.is_active,"plan_id":c.plan_id}
     finally: _restore_scope(db,previous)
