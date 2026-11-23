@@ -128,3 +128,27 @@ def test_developer_company_last_activity_sort_includes_punches():
         developer={"sub": "developer-test"}, db=db,
     )
     assert [company["company_id"] for company in result["companies"]][:2] == [newer.id, older.id]
+
+
+# Phase 27: tenant-scoped insert regression
+def test_scoped_session_overrides_legacy_company_id_default_on_new_tenant_rows():
+    db = make_db()
+    company_a = models.Company(name="Tenant Scope A")
+    company_b = models.Company(name="Tenant Scope B")
+    db.add_all([company_a, company_b])
+    db.flush()
+
+    # Department.company_id has a legacy default of 1. A scoped session must
+    # assign the active tenant instead of letting that default leak across tenants.
+    db.info["company_id"] = company_b.id
+    department = models.Department(name="Scoped Department")
+    db.add(department)
+    db.flush()
+    assert department.company_id == company_b.id
+
+    db.commit()
+    db.info["company_id"] = company_a.id
+    assert db.query(models.Department).filter(models.Department.id == department.id).first() is None
+    db.info["company_id"] = company_b.id
+    assert db.query(models.Department).filter(models.Department.id == department.id).first() is not None
+    db.close()
