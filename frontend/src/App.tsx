@@ -1444,7 +1444,7 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
   </form></div>
 }
 
-function LegacyDeveloperConsole({onLogout,onReturn}:{onLogout:()=>void;onReturn:()=>void}) {
+function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [tab,setTab]=useState<'Overview'|'Companies'|'Plans'|'Audit'|'System'|'Testing'>('Overview')
   const [testingCompanyId,setTestingCompanyId]=useState('')
   const [data,setData]=useState<DeveloperOverviewData|null>(null)
@@ -1531,7 +1531,7 @@ function LegacyDeveloperConsole({onLogout,onReturn}:{onLogout:()=>void;onReturn:
     catch(e){setError(e instanceof Error?e.message:'Could not update plan')}
   }
   return <div className="dev-shell">
-    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Legacy developer tools</small></div><button className="secondary-btn" onClick={onReturn}>← Return to SaaS Control Center</button>{tabs.map(t=><button key={t} className={`dev-nav ${tab===t?'active':''}`} onClick={()=>setTab(t)}>{t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
+    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Legacy developer tools</small></div>{tabs.map(t=><button key={t} className={`dev-nav ${tab===t?'active':''}`} onClick={()=>setTab(t)}>{t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
     <main className="dev-main">
       <header className="dev-top"><span>Platform administration / {tab}</span><button className="secondary-btn" onClick={loadAll} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
       <div className="dev-title"><div className="eyebrow">ATTENDEASE PLATFORM OPERATIONS</div><h1>Developer console</h1><p>Manage company accounts, subscription plans, platform activity and developer testing.</p></div>
@@ -2855,7 +2855,7 @@ function DepartmentManagementPage({
 function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
   const [legacy,setLegacy]=useState(false)
   const [users,setUsers]=useState(false)
-  if (legacy) return <LegacyDeveloperConsole onLogout={onLogout} onReturn={()=>setLegacy(false)}/>
+  if (legacy) return <LegacyDeveloperConsole onLogout={onLogout}/>
   if (users) return <DeveloperUsersCenter onLogout={onLogout} onBack={()=>setUsers(false)}/>
   return <DeveloperSaaSControlCenter onLogout={onLogout} onLegacy={()=>setLegacy(true)} onUsers={()=>setUsers(true)}/>
 }
