@@ -3034,7 +3034,20 @@ def _require_developer(credentials=Depends(__import__("app.auth_service", fromli
         body, signature = credentials.credentials.split(".", 1)
         expected = _b64(_hmac.new(TOKEN_SECRET.encode(), body.encode(), hashlib.sha256).digest())
         data = _json.loads(_base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-        if len(TOKEN_SECRET)<32 or not _hmac.compare_digest(signature,expected) or data.get("role")!="developer" or data.get("company_id")!=0 or data.get("sub")!=os.getenv("ATTENDEASE_DEVELOPER_USERNAME","Midun") or int(data.get("exp",0))<=int(datetime.now().timestamp()): raise ValueError()
+        now_epoch = int(datetime.now(ZoneInfo("UTC")).timestamp())
+        issued_at = int(data["iat"])
+        expires_at = int(data["exp"])
+        if (
+            len(TOKEN_SECRET) < 32
+            or not _hmac.compare_digest(signature, expected)
+            or data.get("role") != "developer"
+            or data.get("company_id") != 0
+            or data.get("sub") != os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun")
+            or issued_at > now_epoch + 60
+            or expires_at <= now_epoch
+            or expires_at <= issued_at
+        ):
+            raise ValueError()
     except Exception as exc: raise HTTPException(status_code=401,detail="Developer session is invalid or expired.") from exc
     return data
 
@@ -3138,7 +3151,7 @@ def developer_companies(dev=Depends(_require_developer),db:Session=Depends(get_d
 def developer_update_company(company_id:int,payload:DeveloperCompanyUpdate,developer=Depends(_require_developer),db:Session=Depends(get_db)):
     previous=_developer_unscoped(db)
     try:
-        c=db.get(models.Company,company_id)
+        c=db.query(models.Company).filter(models.Company.id == company_id).with_for_update().first()
         if c is None: raise HTTPException(status_code=404,detail="Company not found.")
         changes=payload.model_dump(exclude_unset=True)
         status_change = changes.get("is_active") is not None and changes.get("is_active") != c.is_active
