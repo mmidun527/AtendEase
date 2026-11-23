@@ -287,7 +287,10 @@ def _assign_company_scope(session, flush_context, instances):
     if company_id is None:
         return
     for obj in session.new:
-        if isinstance(obj, tuple(_TENANT_MODELS)) and getattr(obj, "company_id", None) is None:
+        if isinstance(obj, tuple(_TENANT_MODELS)):
+            # The active request tenant is authoritative. Several tenant models
+            # default company_id to 1 for legacy compatibility; allowing that
+            # default to survive in a scoped session can write into the wrong tenant.
             obj.company_id = company_id
 
 
