@@ -10,7 +10,6 @@ import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, t
 import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
 import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyReportUtils.js'
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
-import DeveloperUsersCenter from './DeveloperUsers'
 
 type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
@@ -2853,11 +2852,7 @@ function DepartmentManagementPage({
 
 
 function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
-  const [legacy,setLegacy]=useState(false)
-  const [users,setUsers]=useState(false)
-  if (legacy) return <LegacyDeveloperConsole onLogout={onLogout}/>
-  if (users) return <DeveloperUsersCenter onLogout={onLogout} onBack={()=>setUsers(false)}/>
-  return <DeveloperSaaSControlCenter onLogout={onLogout} onLegacy={()=>setLegacy(true)} onUsers={()=>setUsers(true)}/>
+  return <LegacyDeveloperConsole onLogout={onLogout}/>
 }
 function PasswordChangeRequired({onComplete}:{onComplete:()=>void}) {
   const [currentPassword,setCurrentPassword]=useState('')
