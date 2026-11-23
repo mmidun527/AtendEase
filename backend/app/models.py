@@ -23,6 +23,10 @@ class Company(Base):
     max_admins: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     storage_limit_mb: Mapped[int] = mapped_column(Integer, default=250, nullable=False)
     subscription_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    suspension_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    suspension_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    suspended_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 class SubscriptionPlan(Base):
     __tablename__ = "subscription_plans"
@@ -215,6 +219,16 @@ class AdminUser(TenantMixin, Base):
     company_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    lock_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deactivated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    force_password_reset: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    password_reset_requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    failed_login_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_activity_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 class AuditLog(TenantMixin, Base):
     __tablename__ = "audit_logs"
@@ -326,7 +340,50 @@ class CompanySuspensionHistory(Base):
     __tablename__ = "company_suspension_history"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     company_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
-    action: Mapped[str] = mapped_column(String(30), nullable=False)
+    company_name_snapshot: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    previous_status: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    new_status: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    action: Mapped[str] = mapped_column(String(50), nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     actor_username: Mapped[str] = mapped_column(String(80), nullable=False)
+    actor_role: Mapped[str] = mapped_column(String(30), default="developer", nullable=False)
+    suspension_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    is_automatic: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"), nullable=False, index=True)
+    company_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    username: Mapped[str] = mapped_column(String(80), nullable=False)
+    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    last_activity_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    revoked_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+class PlatformUserEvent(Base):
+    __tablename__ = "platform_user_events"
+    __table_args__ = (
+        Index("ix_platform_user_event_user_time", "user_id", "created_at"),
+        Index("ix_platform_user_event_company_time", "company_id", "created_at"),
+        Index("ix_platform_user_event_type_time", "event_type", "created_at"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("admin_users.id"), nullable=True, index=True)
+    company_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    username: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    role: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    result: Mapped[str] = mapped_column(String(20), default="success", nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    actor_username: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    actor_role: Mapped[str] = mapped_column(String(30), default="system", nullable=False)
+    details: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
