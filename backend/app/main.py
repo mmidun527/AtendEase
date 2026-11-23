@@ -2920,6 +2920,11 @@ def developer_update_company(company_id:int,payload:DeveloperCompanyUpdate,devel
         reason = (changes.pop("reason", None) or "").strip()
         if status_change and not changes.get("is_active") and len(reason)<5:
             raise HTTPException(status_code=422,detail="A suspension reason of at least 5 characters is required.")
+        if "name" in changes:
+            normalized_name = str(changes.get("name") or "").strip()
+            if len(normalized_name) < 2:
+                raise HTTPException(status_code=422,detail="Company name must contain at least 2 non-whitespace characters.")
+            changes["name"] = normalized_name
         if changes.get("plan_id") is not None:
             plan=db.get(models.SubscriptionPlan,changes["plan_id"])
             if plan is None or not plan.is_active: raise HTTPException(status_code=404,detail="Active subscription plan not found.")
