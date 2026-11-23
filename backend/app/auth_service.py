@@ -100,6 +100,8 @@ def authenticate_admin_token(credentials: HTTPAuthorizationCredentials | None, d
             ).first()
             if session is None:
                 raise ValueError("session revoked")
+            session.last_activity_at = now
+            db.info["current_session_id"] = sid
         elif int(getattr(user, "token_version", 0) or 0) != 0:
             raise ValueError("legacy token revoked")
         if user.force_password_reset and not allow_password_reset:
@@ -134,6 +136,7 @@ def authenticate_admin_token(credentials: HTTPAuthorizationCredentials | None, d
             raise HTTPException(status_code=403, detail="This company's subscription has expired. Contact AttendEase support.")
         db.info["company_id"] = user.company_id
         user.last_activity_at = now
+        db.commit()
         return user
     except HTTPException:
         raise
