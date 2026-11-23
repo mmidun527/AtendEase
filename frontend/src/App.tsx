@@ -10,6 +10,7 @@ import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, t
 import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
 import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyReportUtils.js'
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
+import DeveloperUsersCenter from './DeveloperUsers'
 
 type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
@@ -1422,6 +1423,8 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
       sessionStorage.setItem('attendease_admin_username',result.username)
       sessionStorage.setItem('attendease_admin_role',result.role)
       sessionStorage.setItem('attendease_company_name',result.company_name || '')
+      if (result.force_password_reset) sessionStorage.setItem('attendease_force_password_reset','true')
+      else sessionStorage.removeItem('attendease_force_password_reset')
       onLogin(result.access_token)
     } catch(err) {setError(err instanceof Error?err.message:'Login failed')}
     finally {setBusy(false)}
@@ -2157,7 +2160,7 @@ function AdminSettingsPage() {
 }
 
 
-function DeveloperSaaSControlCenter({onLogout,onLegacy}:{onLogout:()=>void;onLegacy:()=>void}) {
+function DeveloperSaaSControlCenter({onLogout,onLegacy,onUsers}:{onLogout:()=>void;onLegacy:()=>void;onUsers:()=>void}) {
   type View='Overview'|'Companies'
   const [view,setView]=useState<View>('Overview')
   const [overview,setOverview]=useState<any>(null)
@@ -2182,7 +2185,9 @@ function DeveloperSaaSControlCenter({onLogout,onLegacy}:{onLogout:()=>void;onLeg
   const [editCompany,setEditCompany]=useState<any>(null)
   const [editName,setEditName]=useState('')
   const [statusDialog,setStatusDialog]=useState<any>(null)
+  const [suspensionEditDialog,setSuspensionEditDialog]=useState<any>(null)
   const [reason,setReason]=useState('')
+  const [suspensionExpiry,setSuspensionExpiry]=useState('')
   const [saving,setSaving]=useState(false)
   const [pages,setPages]=useState(1)
   const loadOverview=async()=>{try{setOverview(await developerApi.saasOverview(period))}catch(e){setError(e instanceof Error?e.message:'Dashboard could not load')}}
@@ -2196,13 +2201,55 @@ function DeveloperSaaSControlCenter({onLogout,onLegacy}:{onLogout:()=>void;onLeg
   async function openProfile(id:number){const request=++profileRequest.current;setProfileLoading(true);setProfile(null);try{const result=await developerApi.companyProfile(id);if(request===profileRequest.current)setProfile(result)}catch(e){if(request===profileRequest.current)setError(e instanceof Error?e.message:'Could not load company profile')}finally{if(request===profileRequest.current)setProfileLoading(false)}}
   async function createCompany(e:FormEvent){e.preventDefault();setSaving(true);setError('');try{await developerApi.createCompany(createForm);setCompanyModal(false);setCreateForm({company_name:'',admin_username:'',admin_password:''});setNotice('Company created successfully.');await loadOverview();await loadCompanies()}catch(e){setError(e instanceof Error?e.message:'Company creation failed')}finally{setSaving(false)}}
   async function saveName(e:FormEvent){e.preventDefault();if(!editCompany)return;setSaving(true);try{await developerApi.updateCompany(editCompany.company_id,{name:editName.trim()});setEditCompany(null);setNotice('Company information updated.');await loadOverview();await loadCompanies()}catch(e){setError(e instanceof Error?e.message:'Company update failed')}finally{setSaving(false)}}
-  async function saveStatus(){if(!statusDialog)return;if(statusDialog.is_active&&reason.trim().length<5){setError('Please provide a suspension reason of at least 5 characters.');return}setSaving(true);try{await developerApi.updateCompany(statusDialog.company_id,{is_active:!statusDialog.is_active,reason:reason.trim()});setStatusDialog(null);setReason('');setNotice(statusDialog.is_active?'Company suspended.':'Company reactivated.');await loadOverview();await loadCompanies()}catch(e){setError(e instanceof Error?e.message:'Status update failed')}finally{setSaving(false)}}
+  async function saveStatus(){
+    if(!statusDialog)return
+    if(statusDialog.is_active&&reason.trim().length<5){setError('Please provide a suspension reason of at least 5 characters.');return}
+    setSaving(true)
+    try{
+      if(statusDialog.is_active){
+        const expires_at=suspensionExpiry?new Date(suspensionExpiry).toISOString():null
+        await developerApi.suspendCompany(statusDialog.company_id,{reason:reason.trim(),expires_at})
+      } else {
+        await developerApi.reactivateCompany(statusDialog.company_id,reason.trim()||'Access restored by Developer.')
+      }
+      setStatusDialog(null);setReason('');setSuspensionExpiry('')
+      setNotice(statusDialog.is_active?'Company access suspended.':'Company access reactivated.')
+      await loadOverview();await loadCompanies()
+      if(profile?.company?.company_id===statusDialog.company_id)await openProfile(statusDialog.company_id)
+    }catch(e){setError(e instanceof Error?e.message:'Company access update failed')}
+    finally{setSaving(false)}
+  }
+  async function saveSuspensionEdit(){
+    if(!suspensionEditDialog)return
+    if(reason.trim().length<5){setError('Please provide a suspension reason of at least 5 characters.');return}
+    setSaving(true)
+    try{
+      const expires_at=suspensionExpiry?new Date(suspensionExpiry).toISOString():null
+      await developerApi.editCompanySuspension(suspensionEditDialog.company_id,{reason:reason.trim(),expires_at})
+      setSuspensionEditDialog(null);setReason('');setSuspensionExpiry('')
+      setNotice('Suspension details updated.')
+      await loadCompanies();await loadOverview();await openProfile(suspensionEditDialog.company_id)
+    }catch(e){setError(e instanceof Error?e.message:'Could not update suspension details')}
+    finally{setSaving(false)}
+  }
+  function openSuspendDialog(company:any){
+    setReason('');setSuspensionExpiry('');setError('');setStatusDialog(company)
+  }
+  function openSuspensionEdit(company:any){
+    setReason(company.suspension_reason||'')
+    const value=company.suspension_expires_at
+    if(value){
+      const d=new Date(value);const pad=(n:number)=>String(n).padStart(2,'0')
+      setSuspensionExpiry(`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`)
+    }else setSuspensionExpiry('')
+    setError('');setSuspensionEditDialog(company)
+  }
   const countFor=(label:string)=>overview?.status_breakdown?.find((x:any)=>x.status===label)?.count||0
   const recent=overview?.recent_companies||[]
   const attention=overview?.attention||[]
   const card=(title:string,value:any,desc:string,icon:string)=><div className="dev-kpi" key={title}><span className="dev-kpi-icon">{icon}</span><span>{title}</span><strong>{value??'—'}</strong><small>{desc}</small></div>
   return <div className="dev-shell">
-    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Developer · Platform</small></div>{(['Overview','Companies'] as View[]).map(t=><button key={t} className={`dev-nav ${view===t?'active':''}`} onClick={()=>{setView(t);setProfile(null)}}>{t==='Overview'?'▦':'▣'} {t}</button>)}<button className="secondary-btn" onClick={onLegacy}>Legacy developer tools</button><div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
+    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Developer · Platform</small></div>{(['Overview','Companies'] as View[]).map(t=><button key={t} className={`dev-nav ${view===t?'active':''}`} onClick={()=>{setView(t);setProfile(null)}}>{t==='Overview'?'▦':'▣'} {t}</button>)}<button className="dev-nav" onClick={onUsers}><UserRound size={16}/> Users & Accounts</button><button className="secondary-btn" onClick={onLegacy}>Legacy developer tools</button><div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
     <main className="dev-main">
       <header className="dev-top"><span>Platform / {view}</span><button className="secondary-btn" onClick={()=>view==='Overview'?loadOverview():loadCompanies()} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
       <div className="dev-title"><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12}}><div><div className="eyebrow">ATTENDEASE PLATFORM OPERATIONS</div></div><button className="secondary-btn" onClick={onLegacy}>Legacy developer tools</button></div><h1>{view==='Overview'?'SaaS Overview':'Company Management'}</h1><p>{view==='Overview'?'Your platform at a glance—companies, usage, growth and activity.':'View and manage every company registered on AtendEase.'}</p></div>
@@ -2217,19 +2264,21 @@ function DeveloperSaaSControlCenter({onLogout,onLegacy}:{onLogout:()=>void;onLeg
       <div className="dev-panel"><div className="panel-heading"><h2>Recent registrations</h2><button className="text-action" onClick={()=>setView('Companies')}>View all →</button></div>{recent.length?recent.map((c:any)=><div className="dev-company-row" key={c.company_id} onClick={()=>openProfile(c.company_id)}><div><strong>{c.company_name||c.name}</strong><small>Registered {c.created_at?new Date(c.created_at).toLocaleDateString():'—'} · {c.employees} employees · {c.admins} admins</small></div><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></div>):<p className="dev-muted">No companies yet.</p>}</div></div>
       {attention.length>0&&<div className="dev-panel"><h2>Requires attention</h2>{attention.map((c:any)=><div className="dev-company-row" key={c.company_id} onClick={()=>openProfile(c.company_id)}><div><strong>{c.name}</strong><small>{c.reason} · Registered {c.created_at?new Date(c.created_at).toLocaleDateString():'—'}</small></div><span className="dev-pill off">Suspended</span></div>)}</div>}
       <div className="dev-panel"><h2>Recent platform activity</h2><p className="dev-muted">Company events recorded by the Developer console.</p>{(overview?.recent_activity||[]).length?overview.recent_activity.map((a:any)=><div className="dev-company-row" key={a.id} onClick={()=>a.company_id&&openProfile(a.company_id)}><div><strong>{a.action.replaceAll('_',' ').replaceAll('.','')}</strong><small>{a.company_name} · by {a.actor} · {a.created_at?new Date(a.created_at).toLocaleString():'—'}</small></div><span className="dev-pill">{a.action.includes('created')?'Created':a.action.includes('updated')?'Updated':'Activity'}</span></div>):<p className="dev-muted">No company-related Developer activity has been recorded yet.</p>}</div>
-      <div className="dev-panel"><h2>Quick actions</h2><div className="dev-actions"><button className="primary-btn" onClick={()=>setView('Companies')}>All companies</button><button className="secondary-btn" onClick={()=>setCompanyModal(true)}>+ Add company</button><button className="secondary-btn" onClick={()=>{setStatus('active');setView('Companies')}}>Active companies</button><button className="secondary-btn" onClick={()=>{setStatus('suspended');setView('Companies')}}>Suspended companies</button></div></div>
+      <div className="dev-panel"><h2>Quick actions</h2><div className="dev-actions"><button className="primary-btn" onClick={()=>setView('Companies')}>All companies</button><button className="secondary-btn" onClick={()=>setCompanyModal(true)}>+ Add company</button><button className="secondary-btn" onClick={()=>{setStatus('active');setView('Companies')}}>Active companies</button><button className="secondary-btn" onClick={()=>{setStatus('suspended');setView('Companies')}}>Suspended companies</button><button className="secondary-btn" onClick={onUsers}>Users & Accounts</button></div></div>
       </>}
       {view==='Companies'&&<><div className="dev-kpis">{card('Companies',overview?.stats?.total_companies,'All workspaces','🏢')}{card('Active',overview?.stats?.active_companies,'Enabled accounts','✓')}{card('Suspended',overview?.stats?.suspended_companies,'Restricted accounts','⛔')}{card('Latest companies displayed',recent.length,'Most recent companies in this list','🆕')}</div>
       <div className="dev-panel"><div className="panel-heading"><div><h2>Companies</h2><p className="dev-muted">Search, filter, inspect, and manage company accounts.</p></div><button className="primary-btn" onClick={()=>setCompanyModal(true)}>+ Add company</button></div>
         <div className="dev-filter-row"><input className="date-input dev-search" value={search} onChange={e=>{setSearch(e.target.value);setPage(1)}} placeholder="Search name or company ID"/><select className="date-input" value={status} onChange={e=>{setStatus(e.target.value);setPage(1)}}><option value="all">All statuses</option><option value="active">Active</option><option value="suspended">Suspended</option></select><input type="date" className="date-input" aria-label="Registered from" value={createdAfter} onChange={e=>{setCreatedAfter(e.target.value);setPage(1)}}/><input type="date" className="date-input" aria-label="Registered to" value={createdBefore} onChange={e=>{setCreatedBefore(e.target.value);setPage(1)}}/><input type="number" min="0" className="date-input" aria-label="Minimum employees" placeholder="Min employees" value={minEmployees} onChange={e=>{setMinEmployees(e.target.value);setPage(1)}}/><input type="number" min="0" className="date-input" aria-label="Maximum employees" placeholder="Max employees" value={maxEmployees} onChange={e=>{setMaxEmployees(e.target.value);setPage(1)}}/><select className="date-input" value={sort} onChange={e=>{setSort(e.target.value);setPage(1)}}><option value="created_desc">Newest</option><option value="created_asc">Oldest</option><option value="name_asc">Name A–Z</option><option value="name_desc">Name Z–A</option><option value="employees_asc">Fewest employees</option><option value="employees_desc">Most employees</option><option value="last_activity_desc">Recent activity</option><option value="last_activity_asc">Oldest activity</option></select></div>
-        <div className="dev-table"><table><thead><tr><th>Company</th><th>ID</th><th>Registered</th><th>Employees</th><th>Admins</th><th>Status</th><th>Last activity</th><th>Actions</th></tr></thead><tbody>{rows.map((c:any)=><tr key={c.company_id}><td><strong>{c.name}</strong></td><td>{c.company_id}</td><td>{c.created_at?new Date(c.created_at).toLocaleDateString():'—'}</td><td>{c.active_employees}/{c.employees}</td><td>{c.admins}</td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td>{c.last_activity?new Date(c.last_activity).toLocaleString():'—'}</td><td><div className="dev-actions"><button className="secondary-btn" onClick={()=>openProfile(c.company_id)}>View</button><button className="secondary-btn" onClick={()=>{setEditCompany(c);setEditName(c.name)}}>Edit</button><button className="small-btn" onClick={()=>{setReason('');setError('');setStatusDialog(c)}}>{c.is_active?'Suspend':'Reactivate'}</button></div></td></tr>)}</tbody></table>{loading&&<p className="dev-muted">Loading companies…</p>}{!loading&&!rows.length&&<p className="dev-muted">No companies match your search.</p>}</div><div className="dev-pagination"><span>{total} companies · Page {page} of {pages}</span><div><button className="secondary-btn" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Previous</button><button className="secondary-btn" disabled={page>=pages} onClick={()=>setPage(p=>p+1)}>Next</button></div></div>
+        <div className="dev-table"><table><thead><tr><th>Company</th><th>ID</th><th>Registered</th><th>Employees</th><th>Admins</th><th>Status</th><th>Last activity</th><th>Actions</th></tr></thead><tbody>{rows.map((c:any)=><tr key={c.company_id}><td><strong>{c.name}</strong></td><td>{c.company_id}</td><td>{c.created_at?new Date(c.created_at).toLocaleDateString():'—'}</td><td>{c.active_employees}/{c.employees}</td><td>{c.admins}</td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td>{c.last_activity?new Date(c.last_activity).toLocaleString():'—'}</td><td><div className="dev-actions"><button className="secondary-btn" onClick={()=>openProfile(c.company_id)}>View</button><button className="secondary-btn" onClick={()=>{setEditCompany(c);setEditName(c.name)}}>Edit</button><button className="small-btn" onClick={()=>openSuspendDialog(c)}>{c.is_active?'Suspend':'Reactivate'}</button>{!c.is_active&&<button className="secondary-btn" onClick={()=>openSuspensionEdit(c)}>Edit suspension</button>}</div></td></tr>)}</tbody></table>{loading&&<p className="dev-muted">Loading companies…</p>}{!loading&&!rows.length&&<p className="dev-muted">No companies match your search.</p>}</div><div className="dev-pagination"><span>{total} companies · Page {page} of {pages}</span><div><button className="secondary-btn" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Previous</button><button className="secondary-btn" disabled={page>=pages} onClick={()=>setPage(p=>p+1)}>Next</button></div></div>
       </div></>}
       <div className="dev-footer">AttendEase · Developer · SaaS management</div>
     </main>
     {companyModal&&<Modal title="Register company" subtitle="Create a company workspace and its first Admin account." onClose={()=>!saving&&setCompanyModal(false)}><form className="dialog-form" onSubmit={createCompany}><label>Company name<input required minLength={2} maxLength={160} value={createForm.company_name} onChange={e=>setCreateForm({...createForm,company_name:e.target.value})}/></label><label>Admin username<input required minLength={3} maxLength={80} value={createForm.admin_username} onChange={e=>setCreateForm({...createForm,admin_username:e.target.value})}/></label><label>Initial Admin password<input required minLength={12} type="password" value={createForm.admin_password} onChange={e=>setCreateForm({...createForm,admin_password:e.target.value})}/><small>Minimum 12 characters</small></label><div className="form-actions"><button className="secondary-btn" type="button" onClick={()=>setCompanyModal(false)}>Cancel</button><button className="primary-btn" disabled={saving}>{saving?'Creating…':'Create company'}</button></div></form></Modal>}
     {editCompany&&<Modal title="Edit company" subtitle={`Company ID ${editCompany.company_id}`} onClose={()=>!saving&&setEditCompany(null)}><form className="dialog-form" onSubmit={saveName}><label>Company name<input required minLength={2} maxLength={160} value={editName} onChange={e=>setEditName(e.target.value)}/></label><div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setEditCompany(null)}>Cancel</button><button className="primary-btn" disabled={saving}>{saving?'Saving…':'Save'}</button></div></form></Modal>}
-    {statusDialog&&<Modal title={statusDialog.is_active?'Suspend company':'Reactivate company'} subtitle={statusDialog.name} onClose={()=>{if(!saving){setStatusDialog(null);setReason('')}}}><p className="dialog-copy">{statusDialog.is_active?'This will block company users from accessing AtendEase. Their attendance and employee data will remain intact.':'Company access will be restored, subject to its subscription status.'}</p>{statusDialog.is_active&&<label>Reason for suspension<textarea value={reason} onChange={e=>setReason(e.target.value)} placeholder="Provide a reason (minimum 5 characters)" rows={3}/></label>}<div className="form-actions"><button className="secondary-btn" onClick={()=>{setStatusDialog(null);setReason('')}}>Cancel</button><button className="primary-btn danger-btn" onClick={saveStatus} disabled={saving}>{saving?'Saving…':statusDialog.is_active?'Suspend':'Reactivate'}</button></div></Modal>}
-    {(profileLoading||profile)&&<Modal title={profileLoading?'Loading company profile…':profile.company.name} subtitle={profileLoading?'Please wait':`Company ID ${profile.company.company_id} · ${profile.company.is_active?'Active':'Suspended'}`} onClose={()=>{profileRequest.current++;setProfile(null);setProfileLoading(false)}}>{profileLoading?<p>Loading company profile…</p>:<div className="dev-profile"><div className="dev-kpis">{card('Employees',profile.employees.total,`${profile.employees.active} active · ${profile.employees.inactive} inactive`,'👥')}{card('Admin accounts',profile.accounts.admins,'Company administrators','🛡')}{card('Punch events',profile.attendance.punch_events,'Attendance records','⌚')}</div><h3>Company information</h3><p>Registered {profile.company.created_at?new Date(profile.company.created_at).toLocaleString():'—'}</p><p>Last activity {profile.company.last_activity_at?new Date(profile.company.last_activity_at).toLocaleString():'No activity recorded'}</p><p>Plan: {profile.company.plan_name} · Employee limit {profile.company.max_employees} · Storage {profile.company.storage_limit_mb} MB</p><h3>Company accounts</h3>{profile.accounts.items.map((a:any)=><p key={a.id}>{a.username} · {a.role} · {a.is_active?'Active':'Inactive'} · {a.created_at?new Date(a.created_at).toLocaleDateString():'—'}</p>)}<h3>Attendance & settings</h3><p>Latest punch: {profile.attendance.latest_punch_at?new Date(profile.attendance.latest_punch_at).toLocaleString():'No activity recorded'}</p>{profile.settings.attendance&&<p>Standard hours {profile.settings.attendance.standard_required_hours} · Night hours {profile.settings.attendance.night_required_hours} · Day starts {profile.settings.attendance.attendance_day_start}</p>}<h3>Employees{profile.employees.total>100?' (showing first 100)':''}</h3>{profile.employees.items.map((e:any)=><p key={e.id}>{e.employee_code} · {e.full_name} · {e.is_active?'Active':'Inactive'}</p>)}<h3>Developer company history</h3>{profile.developer_history?.length?profile.developer_history.map((h:any)=><p key={h.id}><small>{new Date(h.created_at).toLocaleString()} · {h.actor}</small><br/>{h.action} · {h.details||'—'}</p>):<p>No Developer company history recorded.</p>}<h3>Company activity</h3>{profile.activity.length?profile.activity.map((a:any)=><p key={a.id}><small>{new Date(a.created_at).toLocaleString()} · {a.actor_username}</small><br/>{a.action} — {a.details}</p>):<p>No audit activity recorded.</p>}</div>}</Modal>}
+    {statusDialog&&<Modal title={statusDialog.is_active?'Suspend company access':'Reactivate company access'} subtitle={`${statusDialog.name} · Company #${statusDialog.company_id}`} onClose={()=>{if(!saving){setStatusDialog(null);setReason('');setSuspensionExpiry('')}}}><p className="dialog-copy">{statusDialog.is_active?'Company Admins and Terminal users will be blocked from login and protected APIs. Employees, attendance records, settings and history will remain intact.':'Access will be restored. Any expired subscription will still prevent sign-in.'}</p>{statusDialog.is_active&&<><label>Required suspension reason<textarea value={reason} onChange={e=>setReason(e.target.value)} placeholder="Provide a reason (minimum 5 characters)" rows={3}/></label><label>Optional suspension expiry<input type="datetime-local" className="date-input" value={suspensionExpiry} onChange={e=>setSuspensionExpiry(e.target.value)}/><small>Leave empty for an indefinite suspension.</small></label></>}<div className="form-actions"><button className="secondary-btn" onClick={()=>{setStatusDialog(null);setReason('');setSuspensionExpiry('')}}>Cancel</button><button className="primary-btn danger-btn" onClick={saveStatus} disabled={saving}>{saving?'Saving…':statusDialog.is_active?'Suspend access':'Reactivate access'}</button></div></Modal>}
+
+    {suspensionEditDialog&&<Modal title="Edit suspension details" subtitle={`${suspensionEditDialog.name} · Company #${suspensionEditDialog.company_id}`} onClose={()=>{if(!saving){setSuspensionEditDialog(null);setReason('');setSuspensionExpiry('')}}}><p className="dialog-copy">Update the reason or expiry without restoring company access. An expired date restores access at the next backend access check.</p><label>Suspension reason<textarea value={reason} onChange={e=>setReason(e.target.value)} rows={3} minLength={5}/></label><label>Suspension expiry<input type="datetime-local" className="date-input" value={suspensionExpiry} onChange={e=>setSuspensionExpiry(e.target.value)}/><small>Leave empty for no automatic expiry.</small></label><div className="form-actions"><button className="secondary-btn" onClick={()=>{setSuspensionEditDialog(null);setReason('');setSuspensionExpiry('')}}>Cancel</button><button className="primary-btn" onClick={saveSuspensionEdit} disabled={saving}>{saving?'Saving…':'Save suspension'}</button></div></Modal>}
+    {(profileLoading||profile)&&<Modal title={profileLoading?'Loading company profile…':profile.company.name} subtitle={profileLoading?'Please wait':`Company ID ${profile.company.company_id} · ${profile.company.is_active?'Active':'Suspended'}`} onClose={()=>{profileRequest.current++;setProfile(null);setProfileLoading(false)}}>{profileLoading?<p>Loading company profile…</p>:<div className="dev-profile"><div className="dev-kpis">{card('Employees',profile.employees.total,`${profile.employees.active} active · ${profile.employees.inactive} inactive`,'👥')}{card('Admin accounts',profile.accounts.admins,'Company administrators','🛡')}{card('Punch events',profile.attendance.punch_events,'Attendance records','⌚')}</div><h3>Company information</h3><p>Registered {profile.company.created_at?new Date(profile.company.created_at).toLocaleString():'—'}</p><p>Last activity {profile.company.last_activity_at?new Date(profile.company.last_activity_at).toLocaleString():'No activity recorded'}</p><p>Plan: {profile.company.plan_name} · Employee limit {profile.company.max_employees} · Storage {profile.company.storage_limit_mb} MB</p><h3>Company access management</h3><p><span className={`dev-pill ${profile.company.is_active?'':'off'}`}>{profile.company.is_active?'Active':'Suspended'}</span></p>{!profile.company.is_active&&<><p>Suspension reason: {profile.company.suspension_reason||'Not recorded'}</p><p>Suspended on {profile.company.suspended_at?new Date(profile.company.suspended_at).toLocaleString():'—'} by {profile.company.suspended_by||'—'}</p><p>Expiry: {profile.company.suspension_expires_at?new Date(profile.company.suspension_expires_at).toLocaleString():'No automatic expiry'}</p><div className="dev-actions"><button className="primary-btn" onClick={()=>{setReason('');setSuspensionExpiry('');setStatusDialog({company_id:profile.company.company_id,name:profile.company.name,is_active:false})}}>Reactivate access</button><button className="secondary-btn" onClick={()=>openSuspensionEdit({company_id:profile.company.company_id,name:profile.company.name,suspension_reason:profile.company.suspension_reason,suspension_expires_at:profile.company.suspension_expires_at})}>Edit suspension</button></div></>}{profile.company.is_active&&<button className="small-btn" onClick={()=>openSuspendDialog({company_id:profile.company.company_id,name:profile.company.name,is_active:true})}>Suspend access</button>}<h3>Access history</h3>{profile.access_history?.length?profile.access_history.map((h:any)=><p key={h.id}><small>{h.created_at?new Date(h.created_at).toLocaleString():'—'} · {h.actor}{h.automatic?' · Automatic':''}</small><br/>{h.action.replaceAll('_',' ')} · {h.previous_status||'—'} → {h.new_status||'—'}<br/><small>{h.reason}</small></p>):<p>No company access changes have been recorded yet.</p>}<h3>Company accounts</h3>{profile.accounts.items.map((a:any)=><p key={a.id}>{a.username} · {a.role} · {a.is_active?'Active':'Inactive'} · {a.created_at?new Date(a.created_at).toLocaleDateString():'—'}</p>)}<h3>Attendance & settings</h3><p>Latest punch: {profile.attendance.latest_punch_at?new Date(profile.attendance.latest_punch_at).toLocaleString():'No activity recorded'}</p>{profile.settings.attendance&&<p>Standard hours {profile.settings.attendance.standard_required_hours} · Night hours {profile.settings.attendance.night_required_hours} · Day starts {profile.settings.attendance.attendance_day_start}</p>}<h3>Employees{profile.employees.total>100?' (showing first 100)':''}</h3>{profile.employees.items.map((e:any)=><p key={e.id}>{e.employee_code} · {e.full_name} · {e.is_active?'Active':'Inactive'}</p>)}<h3>Developer company history</h3>{profile.developer_history?.length?profile.developer_history.map((h:any)=><p key={h.id}><small>{new Date(h.created_at).toLocaleString()} · {h.actor}</small><br/>{h.action} · {h.details||'—'}</p>):<p>No Developer company history recorded.</p>}<h3>Company activity</h3>{profile.activity.length?profile.activity.map((a:any)=><p key={a.id}><small>{new Date(a.created_at).toLocaleString()} · {a.actor_username}</small><br/>{a.action} — {a.details}</p>):<p>No audit activity recorded.</p>}</div>}</Modal>}
   </div>
 }
 
@@ -2805,8 +2854,45 @@ function DepartmentManagementPage({
 
 function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
   const [legacy,setLegacy]=useState(false)
-  return legacy ? <LegacyDeveloperConsole onLogout={onLogout} onReturn={()=>setLegacy(false)}/> : <DeveloperSaaSControlCenter onLogout={onLogout} onLegacy={()=>setLegacy(true)}/>;
+  const [users,setUsers]=useState(false)
+  if (legacy) return <LegacyDeveloperConsole onLogout={onLogout} onReturn={()=>setLegacy(false)}/>
+  if (users) return <DeveloperUsersCenter onLogout={onLogout} onBack={()=>setUsers(false)}/>
+  return <DeveloperSaaSControlCenter onLogout={onLogout} onLegacy={()=>setLegacy(true)} onUsers={()=>setUsers(true)}/>
 }
+function PasswordChangeRequired({onComplete}:{onComplete:()=>void}) {
+  const [currentPassword,setCurrentPassword]=useState('')
+  const [newPassword,setNewPassword]=useState('')
+  const [confirmPassword,setConfirmPassword]=useState('')
+  const [error,setError]=useState('')
+  const [saving,setSaving]=useState(false)
+  async function submit(event:FormEvent) {
+    event.preventDefault()
+    setError('')
+    if (newPassword.length < 12) { setError('New password must contain at least 12 characters.'); return }
+    if (newPassword !== confirmPassword) { setError('The new password and confirmation do not match.'); return }
+    setSaving(true)
+    try {
+      await authApi.changePassword(currentPassword,newPassword)
+      sessionStorage.removeItem('attendease_force_password_reset')
+      onComplete()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Password change failed.')
+    } finally {
+      setSaving(false)
+    }
+  }
+  return <div className="auth-screen"><form className="auth-card" onSubmit={submit}>
+    <div className="brand-mark auth-mark"><ShieldCheck size={25}/></div>
+    <div className="eyebrow">ACCOUNT SECURITY</div><h1>Password update required</h1>
+    <p>Your account must use a new password before you can continue to AtendEase.</p>
+    <label>Current password<input type="password" autoComplete="current-password" value={currentPassword} onChange={e=>setCurrentPassword(e.target.value)} required/></label>
+    <label>New password<input type="password" autoComplete="new-password" minLength={12} value={newPassword} onChange={e=>setNewPassword(e.target.value)} required/><small>At least 12 characters.</small></label>
+    <label>Confirm new password<input type="password" autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} required/></label>
+    {error&&<div className="inline-error">{error}</div>}
+    <button className="primary-btn auth-submit" disabled={saving}>{saving?'Updating password…':'Update password securely'}</button>
+  </form></div>
+}
+
 function App() {
   const [sessionToken,setSessionToken] = useState(sessionStorage.getItem('attendease_admin_token') || '')
   const [page, setPage] = useState<Page>('Overview')
@@ -2883,6 +2969,7 @@ function App() {
 
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
+  if (sessionStorage.getItem('attendease_force_password_reset') === 'true') return <PasswordChangeRequired onComplete={()=>{sessionStorage.clear();setSessionToken('')}} />
   if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management</footer></main></div>
 
   async function downloadEmployeeFile(format:'csv'|'xlsx') {

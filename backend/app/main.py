@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text, inspect, update, func, case
 from sqlalchemy.orm import Session
@@ -111,10 +111,41 @@ async def lifespan(app: FastAPI):
                     connection.execute(text(f"ALTER TABLE {table} ADD COLUMN company_id INTEGER NOT NULL DEFAULT 1"))
         if "companies" in tables:
             company_columns = {c["name"] for c in inspect(engine).get_columns("companies")}
-            additions = {"is_active":"BOOLEAN NOT NULL DEFAULT TRUE","plan_id":"INTEGER", "max_employees":"INTEGER NOT NULL DEFAULT 25", "max_admins":"INTEGER NOT NULL DEFAULT 1", "storage_limit_mb":"INTEGER NOT NULL DEFAULT 250", "subscription_expires_at":"TIMESTAMP NULL"}
+            additions = {"is_active":"BOOLEAN NOT NULL DEFAULT TRUE","plan_id":"INTEGER", "max_employees":"INTEGER NOT NULL DEFAULT 25", "max_admins":"INTEGER NOT NULL DEFAULT 1", "storage_limit_mb":"INTEGER NOT NULL DEFAULT 250", "subscription_expires_at":"TIMESTAMP NULL", "suspension_reason":"TEXT NULL", "suspended_at":"TIMESTAMP NULL", "suspension_expires_at":"TIMESTAMP NULL", "suspended_by":"VARCHAR(80) NULL"}
             for column, definition in additions.items():
                 if column not in company_columns:
                     connection.execute(text(f"ALTER TABLE companies ADD COLUMN {column} {definition}"))
+        if "company_suspension_history" in tables:
+            history_columns = {c["name"] for c in inspect(engine).get_columns("company_suspension_history")}
+            history_additions = {
+                "company_name_snapshot": "VARCHAR(160) NULL",
+                "previous_status": "VARCHAR(30) NULL",
+                "new_status": "VARCHAR(30) NULL",
+                "actor_role": "VARCHAR(30) NOT NULL DEFAULT 'developer'",
+                "suspension_expires_at": "TIMESTAMP NULL",
+                "is_automatic": "BOOLEAN NOT NULL DEFAULT FALSE",
+            }
+            for column, definition in history_additions.items():
+                if column not in history_columns:
+                    connection.execute(text(f"ALTER TABLE company_suspension_history ADD COLUMN {column} {definition}"))
+        if "admin_users" in tables:
+            user_columns = {c["name"] for c in inspect(engine).get_columns("admin_users")}
+            user_additions = {
+                "locked_at": "TIMESTAMP NULL",
+                "locked_until": "TIMESTAMP NULL",
+                "lock_reason": "TEXT NULL",
+                "deactivated_at": "TIMESTAMP NULL",
+                "force_password_reset": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "password_reset_requested_at": "TIMESTAMP NULL",
+                "token_version": "INTEGER NOT NULL DEFAULT 0",
+                "failed_login_attempts": "INTEGER NOT NULL DEFAULT 0",
+                "last_login_at": "TIMESTAMP NULL",
+                "last_activity_at": "TIMESTAMP NULL",
+                "login_tracking_started_at": "TIMESTAMP NULL",
+            }
+            for column, definition in user_additions.items():
+                if column not in user_columns:
+                    connection.execute(text(f"ALTER TABLE admin_users ADD COLUMN {column} {definition}"))
         if "attendance_settings" in tables:
             cols = {c["name"] for c in inspect(engine).get_columns("attendance_settings")}
             attendance_additions = {
@@ -198,6 +229,9 @@ async def lifespan(app: FastAPI):
                                  applies_from=time(19, 0), is_default=False),
             ])
             db.commit()
+    # Tables for platform-wide account sessions, access history and user activity
+    # are created additively by Base.metadata.create_all above. These indexes are
+    # also declared in the SQLAlchemy models and are safe to recreate on startup.
     stale_monitor_task = asyncio.create_task(_stale_session_monitor())
     try:
         yield
@@ -2275,28 +2309,153 @@ def terminal_config(db: Session = Depends(get_db), user=Depends(get_current_admi
 
 
 @app.post("/api/auth/login")
-def admin_login(payload: AdminLoginPayload, db: Session = Depends(get_db)):
-    user = db.query(models.AdminUser).filter(
-        models.AdminUser.username == payload.username.strip(),
-        models.AdminUser.is_active.is_(True)
-    ).first()
-    if user is None or not verify_password(payload.password, user.password_hash):
+def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depends(get_db)):
+    username = payload.username.strip()
+    user = db.query(models.AdminUser).filter(models.AdminUser.username == username).first()
+    now = datetime.utcnow()
+    ip_address = request.client.host if request.client else None
+
+    if user is None:
+        db.add(models.PlatformUserEvent(username=username, event_type="login.failed", result="failure",
+            reason="Unknown username or invalid credentials.", ip_address=ip_address, actor_role="system"))
+        db.commit()
         raise HTTPException(status_code=401, detail="Incorrect username or password.")
+
+    if user.locked_until and user.locked_until <= now:
+        user.locked_at = None
+        user.locked_until = None
+        user.lock_reason = None
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="account.unlocked", result="success",
+            reason="Temporary account lock expired.", ip_address=ip_address, actor_username="system", actor_role="system"))
+
+    if not user.is_active:
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="login.failed", result="failure", reason="Account is deactivated.",
+            ip_address=ip_address, actor_role="system"))
+        db.commit()
+        raise HTTPException(status_code=403, detail="This account has been deactivated. Contact your company administrator.")
+
+    if user.locked_until and user.locked_until > now:
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="login.failed", result="failure", reason="Account is temporarily locked.",
+            ip_address=ip_address, actor_role="system"))
+        db.commit()
+        raise HTTPException(status_code=423, detail="This account is temporarily locked. Contact your company administrator.")
+
+    if not verify_password(payload.password, user.password_hash):
+        user.failed_login_attempts = int(user.failed_login_attempts or 0) + 1
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="login.failed", result="failure", reason="Incorrect credentials.",
+            ip_address=ip_address, actor_role="system"))
+        db.commit()
+        raise HTTPException(status_code=401, detail="Incorrect username or password.")
+
     company = db.get(models.Company, user.company_id)
-    if company is None or not company.is_active:
-        raise HTTPException(status_code=403, detail="This company workspace is suspended. Contact AttendEase support.")
-    if company.subscription_expires_at and company.subscription_expires_at <= datetime.utcnow():
+    if company is None:
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="login.failed", result="failure", reason="Company workspace not found.",
+            ip_address=ip_address, actor_role="system"))
+        db.commit()
+        raise HTTPException(status_code=403, detail="Company workspace is unavailable.")
+
+    if company.suspension_expires_at and company.suspension_expires_at <= now and not company.is_active:
+        company.is_active = True
+        db.add(models.CompanySuspensionHistory(company_id=company.id, company_name_snapshot=company.name,
+            previous_status="suspended", new_status="active", action="suspension_expired",
+            reason=company.suspension_reason or "Temporary company suspension expired.",
+            actor_username="system", actor_role="system",
+            suspension_expires_at=company.suspension_expires_at, is_automatic=True))
+        _dev_audit(db, "system", "company.suspension_expired", "company", str(company.id),
+            {"company_name": company.name})
+        company.suspension_reason = None
+        company.suspended_at = None
+        company.suspended_by = None
+        company.suspension_expires_at = None
+
+    if not company.is_active:
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="login.blocked_company_suspended", result="failure",
+            reason=company.suspension_reason or "Company access is suspended.", ip_address=ip_address,
+            actor_role="system"))
+        db.commit()
+        raise HTTPException(status_code=403, detail={"code": "company_suspended",
+            "message": company.suspension_reason or "This company workspace is suspended. Contact AttendEase support."})
+
+    if company.subscription_expires_at and company.subscription_expires_at <= now:
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="login.failed", result="failure", reason="Company subscription expired.",
+            ip_address=ip_address, actor_role="system"))
+        db.commit()
         raise HTTPException(status_code=403, detail="This company's subscription has expired. Contact AttendEase support.")
-    db.info["company_id"] = user.company_id
-    token = issue_token(user.username, user.role, user.company_id)
-    return {"access_token": token, "token_type": "bearer",
-            "expires_in": int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")) * 3600,
-            "username": user.username, "role": user.role, "company_id": user.company_id, "company_name": company.name}
+
+    ttl_hours = int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8"))
+    session_id = secrets.token_urlsafe(32)
+    expires_at = now + timedelta(hours=ttl_hours)
+    user.failed_login_attempts = 0
+    user.last_login_at = now
+    user.last_activity_at = now
+    db.add(models.UserSession(session_id=session_id, user_id=user.id, company_id=user.company_id,
+        username=user.username, token_version=user.token_version, ip_address=ip_address,
+        created_at=now, last_activity_at=now, expires_at=expires_at))
+    db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+        role=user.role, event_type="login.succeeded", result="success", ip_address=ip_address,
+        actor_username=user.username, actor_role=user.role))
+    db.commit()
+    token = issue_token(user.username, user.role, user.company_id, session_id, user.token_version)
+    return {"access_token": token, "token_type": "bearer", "expires_in": ttl_hours * 3600,
+            "username": user.username, "role": user.role, "company_id": user.company_id,
+            "company_name": company.name, "force_password_reset": bool(user.force_password_reset)}
+
+
+@app.post("/api/auth/logout")
+def admin_logout(user=Depends(get_current_admin), db: Session = Depends(get_db)):
+    session_id = db.info.pop("current_session_id", None)
+    if session_id:
+        session = db.query(models.UserSession).filter(models.UserSession.session_id == session_id,
+            models.UserSession.user_id == user.id, models.UserSession.revoked_at.is_(None)).first()
+        if session:
+            session.revoked_at = datetime.utcnow()
+            session.revoked_by = user.username
+            session.revocation_reason = "User signed out."
+    db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+        role=user.role, event_type="logout", result="success", actor_username=user.username, actor_role=user.role))
+    db.commit()
+    return {"message": "Signed out."}
+
+
+class ChangePasswordPayload(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=12, max_length=200)
+
+
+@app.post("/api/auth/change-password")
+def change_own_password(payload: ChangePasswordPayload, user=Depends(get_current_admin), db: Session = Depends(get_db)):
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Current password is incorrect.")
+    try:
+        user.password_hash = hash_password(payload.new_password)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    user.force_password_reset = False
+    user.password_reset_requested_at = None
+    user.token_version = int(user.token_version or 0) + 1
+    now = datetime.utcnow()
+    db.query(models.UserSession).filter(models.UserSession.user_id == user.id,
+        models.UserSession.revoked_at.is_(None)).update({models.UserSession.revoked_at: now,
+        models.UserSession.revoked_by: "system", models.UserSession.revocation_reason: "Password changed; reauthentication required."},
+        synchronize_session=False)
+    db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+        role=user.role, event_type="password.reset_completed", result="success",
+        reason="Password changed successfully.", actor_username=user.username, actor_role=user.role))
+    db.commit()
+    return {"message": "Password changed. Sign in again with your new password."}
 
 
 @app.get("/api/auth/me")
 def admin_me(user=Depends(get_current_admin)):
-    return {"username": user.username, "role": user.role, "company_id": user.company_id, "company_name": user.company_name}
+    return {"username": user.username, "role": user.role, "company_id": user.company_id,
+            "company_name": user.company_name, "force_password_reset": bool(user.force_password_reset)}
 
 
 def _audit(db: Session, actor: str, action: str, entity_type: str,
@@ -2946,12 +3105,32 @@ def developer_update_company(company_id:int,payload:DeveloperCompanyUpdate,devel
             plan=db.get(models.SubscriptionPlan,changes["plan_id"])
             if plan is None or not plan.is_active: raise HTTPException(status_code=404,detail="Active subscription plan not found.")
             changes.update(max_employees=plan.max_employees,max_admins=plan.max_admins,storage_limit_mb=plan.storage_limit_mb)
+        status_value = changes.pop("is_active", None)
         before={k:(getattr(c,k).isoformat() if isinstance(getattr(c,k),datetime) else getattr(c,k)) for k in changes}
         for k,v in changes.items(): setattr(c,k,v)
         if "name" in changes:
             accounts = db.query(models.AdminUser).filter(models.AdminUser.company_id == c.id).all()
             for account in accounts:
                 account.company_name = c.name
+        if status_change:
+            now = datetime.utcnow()
+            if status_value is False:
+                c.is_active = False
+                c.suspension_reason = reason
+                c.suspended_at = now
+                c.suspended_by = developer["sub"]
+                c.suspension_expires_at = None
+                _phase28_record_company_status(db, c, developer["sub"], "company_suspended",
+                    "active", "suspended", reason)
+            else:
+                old_expiry = c.suspension_expires_at
+                c.is_active = True
+                c.suspension_reason = None
+                c.suspended_at = None
+                c.suspended_by = None
+                c.suspension_expires_at = None
+                _phase28_record_company_status(db, c, developer["sub"], "company_reactivated",
+                    "suspended", "active", reason or "Access restored by Developer.", old_expiry)
         _dev_audit(db,developer["sub"],"developer.company_updated","company",str(c.id),{"before":before,"after":changes,"reason":reason or None});db.commit()
         return {"message":"Company updated.","company_id":c.id,"company_name":c.name,"is_active":c.is_active,"plan_id":c.plan_id}
     finally: _restore_scope(db,previous)
@@ -3155,6 +3334,7 @@ class DeveloperCompanyStatusPayload(BaseModel):
 def developer_saas_overview(period: str = "30d", developer=Depends(_require_developer), db: Session=Depends(get_db)):
     previous = _developer_unscoped(db)
     try:
+        _phase28_restore_expired_companies(db)
         companies = db.query(models.Company).order_by(models.Company.created_at.desc()).all()
         employees = db.query(models.Employee).count()
         accounts = db.query(models.AdminUser).count()
@@ -3202,6 +3382,7 @@ def developer_saas_overview(period: str = "30d", developer=Depends(_require_deve
 def developer_company_list(search:str="",status:str="all",sort:str="created_desc",created_after:str="",created_before:str="",min_employees:int|None=None,max_employees:int|None=None,page:int=1,page_size:int=25,developer=Depends(_require_developer),db:Session=Depends(get_db)):
     previous=_developer_unscoped(db)
     try:
+        _phase28_restore_expired_companies(db)
         q=db.query(models.Company)
         if search.strip():
             if search.strip().isdigit(): q=q.filter(models.Company.id==int(search.strip()))
@@ -3230,7 +3411,7 @@ def developer_company_list(search:str="",status:str="all",sort:str="created_desc
         activity_map={cid:dt for cid,dt in db.query(models.AuditLog.company_id,func.max(models.AuditLog.created_at)).filter(models.AuditLog.company_id.in_(ids)).group_by(models.AuditLog.company_id).all()} if ids else {}
         punch_map={cid:dt for cid,dt in db.query(models.PunchEvent.company_id,func.max(models.PunchEvent.occurred_at)).filter(models.PunchEvent.company_id.in_(ids)).group_by(models.PunchEvent.company_id).all()} if ids else {}
         last_activity_map={cid:max([dt for dt in (activity_map.get(cid),punch_map.get(cid)) if dt is not None]) if activity_map.get(cid) or punch_map.get(cid) else None for cid in ids}
-        return {"total":total,"page":page,"page_size":page_size,"pages":max(1,(total+page_size-1)//page_size),"companies":[{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"last_activity":last_activity_map.get(c.id).isoformat() if last_activity_map.get(c.id) else None,"is_active":c.is_active,**_company_usage(db,c)} for c in rows]}
+        return {"total":total,"page":page,"page_size":page_size,"pages":max(1,(total+page_size-1)//page_size),"companies":[{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"last_activity":last_activity_map.get(c.id).isoformat() if last_activity_map.get(c.id) else None,"is_active":c.is_active,"suspension_reason":c.suspension_reason,"suspended_at":c.suspended_at.isoformat() if c.suspended_at else None,"suspended_by":c.suspended_by,"suspension_expires_at":c.suspension_expires_at.isoformat() if c.suspension_expires_at else None,**_company_usage(db,c)} for c in rows]}
     finally: _restore_scope(db,previous)
 
 @app.post("/api/developer/companies/create",status_code=201)
@@ -3258,6 +3439,7 @@ def developer_create_company(payload:DeveloperCompanyCreatePayload,developer=Dep
 def developer_company_profile(company_id:int,developer=Depends(_require_developer),db:Session=Depends(get_db)):
     previous=_developer_unscoped(db)
     try:
+        _phase28_restore_expired_companies(db, company_id)
         c=db.query(models.Company).filter(models.Company.id==company_id).first()
         if c is None: raise HTTPException(status_code=404,detail="Company not found.")
         emp=db.query(models.Employee).filter(models.Employee.company_id==c.id).all()
@@ -3272,11 +3454,633 @@ def developer_company_profile(company_id:int,developer=Depends(_require_develope
         settings=db.query(models.AttendanceSettings).filter(models.AttendanceSettings.company_id==c.id).first()
         shifts=db.query(models.ShiftRule).filter(models.ShiftRule.company_id==c.id).all()
         developer_history=db.query(models.DeveloperAuditLog).filter(models.DeveloperAuditLog.entity_type=="company",models.DeveloperAuditLog.entity_id==str(c.id)).order_by(models.DeveloperAuditLog.created_at.desc()).limit(50).all()
-        return {"company":{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,"plan_name":plan.name if plan else "Custom / unassigned","max_employees":c.max_employees,"max_admins":c.max_admins,"storage_limit_mb":c.storage_limit_mb,"subscription_expires_at":c.subscription_expires_at.isoformat() if c.subscription_expires_at else None,"last_activity_at":last_activity.isoformat() if last_activity else None},
+        access_history=db.query(models.CompanySuspensionHistory).filter(models.CompanySuspensionHistory.company_id==c.id).order_by(models.CompanySuspensionHistory.created_at.desc()).limit(50).all()
+        return {"company":{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,"plan_name":plan.name if plan else "Custom / unassigned","max_employees":c.max_employees,"max_admins":c.max_admins,"storage_limit_mb":c.storage_limit_mb,"subscription_expires_at":c.subscription_expires_at.isoformat() if c.subscription_expires_at else None,"last_activity_at":last_activity.isoformat() if last_activity else None,"suspension_reason":c.suspension_reason,"suspended_at":c.suspended_at.isoformat() if c.suspended_at else None,"suspended_by":c.suspended_by,"suspension_expires_at":c.suspension_expires_at.isoformat() if c.suspension_expires_at else None},
         "developer_history":[{"id":x.id,"actor":x.actor_username,"action":x.action,"details":x.details,"created_at":x.created_at.isoformat() if x.created_at else None} for x in developer_history],
+        "access_history":[{"id":x.id,"action":x.action,"previous_status":x.previous_status,"new_status":x.new_status,"reason":x.reason,"actor":x.actor_username,"actor_role":x.actor_role,"automatic":x.is_automatic,"suspension_expires_at":x.suspension_expires_at.isoformat() if x.suspension_expires_at else None,"created_at":x.created_at.isoformat() if x.created_at else None} for x in access_history],
         "employees":{"total":len(emp),"active":sum(x.is_active for x in emp),"inactive":sum(not x.is_active for x in emp),"items":[{"id":x.id,"employee_code":x.employee_code,"full_name":x.full_name,"is_active":x.is_active,"created_at":x.created_at.isoformat() if x.created_at else None} for x in emp[:100]]},
         "accounts":{"total":len(admins),"admins":sum(x.role=="admin" for x in admins),"items":[{"id":x.id,"username":x.username,"role":x.role,"is_active":x.is_active,"created_at":x.created_at.isoformat() if x.created_at else None} for x in admins]},
         "attendance":{"punch_events":punches,"latest_punch_at":recent_punches[0].occurred_at.isoformat() if recent_punches and recent_punches[0].occurred_at else None},
         "settings":{"attendance":({"standard_required_hours":settings.standard_required_hours,"night_required_hours":settings.night_required_hours,"night_window_start":settings.night_window_start.strftime("%H:%M"),"night_window_end":settings.night_window_end.strftime("%H:%M"),"night_window_enabled":settings.night_window_enabled,"ot_minimum_minutes":settings.ot_minimum_minutes,"ot_half_hour_threshold":settings.ot_half_hour_threshold,"attendance_day_start":settings.attendance_day_start.strftime("%H:%M")} if settings else None),"shifts":[{"id":x.id,"name":x.name,"required_hours":x.required_hours,"is_default":x.is_default,"is_active":x.is_active} for x in shifts]},
         "activity":[{"id":x.id,"actor_username":x.actor_username,"action":x.action,"entity_type":x.entity_type,"entity_id":x.entity_id,"details":x.details,"created_at":x.created_at.isoformat() if x.created_at else None} for x in audit]}
     finally: _restore_scope(db,previous)
+
+
+# ---------------------------------------------------------------------------
+# Phase 28 — Developer-only company access and platform user management
+# ---------------------------------------------------------------------------
+
+class DeveloperCompanySuspendPayload(BaseModel):
+    reason: str = Field(min_length=5, max_length=1000)
+    expires_at: datetime | None = None
+
+
+class DeveloperCompanyReactivatePayload(BaseModel):
+    reason: str = Field(default="Access restored by Developer.", max_length=1000)
+
+
+class DeveloperCompanySuspensionEditPayload(BaseModel):
+    reason: str = Field(min_length=5, max_length=1000)
+    expires_at: datetime | None = None
+
+
+class DeveloperUserActionPayload(BaseModel):
+    reason: str = Field(default="", max_length=1000)
+
+
+class DeveloperUserLockPayload(BaseModel):
+    duration_minutes: int = Field(ge=1, le=525600)
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class DeveloperUserEventFilter(BaseModel):
+    pass
+
+
+def _phase28_utc_naive(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is not None:
+        return value.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+    return value
+
+
+def _phase28_client_ip(request: Request | None) -> str | None:
+    return request.client.host if request and request.client else None
+
+
+def _phase28_restore_expired_companies(db: Session, company_id: int | None = None) -> int:
+    now = datetime.utcnow()
+    query = db.query(models.Company).filter(
+        models.Company.is_active.is_(False),
+        models.Company.suspension_expires_at.is_not(None),
+        models.Company.suspension_expires_at <= now,
+    )
+    if company_id is not None:
+        query = query.filter(models.Company.id == company_id)
+    expired = query.with_for_update().all()
+    for company in expired:
+        previous_expiry = company.suspension_expires_at
+        reason = company.suspension_reason or "Temporary company suspension expired."
+        company.is_active = True
+        company.suspension_reason = None
+        company.suspended_at = None
+        company.suspended_by = None
+        company.suspension_expires_at = None
+        db.add(models.CompanySuspensionHistory(
+            company_id=company.id,
+            company_name_snapshot=company.name,
+            previous_status="suspended",
+            new_status="active",
+            action="suspension_expired",
+            reason=reason,
+            actor_username="system",
+            actor_role="system",
+            suspension_expires_at=previous_expiry,
+            is_automatic=True,
+        ))
+        _dev_audit(db, "system", "company.suspension_expired", "company", str(company.id),
+            {"company_name": company.name, "reason": reason, "automatic": True})
+    if expired:
+        db.commit()
+    return len(expired)
+
+
+def _phase28_company_or_404(db: Session, company_id: int):
+    _phase28_restore_expired_companies(db, company_id)
+    company = db.query(models.Company).filter(models.Company.id == company_id).with_for_update().first()
+    if company is None:
+        raise HTTPException(status_code=404, detail="Company not found.")
+    return company
+
+
+def _phase28_record_company_status(
+    db: Session, company: models.Company, actor: str, action: str,
+    previous_status: str, new_status: str, reason: str,
+    expires_at: datetime | None = None, automatic: bool = False,
+):
+    db.add(models.CompanySuspensionHistory(
+        company_id=company.id,
+        company_name_snapshot=company.name,
+        previous_status=previous_status,
+        new_status=new_status,
+        action=action,
+        reason=reason,
+        actor_username=actor,
+        actor_role="system" if automatic else "developer",
+        suspension_expires_at=expires_at,
+        is_automatic=automatic,
+    ))
+    _dev_audit(db, actor, action, "company", str(company.id), {
+        "company_name": company.name,
+        "previous_status": previous_status,
+        "new_status": new_status,
+        "reason": reason,
+        "suspension_expires_at": expires_at.isoformat() if expires_at else None,
+        "automatic": automatic,
+    })
+
+
+def _phase28_user_event(
+    db: Session, user: models.AdminUser, event_type: str, actor: str,
+    actor_role: str = "developer", result: str = "success",
+    reason: str | None = None, ip_address: str | None = None,
+):
+    db.add(models.PlatformUserEvent(
+        user_id=user.id, company_id=user.company_id, username=user.username,
+        role=user.role, event_type=event_type, result=result, reason=reason,
+        ip_address=ip_address, actor_username=actor, actor_role=actor_role,
+    ))
+
+
+def _phase28_revoke_sessions(db: Session, user: models.AdminUser, actor: str, reason: str) -> int:
+    now = datetime.utcnow()
+    active = db.query(models.UserSession).filter(
+        models.UserSession.user_id == user.id,
+        models.UserSession.revoked_at.is_(None),
+        models.UserSession.expires_at > now,
+    ).all()
+    for session in active:
+        session.revoked_at = now
+        session.revoked_by = actor
+        session.revocation_reason = reason
+    # Token-version invalidation also invalidates legacy signed tokens which
+    # predate persistent session records.
+    user.token_version = int(user.token_version or 0) + 1
+    return len(active)
+
+
+def _phase28_user_or_404(db: Session, user_id: int):
+    user = db.query(models.AdminUser).filter(models.AdminUser.id == user_id).with_for_update().first()
+    if user is None:
+        raise HTTPException(status_code=404, detail="User account not found.")
+    if user.role == "developer":
+        raise HTTPException(status_code=403, detail="Developer identities are managed through platform environment credentials.")
+    return user
+
+
+@app.post("/api/developer/companies/{company_id}/access/suspend")
+def developer_suspend_company(
+    company_id: int, payload: DeveloperCompanySuspendPayload,
+    developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        company = _phase28_company_or_404(db, company_id)
+        if not company.is_active:
+            raise HTTPException(status_code=409, detail="Company access is already suspended.")
+        reason = payload.reason.strip()
+        if len(reason) < 5:
+            raise HTTPException(status_code=422, detail="Enter a suspension reason of at least 5 characters.")
+        expires_at = _phase28_utc_naive(payload.expires_at)
+        now = datetime.utcnow()
+        if expires_at and expires_at <= now:
+            raise HTTPException(status_code=422, detail="Suspension expiry must be in the future.")
+        company.is_active = False
+        company.suspension_reason = reason
+        company.suspended_at = now
+        company.suspended_by = developer["sub"]
+        company.suspension_expires_at = expires_at
+        _phase28_record_company_status(db, company, developer["sub"], "company_suspended",
+            "active", "suspended", reason, expires_at)
+        db.commit()
+        return {"message": "Company access suspended.", "company_id": company.id,
+            "is_active": False, "suspension_reason": reason,
+            "suspended_at": now.isoformat(), "suspension_expires_at": expires_at.isoformat() if expires_at else None}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.post("/api/developer/companies/{company_id}/access/reactivate")
+def developer_reactivate_company(
+    company_id: int, payload: DeveloperCompanyReactivatePayload,
+    developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        company = _phase28_company_or_404(db, company_id)
+        if company.is_active:
+            raise HTTPException(status_code=409, detail="Company access is already active.")
+        reason = payload.reason.strip() or "Access restored by Developer."
+        old_expiry = company.suspension_expires_at
+        old_reason = company.suspension_reason or reason
+        company.is_active = True
+        company.suspension_reason = None
+        company.suspended_at = None
+        company.suspended_by = None
+        company.suspension_expires_at = None
+        _phase28_record_company_status(db, company, developer["sub"], "company_reactivated",
+            "suspended", "active", reason or old_reason, old_expiry)
+        db.commit()
+        return {"message": "Company access reactivated.", "company_id": company.id, "is_active": True}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.patch("/api/developer/companies/{company_id}/access/suspension")
+def developer_edit_company_suspension(
+    company_id: int, payload: DeveloperCompanySuspensionEditPayload,
+    developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        company = _phase28_company_or_404(db, company_id)
+        if company.is_active:
+            raise HTTPException(status_code=409, detail="Only a suspended company has editable suspension details.")
+        reason = payload.reason.strip()
+        expires_at = _phase28_utc_naive(payload.expires_at)
+        now = datetime.utcnow()
+        if expires_at and expires_at <= now:
+            raise HTTPException(status_code=422, detail="Suspension expiry must be in the future.")
+        old_expiry = company.suspension_expires_at
+        company.suspension_reason = reason
+        company.suspension_expires_at = expires_at
+        _phase28_record_company_status(db, company, developer["sub"], "company_suspension_updated",
+            "suspended", "suspended", reason, expires_at)
+        db.commit()
+        return {"message": "Suspension details updated.", "company_id": company.id,
+            "suspension_reason": reason, "suspension_expires_at": expires_at.isoformat() if expires_at else None}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.get("/api/developer/companies/{company_id}/access-history")
+def developer_company_access_history(
+    company_id: int, page: int = 1, page_size: int = 25,
+    developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        company = _phase28_company_or_404(db, company_id)
+        query = db.query(models.CompanySuspensionHistory).filter(
+            models.CompanySuspensionHistory.company_id == company.id)
+        total = query.count()
+        page = max(1, page)
+        page_size = max(1, min(100, page_size))
+        rows = query.order_by(models.CompanySuspensionHistory.created_at.desc(),
+            models.CompanySuspensionHistory.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
+        return {"total": total, "page": page, "page_size": page_size,
+            "pages": max(1, (total + page_size - 1) // page_size),
+            "history": [{"id": row.id, "company_id": row.company_id,
+                "company_name": row.company_name_snapshot, "previous_status": row.previous_status,
+                "new_status": row.new_status, "action": row.action, "reason": row.reason,
+                "actor": row.actor_username, "actor_role": row.actor_role,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+                "suspension_expires_at": row.suspension_expires_at.isoformat() if row.suspension_expires_at else None,
+                "automatic": row.is_automatic} for row in rows]}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.get("/api/developer/users")
+def developer_list_users(
+    search: str = "", company_id: int | None = None, role: str = "all",
+    status: str = "all", sort: str = "created_desc", page: int = 1, page_size: int = 25,
+    developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        _phase28_restore_expired_companies(db)
+        now = datetime.utcnow()
+        query = db.query(models.AdminUser, models.Company).join(
+            models.Company, models.Company.id == models.AdminUser.company_id)
+        if search.strip():
+            term = f"%{search.strip()}%"
+            query = query.filter((models.AdminUser.username.ilike(term)) | (models.Company.name.ilike(term)))
+        if company_id is not None:
+            query = query.filter(models.AdminUser.company_id == company_id)
+        if role in {"admin", "terminal"}:
+            query = query.filter(models.AdminUser.role == role)
+        elif role == "developer":
+            query = query.filter(models.AdminUser.role == "developer")
+        elif role != "all":
+            raise HTTPException(status_code=422, detail="Unsupported role filter.")
+        cutoff_map = {"inactive_7d": 7, "inactive_30d": 30, "inactive_90d": 90}
+        if status == "active":
+            query = query.filter(models.AdminUser.is_active.is_(True),
+                (models.AdminUser.locked_until.is_(None)) | (models.AdminUser.locked_until <= now),
+                models.AdminUser.force_password_reset.is_(False))
+        elif status == "deactivated":
+            query = query.filter(models.AdminUser.is_active.is_(False))
+        elif status == "locked":
+            query = query.filter(models.AdminUser.is_active.is_(True), models.AdminUser.locked_until > now)
+        elif status == "password_reset_required":
+            query = query.filter(models.AdminUser.force_password_reset.is_(True))
+        elif status == "never_logged_in":
+            query = query.filter(models.AdminUser.last_login_at.is_(None),
+                models.AdminUser.login_tracking_started_at.is_not(None))
+        elif status == "login_unknown":
+            query = query.filter(models.AdminUser.last_login_at.is_(None),
+                models.AdminUser.login_tracking_started_at.is_(None))
+        elif status in cutoff_map:
+            query = query.filter(models.AdminUser.last_login_at.is_not(None),
+                models.AdminUser.last_login_at <= now - timedelta(days=cutoff_map[status]))
+        elif status != "all":
+            raise HTTPException(status_code=422, detail="Unsupported account status filter.")
+        sort_map = {
+            "username": models.AdminUser.username.asc(),
+            "created_asc": models.AdminUser.created_at.asc(),
+            "created_desc": models.AdminUser.created_at.desc(),
+            "last_login_asc": models.AdminUser.last_login_at.asc().nullsfirst(),
+            "last_login_desc": models.AdminUser.last_login_at.desc().nullslast(),
+            "role": models.AdminUser.role.asc(),
+            "company": models.Company.name.asc(),
+        }
+        if sort not in sort_map:
+            raise HTTPException(status_code=422, detail="Unsupported sort order.")
+        query = query.order_by(sort_map[sort], models.AdminUser.id.asc())
+        total = query.count()
+        page = max(1, page)
+        page_size = max(1, min(100, page_size))
+        rows = query.offset((page - 1) * page_size).limit(page_size).all()
+        users = []
+        for user, company in rows:
+            locked = bool(user.locked_until and user.locked_until > now)
+            status_label = "Deactivated" if not user.is_active else (
+                "Locked" if locked else ("Password Reset Required" if user.force_password_reset else "Active"))
+            if not user.last_login_at and not user.login_tracking_started_at:
+                login_state = "unknown"
+            elif not user.last_login_at:
+                login_state = "never"
+            else:
+                login_state = "known"
+            users.append({"id": user.id, "username": user.username, "role": user.role,
+                "company_id": user.company_id, "company_name": company.name,
+                "is_active": user.is_active, "status": status_label,
+                "created_at": user.created_at.isoformat() if user.created_at else None,
+                "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+                "last_activity_at": user.last_activity_at.isoformat() if user.last_activity_at else None,
+                "locked_until": user.locked_until.isoformat() if user.locked_until else None,
+                "force_password_reset": bool(user.force_password_reset),
+                "failed_login_attempts": int(user.failed_login_attempts or 0),
+                "login_state": login_state})
+        return {"total": total, "page": page, "page_size": page_size,
+            "pages": max(1, (total + page_size - 1) // page_size), "users": users}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.get("/api/developer/users/{user_id}")
+def developer_user_profile(
+    user_id: int, developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        user = _phase28_user_or_404(db, user_id)
+        company = db.get(models.Company, user.company_id)
+        now = datetime.utcnow()
+        sessions = db.query(models.UserSession).filter(models.UserSession.user_id == user.id).order_by(
+            models.UserSession.created_at.desc()).limit(50).all()
+        events = db.query(models.PlatformUserEvent).filter(models.PlatformUserEvent.user_id == user.id).order_by(
+            models.PlatformUserEvent.created_at.desc(), models.PlatformUserEvent.id.desc()).limit(50).all()
+        active_sessions = sum(1 for session in sessions if session.revoked_at is None and session.expires_at > now)
+        is_locked = bool(user.locked_until and user.locked_until > now)
+        return {"user": {"id": user.id, "username": user.username, "role": user.role,
+            "company_id": user.company_id, "company_name": company.name if company else user.company_name,
+            "is_active": user.is_active, "status": "Deactivated" if not user.is_active else (
+                "Locked" if is_locked else ("Password Reset Required" if user.force_password_reset else "Active")),
+            "created_at": user.created_at.isoformat() if user.created_at else None,
+            "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+            "last_activity_at": user.last_activity_at.isoformat() if user.last_activity_at else None},
+            "security": {"failed_login_attempts": int(user.failed_login_attempts or 0),
+                "locked_at": user.locked_at.isoformat() if user.locked_at else None,
+                "locked_until": user.locked_until.isoformat() if user.locked_until else None,
+                "lock_reason": user.lock_reason, "is_locked": is_locked,
+                "force_password_reset": bool(user.force_password_reset),
+                "password_reset_requested_at": user.password_reset_requested_at.isoformat() if user.password_reset_requested_at else None,
+                "active_sessions": active_sessions, "session_records": len(sessions),
+                "login_tracking_started_at": user.login_tracking_started_at.isoformat() if user.login_tracking_started_at else None},
+            "sessions": [{"session_id": session.session_id, "created_at": session.created_at.isoformat() if session.created_at else None,
+                "last_activity_at": session.last_activity_at.isoformat() if session.last_activity_at else None,
+                "expires_at": session.expires_at.isoformat() if session.expires_at else None,
+                "ip_address": session.ip_address, "revoked_at": session.revoked_at.isoformat() if session.revoked_at else None,
+                "status": "Revoked" if session.revoked_at else ("Expired" if session.expires_at <= now else "Active")}
+                for session in sessions],
+            "events": [{"id": event.id, "event_type": event.event_type, "result": event.result,
+                "reason": event.reason, "ip_address": event.ip_address, "actor": event.actor_username,
+                "actor_role": event.actor_role, "created_at": event.created_at.isoformat() if event.created_at else None}
+                for event in events]}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.get("/api/developer/users/{user_id}/sessions")
+def developer_user_sessions(
+    user_id: int, page: int = 1, page_size: int = 25,
+    developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        user = _phase28_user_or_404(db, user_id)
+        query = db.query(models.UserSession).filter(models.UserSession.user_id == user.id)
+        total = query.count()
+        page, page_size = max(1, page), max(1, min(100, page_size))
+        rows = query.order_by(models.UserSession.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
+        now = datetime.utcnow()
+        return {"total": total, "page": page, "page_size": page_size,
+            "sessions": [{"session_id": row.session_id, "created_at": row.created_at.isoformat(),
+                "last_activity_at": row.last_activity_at.isoformat() if row.last_activity_at else None,
+                "expires_at": row.expires_at.isoformat(), "ip_address": row.ip_address,
+                "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None,
+                "status": "Revoked" if row.revoked_at else ("Expired" if row.expires_at <= now else "Active")}
+                for row in rows]}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.get("/api/developer/users/{user_id}/events")
+def developer_user_events(
+    user_id: int, page: int = 1, page_size: int = 25,
+    developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        user = _phase28_user_or_404(db, user_id)
+        query = db.query(models.PlatformUserEvent).filter(models.PlatformUserEvent.user_id == user.id)
+        total = query.count()
+        page, page_size = max(1, page), max(1, min(100, page_size))
+        rows = query.order_by(models.PlatformUserEvent.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
+        return {"total": total, "page": page, "page_size": page_size,
+            "events": [{"id": row.id, "event_type": row.event_type, "result": row.result,
+                "reason": row.reason, "ip_address": row.ip_address, "actor": row.actor_username,
+                "actor_role": row.actor_role, "created_at": row.created_at.isoformat() if row.created_at else None}
+                for row in rows]}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.post("/api/developer/users/{user_id}/deactivate")
+def developer_deactivate_user(
+    user_id: int, payload: DeveloperUserActionPayload,
+    developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        user = _phase28_user_or_404(db, user_id)
+        if not user.is_active:
+            raise HTTPException(status_code=409, detail="Account is already deactivated.")
+        user.is_active = False
+        user.deactivated_at = datetime.utcnow()
+        reason = payload.reason.strip() or "Account deactivated by Developer."
+        count = _phase28_revoke_sessions(db, user, developer["sub"], reason)
+        _phase28_user_event(db, user, "account.deactivated", developer["sub"], reason=reason)
+        _dev_audit(db, developer["sub"], "user.account_deactivated", "admin_user", str(user.id),
+            {"username": user.username, "company_id": user.company_id, "reason": reason, "sessions_revoked": count})
+        db.commit()
+        return {"message": "Account deactivated and existing sessions revoked.", "revoked_sessions": count}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.post("/api/developer/users/{user_id}/reactivate")
+def developer_reactivate_user(
+    user_id: int, payload: DeveloperUserActionPayload,
+    developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        user = _phase28_user_or_404(db, user_id)
+        if user.is_active:
+            raise HTTPException(status_code=409, detail="Account is already active.")
+        user.is_active = True
+        user.deactivated_at = None
+        user.token_version = int(user.token_version or 0) + 1
+        reason = payload.reason.strip() or "Account reactivated by Developer."
+        _phase28_user_event(db, user, "account.reactivated", developer["sub"], reason=reason)
+        _dev_audit(db, developer["sub"], "user.account_reactivated", "admin_user", str(user.id),
+            {"username": user.username, "company_id": user.company_id, "reason": reason})
+        db.commit()
+        return {"message": "Account reactivated. User must sign in again."}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.post("/api/developer/users/{user_id}/lock")
+def developer_lock_user(
+    user_id: int, payload: DeveloperUserLockPayload,
+    developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        user = _phase28_user_or_404(db, user_id)
+        if not user.is_active:
+            raise HTTPException(status_code=409, detail="Reactivate the account before applying a temporary lock.")
+        now = datetime.utcnow()
+        user.locked_at = now
+        user.locked_until = now + timedelta(minutes=payload.duration_minutes)
+        user.lock_reason = payload.reason.strip()
+        count = _phase28_revoke_sessions(db, user, developer["sub"], user.lock_reason)
+        _phase28_user_event(db, user, "account.locked", developer["sub"], reason=user.lock_reason)
+        _dev_audit(db, developer["sub"], "user.account_locked", "admin_user", str(user.id),
+            {"username": user.username, "company_id": user.company_id, "reason": user.lock_reason,
+             "locked_until": user.locked_until.isoformat(), "sessions_revoked": count})
+        db.commit()
+        return {"message": "Account locked and existing sessions revoked.",
+            "locked_until": user.locked_until.isoformat(), "revoked_sessions": count}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.post("/api/developer/users/{user_id}/unlock")
+def developer_unlock_user(
+    user_id: int, payload: DeveloperUserActionPayload,
+    developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        user = _phase28_user_or_404(db, user_id)
+        if not user.locked_until:
+            raise HTTPException(status_code=409, detail="Account is not locked.")
+        reason = payload.reason.strip() or "Account unlocked by Developer."
+        user.locked_at = None
+        user.locked_until = None
+        user.lock_reason = None
+        _phase28_user_event(db, user, "account.unlocked", developer["sub"], reason=reason)
+        _dev_audit(db, developer["sub"], "user.account_unlocked", "admin_user", str(user.id),
+            {"username": user.username, "company_id": user.company_id, "reason": reason})
+        db.commit()
+        return {"message": "Account unlocked. User must sign in again."}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.post("/api/developer/users/{user_id}/force-password-reset")
+def developer_force_password_reset(
+    user_id: int, payload: DeveloperUserActionPayload,
+    developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        user = _phase28_user_or_404(db, user_id)
+        user.force_password_reset = True
+        user.password_reset_requested_at = datetime.utcnow()
+        reason = payload.reason.strip() or "Password reset required by Developer."
+        count = _phase28_revoke_sessions(db, user, developer["sub"], reason)
+        _phase28_user_event(db, user, "password.reset_required", developer["sub"], reason=reason)
+        _dev_audit(db, developer["sub"], "user.force_password_reset_enabled", "admin_user", str(user.id),
+            {"username": user.username, "company_id": user.company_id, "reason": reason, "sessions_revoked": count})
+        db.commit()
+        return {"message": "Password change is required at the next login.", "revoked_sessions": count}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.post("/api/developer/users/{user_id}/revoke-sessions")
+def developer_revoke_user_sessions(
+    user_id: int, payload: DeveloperUserActionPayload,
+    developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        user = _phase28_user_or_404(db, user_id)
+        reason = payload.reason.strip() or "Sessions revoked by Developer."
+        count = _phase28_revoke_sessions(db, user, developer["sub"], reason)
+        _phase28_user_event(db, user, "session.revoked", developer["sub"], reason=reason)
+        _dev_audit(db, developer["sub"], "user.sessions_revoked", "admin_user", str(user.id),
+            {"username": user.username, "company_id": user.company_id, "reason": reason, "sessions_revoked": count})
+        db.commit()
+        return {"message": "All active sessions revoked.", "revoked_sessions": count}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.get("/api/developer/user-events")
+def developer_platform_user_events(
+    company_id: int | None = None, event_type: str = "all", result: str = "all",
+    start_date: str = "", end_date: str = "", page: int = 1, page_size: int = 50,
+    developer=Depends(_require_developer), db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        query = db.query(models.PlatformUserEvent)
+        if company_id is not None:
+            query = query.filter(models.PlatformUserEvent.company_id == company_id)
+        if event_type != "all":
+            query = query.filter(models.PlatformUserEvent.event_type == event_type)
+        if result in {"success", "failure"}:
+            query = query.filter(models.PlatformUserEvent.result == result)
+        elif result != "all":
+            raise HTTPException(status_code=422, detail="Unsupported result filter.")
+        if start_date:
+            try:
+                query = query.filter(models.PlatformUserEvent.created_at >= datetime.combine(date.fromisoformat(start_date), time.min))
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail="start_date must be YYYY-MM-DD.") from exc
+        if end_date:
+            try:
+                query = query.filter(models.PlatformUserEvent.created_at <= datetime.combine(date.fromisoformat(end_date), time.max))
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail="end_date must be YYYY-MM-DD.") from exc
+        total = query.count()
+        page, page_size = max(1, page), max(1, min(200, page_size))
+        rows = query.order_by(models.PlatformUserEvent.created_at.desc(), models.PlatformUserEvent.id.desc()).offset((page - 1) * page_size).limit(page_size).all()
+        return {"total": total, "page": page, "page_size": page_size,
+            "pages": max(1, (total + page_size - 1) // page_size),
+            "events": [{"id": row.id, "user_id": row.user_id, "username": row.username,
+                "role": row.role, "company_id": row.company_id, "event_type": row.event_type,
+                "result": row.result, "reason": row.reason, "ip_address": row.ip_address,
+                "actor": row.actor_username, "actor_role": row.actor_role,
+                "created_at": row.created_at.isoformat() if row.created_at else None}
+                for row in rows]}
+    finally:
+        _restore_scope(db, previous)
