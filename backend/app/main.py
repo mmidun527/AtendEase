@@ -3013,11 +3013,19 @@ def developer_system(_dev=Depends(_require_developer),db:Session=Depends(get_db)
 def _developer_test_company(db: Session, company_id: int, developer):
     previous = db.info.get("company_id")
     db.info.pop("company_id", None)
-    company = db.query(models.Company).filter(models.Company.id == company_id).first()
-    if company is None:
-        raise HTTPException(status_code=404, detail="Company not found.")
-    db.info["company_id"] = company_id
-    return company, previous
+    try:
+        company = db.query(models.Company).filter(models.Company.id == company_id).first()
+        if company is None:
+            raise HTTPException(status_code=404, detail="Company not found.")
+        db.info["company_id"] = company_id
+        return company, previous
+    except Exception:
+        # Restore the prior scope even when lookup/validation fails. Callers
+        # begin their try/finally only after this helper returns.
+        db.info.pop("company_id", None)
+        if previous is not None:
+            db.info["company_id"] = previous
+        raise
 
 
 def _developer_test_restore_scope(db: Session, previous):
