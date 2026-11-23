@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text, inspect, update
+from sqlalchemy import text, inspect, update, func, case
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -2833,6 +2833,7 @@ class DeveloperLoginPayload(BaseModel):
 class DeveloperCompanyUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=160)
     is_active: bool | None = None
+    reason: str | None = Field(default=None, max_length=1000)
     plan_id: int | None = None
     max_employees: int | None = Field(default=None, ge=1, le=100000)
     max_admins: int | None = Field(default=None, ge=1, le=1000)
@@ -2915,6 +2916,15 @@ def developer_update_company(company_id:int,payload:DeveloperCompanyUpdate,devel
         c=db.get(models.Company,company_id)
         if c is None: raise HTTPException(status_code=404,detail="Company not found.")
         changes=payload.model_dump(exclude_unset=True)
+        status_change = changes.get("is_active") is not None and changes.get("is_active") != c.is_active
+        reason = (changes.pop("reason", None) or "").strip()
+        if status_change and not changes.get("is_active") and len(reason)<5:
+            raise HTTPException(status_code=422,detail="A suspension reason of at least 5 characters is required.")
+        if "name" in changes:
+            normalized_name = str(changes.get("name") or "").strip()
+            if len(normalized_name) < 2:
+                raise HTTPException(status_code=422,detail="Company name must contain at least 2 non-whitespace characters.")
+            changes["name"] = normalized_name
         if changes.get("plan_id") is not None:
             plan=db.get(models.SubscriptionPlan,changes["plan_id"])
             if plan is None or not plan.is_active: raise HTTPException(status_code=404,detail="Active subscription plan not found.")
@@ -2925,7 +2935,7 @@ def developer_update_company(company_id:int,payload:DeveloperCompanyUpdate,devel
             accounts = db.query(models.AdminUser).filter(models.AdminUser.company_id == c.id).all()
             for account in accounts:
                 account.company_name = c.name
-        _dev_audit(db,developer["sub"],"developer.company_updated","company",str(c.id),{"before":before,"after":changes});db.commit()
+        _dev_audit(db,developer["sub"],"developer.company_updated","company",str(c.id),{"before":before,"after":changes,"reason":reason or None});db.commit()
         return {"message":"Company updated.","company_id":c.id,"company_name":c.name,"is_active":c.is_active,"plan_id":c.plan_id}
     finally: _restore_scope(db,previous)
 
@@ -3103,3 +3113,145 @@ def developer_delete_testing_punch(company_id:int,event_id:int,developer=Depends
         return {"message":"Testing punch deleted"}
     finally:
         _developer_test_restore_scope(db,previous)
+
+
+# Phase 26 - SaaS overview and company management APIs
+class DeveloperCompanyCreatePayload(BaseModel):
+    company_name: str = Field(min_length=2, max_length=160)
+    admin_username: str = Field(min_length=3, max_length=80)
+    admin_password: str = Field(min_length=12, max_length=200)
+class DeveloperCompanyEditPayload(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+class DeveloperCompanyStatusPayload(BaseModel):
+    is_active: bool
+    reason: str = Field(default="", max_length=1000)
+
+@app.get("/api/developer/saas-overview")
+def developer_saas_overview(period: str = "30d", developer=Depends(_require_developer), db: Session=Depends(get_db)):
+    previous = _developer_unscoped(db)
+    try:
+        companies = db.query(models.Company).order_by(models.Company.created_at.desc()).all()
+        employees = db.query(models.Employee).count()
+        accounts = db.query(models.AdminUser).count()
+        admins = db.query(models.AdminUser).filter(models.AdminUser.role=="admin").count()
+        active = sum(1 for c in companies if c.is_active)
+        suspended = len(companies)-active
+        now=datetime.utcnow()
+        if period not in {"7d","30d","90d","12m","all"}: period="30d"
+        if period=="7d": start=now-timedelta(days=6); bucket="day"
+        elif period=="30d": start=now-timedelta(days=29); bucket="day"
+        elif period=="90d": start=now-timedelta(days=89); bucket="day"
+        elif period=="12m": start=now-timedelta(days=365); bucket="month"
+        else: start=datetime.min; bucket="month"
+        registrations={}
+        for c in companies:
+            dt=c.created_at
+            if not dt or dt<start: continue
+            key=dt.strftime("%Y-%m" if bucket=="month" else "%Y-%m-%d")
+            registrations[key]=registrations.get(key,0)+1
+        # Generate zero-value buckets for selected windows so chart gaps are explicit.
+        if period!="all":
+            if bucket=="day":
+                cursor=start.date()
+                while cursor<=now.date():
+                    key=cursor.isoformat(); registrations.setdefault(key,0); cursor+=timedelta(days=1)
+            else:
+                cursor=start.date().replace(day=1)
+                while cursor<=now.date():
+                    key=cursor.strftime("%Y-%m"); registrations.setdefault(key,0)
+                    cursor=(cursor.replace(year=cursor.year+1,month=1) if cursor.month==12 else cursor.replace(month=cursor.month+1))
+        activity=db.query(models.DeveloperAuditLog).filter(models.DeveloperAuditLog.entity_type=="company").order_by(models.DeveloperAuditLog.created_at.desc()).limit(20).all()
+        company_names={c.id:c.name for c in companies}
+        recent_activity=[{"id":"audit-"+str(a.id),"action":a.action,"company_id":int(a.entity_id) if a.entity_id and a.entity_id.isdigit() else None,"company_name":company_names.get(int(a.entity_id), "Company") if a.entity_id and a.entity_id.isdigit() else "Platform","actor":a.actor_username,"details":a.details,"created_at":a.created_at.isoformat() if a.created_at else None} for a in activity]
+        recent_activity.extend([{"id":"registration-"+str(c.id),"action":"company.registered","company_id":c.id,"company_name":c.name,"actor":"Registration","details":"Company workspace registered.","created_at":c.created_at.isoformat() if c.created_at else None} for c in companies if c.created_at])
+        recent_activity.sort(key=lambda x:x.get("created_at") or "",reverse=True)
+        recent_activity=recent_activity[:20]
+        return {"period":period,"bucket":bucket,"stats":{"total_companies":len(companies),"active_companies":active,"suspended_companies":suspended,"total_employees":employees,"total_users":accounts,"total_admins":admins},
+            "registrations":[{"period":k,"count":v} for k,v in sorted(registrations.items())],"status_breakdown":[{"status":"Active","count":active},{"status":"Suspended","count":suspended}],
+            "recent_companies":[{"company_id":c.id,"company_name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,**_company_usage(db,c)} for c in companies[:8]],
+            "recent_activity":recent_activity,
+            "attention":[{"company_id":c.id,"name":c.name,"reason":"Company is suspended","is_active":False,"created_at":c.created_at.isoformat() if c.created_at else None} for c in companies if not c.is_active][:8]}
+    finally: _restore_scope(db,previous)
+
+@app.get("/api/developer/companies/list")
+def developer_company_list(search:str="",status:str="all",sort:str="created_desc",created_after:str="",created_before:str="",min_employees:int|None=None,max_employees:int|None=None,page:int=1,page_size:int=25,developer=Depends(_require_developer),db:Session=Depends(get_db)):
+    previous=_developer_unscoped(db)
+    try:
+        q=db.query(models.Company)
+        if search.strip():
+            if search.strip().isdigit(): q=q.filter(models.Company.id==int(search.strip()))
+            else: q=q.filter(models.Company.name.ilike(f"%{search.strip()}%"))
+        if status=="active": q=q.filter(models.Company.is_active.is_(True))
+        elif status=="suspended": q=q.filter(models.Company.is_active.is_(False))
+        if created_after:
+            try: q=q.filter(models.Company.created_at>=datetime.combine(date.fromisoformat(created_after),time.min))
+            except ValueError: raise HTTPException(status_code=422,detail="created_after must be YYYY-MM-DD.")
+        if created_before:
+            try: q=q.filter(models.Company.created_at<=datetime.combine(date.fromisoformat(created_before),time.max))
+            except ValueError: raise HTTPException(status_code=422,detail="created_before must be YYYY-MM-DD.")
+        employee_count_query=db.query(models.Employee.company_id.label("company_id"),func.count(models.Employee.id).label("employee_count")).group_by(models.Employee.company_id).subquery()
+        q=q.outerjoin(employee_count_query,models.Company.id==employee_count_query.c.company_id)
+        activity_query=db.query(models.AuditLog.company_id.label("company_id"),func.max(models.AuditLog.created_at).label("last_activity")).group_by(models.AuditLog.company_id).subquery()
+        punch_activity_query=db.query(models.PunchEvent.company_id.label("company_id"),func.max(models.PunchEvent.occurred_at).label("last_punch")).group_by(models.PunchEvent.company_id).subquery()
+        q=q.outerjoin(activity_query,models.Company.id==activity_query.c.company_id).outerjoin(punch_activity_query,models.Company.id==punch_activity_query.c.company_id)
+        last_activity_expr=case((activity_query.c.last_activity.is_(None),punch_activity_query.c.last_punch),(punch_activity_query.c.last_punch.is_(None),activity_query.c.last_activity),(punch_activity_query.c.last_punch>=activity_query.c.last_activity,punch_activity_query.c.last_punch),else_=activity_query.c.last_activity)
+        if min_employees is not None: q=q.filter(func.coalesce(employee_count_query.c.employee_count,0)>=max(0,min_employees))
+        if max_employees is not None: q=q.filter(func.coalesce(employee_count_query.c.employee_count,0)<=max(0,max_employees))
+        sort_map={"name_asc":models.Company.name.asc(),"name_desc":models.Company.name.desc(),"created_asc":models.Company.created_at.asc(),"created_desc":models.Company.created_at.desc(),"employees_asc":func.coalesce(employee_count_query.c.employee_count,0).asc(),"employees_desc":func.coalesce(employee_count_query.c.employee_count,0).desc(),"last_activity_asc":last_activity_expr.asc(),"last_activity_desc":last_activity_expr.desc()}
+        q=q.order_by(sort_map.get(sort,models.Company.created_at.desc()))
+        total=q.count(); page=max(1,page); page_size=max(1,min(100,page_size))
+        rows=q.offset((page-1)*page_size).limit(page_size).all()
+        ids=[c.id for c in rows]
+        activity_map={cid:dt for cid,dt in db.query(models.AuditLog.company_id,func.max(models.AuditLog.created_at)).filter(models.AuditLog.company_id.in_(ids)).group_by(models.AuditLog.company_id).all()} if ids else {}
+        punch_map={cid:dt for cid,dt in db.query(models.PunchEvent.company_id,func.max(models.PunchEvent.occurred_at)).filter(models.PunchEvent.company_id.in_(ids)).group_by(models.PunchEvent.company_id).all()} if ids else {}
+        last_activity_map={cid:max([dt for dt in (activity_map.get(cid),punch_map.get(cid)) if dt is not None]) if activity_map.get(cid) or punch_map.get(cid) else None for cid in ids}
+        return {"total":total,"page":page,"page_size":page_size,"pages":max(1,(total+page_size-1)//page_size),"companies":[{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"last_activity":last_activity_map.get(c.id).isoformat() if last_activity_map.get(c.id) else None,"is_active":c.is_active,**_company_usage(db,c)} for c in rows]}
+    finally: _restore_scope(db,previous)
+
+@app.post("/api/developer/companies/create",status_code=201)
+def developer_create_company(payload:DeveloperCompanyCreatePayload,developer=Depends(_require_developer),db:Session=Depends(get_db)):
+    previous=_developer_unscoped(db)
+    try:
+        name=payload.company_name.strip()
+        username=payload.admin_username.strip()
+        if len(name)<2: raise HTTPException(status_code=422,detail="Company name must contain at least 2 non-whitespace characters.")
+        if len(username)<3: raise HTTPException(status_code=422,detail="Admin username must contain at least 3 non-whitespace characters.")
+        if db.query(models.AdminUser).filter(models.AdminUser.username==username).first(): raise HTTPException(status_code=409,detail="Username already exists.")
+        company=models.Company(name=name,is_active=True); db.add(company); db.flush()
+        starter=db.query(models.SubscriptionPlan).filter(models.SubscriptionPlan.name=="Starter",models.SubscriptionPlan.is_active.is_(True)).first()
+        if starter:
+            company.plan_id=starter.id; company.max_employees=starter.max_employees; company.max_admins=starter.max_admins; company.storage_limit_mb=starter.storage_limit_mb
+        user=models.AdminUser(username=username,password_hash=hash_password(payload.admin_password),role="admin",company_name=name,company_id=company.id,is_active=True)
+        db.add(user); db.flush()
+        _dev_audit(db,developer["sub"],"developer.company_created","company",str(company.id),{"name":name,"admin_username":username})
+        db.commit(); return {"company_id":company.id,"name":company.name,"admin_username":username}
+    except HTTPException: raise
+    except IntegrityError as e: db.rollback(); raise HTTPException(status_code=409,detail="Company or account conflicts with existing data.") from e
+    finally: _restore_scope(db,previous)
+
+@app.get("/api/developer/companies/{company_id}/profile")
+def developer_company_profile(company_id:int,developer=Depends(_require_developer),db:Session=Depends(get_db)):
+    previous=_developer_unscoped(db)
+    try:
+        c=db.query(models.Company).filter(models.Company.id==company_id).first()
+        if c is None: raise HTTPException(status_code=404,detail="Company not found.")
+        emp=db.query(models.Employee).filter(models.Employee.company_id==c.id).all()
+        admins=db.query(models.AdminUser).filter(models.AdminUser.company_id==c.id).all()
+        punches=db.query(models.PunchEvent).filter(models.PunchEvent.company_id==c.id).count()
+        recent_punches=db.query(models.PunchEvent).filter(models.PunchEvent.company_id==c.id).order_by(models.PunchEvent.occurred_at.desc()).limit(1).all()
+        audit=db.query(models.AuditLog).filter(models.AuditLog.company_id==c.id).order_by(models.AuditLog.created_at.desc()).limit(30).all()
+        latest_audit=db.query(func.max(models.AuditLog.created_at)).filter(models.AuditLog.company_id==c.id).scalar()
+        latest_punch=db.query(func.max(models.PunchEvent.occurred_at)).filter(models.PunchEvent.company_id==c.id).scalar()
+        last_activity=max([dt for dt in (latest_audit,latest_punch) if dt is not None]) if latest_audit or latest_punch else None
+        plan=db.get(models.SubscriptionPlan,c.plan_id) if c.plan_id else None
+        settings=db.query(models.AttendanceSettings).filter(models.AttendanceSettings.company_id==c.id).first()
+        shifts=db.query(models.ShiftRule).filter(models.ShiftRule.company_id==c.id).all()
+        developer_history=db.query(models.DeveloperAuditLog).filter(models.DeveloperAuditLog.entity_type=="company",models.DeveloperAuditLog.entity_id==str(c.id)).order_by(models.DeveloperAuditLog.created_at.desc()).limit(50).all()
+        return {"company":{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,"plan_name":plan.name if plan else "Custom / unassigned","max_employees":c.max_employees,"max_admins":c.max_admins,"storage_limit_mb":c.storage_limit_mb,"subscription_expires_at":c.subscription_expires_at.isoformat() if c.subscription_expires_at else None,"last_activity_at":last_activity.isoformat() if last_activity else None},
+        "developer_history":[{"id":x.id,"actor":x.actor_username,"action":x.action,"details":x.details,"created_at":x.created_at.isoformat() if x.created_at else None} for x in developer_history],
+        "employees":{"total":len(emp),"active":sum(x.is_active for x in emp),"inactive":sum(not x.is_active for x in emp),"items":[{"id":x.id,"employee_code":x.employee_code,"full_name":x.full_name,"is_active":x.is_active,"created_at":x.created_at.isoformat() if x.created_at else None} for x in emp[:100]]},
+        "accounts":{"total":len(admins),"admins":sum(x.role=="admin" for x in admins),"items":[{"id":x.id,"username":x.username,"role":x.role,"is_active":x.is_active,"created_at":x.created_at.isoformat() if x.created_at else None} for x in admins]},
+        "attendance":{"punch_events":punches,"latest_punch_at":recent_punches[0].occurred_at.isoformat() if recent_punches and recent_punches[0].occurred_at else None},
+        "settings":{"attendance":({"standard_required_hours":settings.standard_required_hours,"night_required_hours":settings.night_required_hours,"night_window_start":settings.night_window_start.strftime("%H:%M"),"night_window_end":settings.night_window_end.strftime("%H:%M"),"night_window_enabled":settings.night_window_enabled,"ot_minimum_minutes":settings.ot_minimum_minutes,"ot_half_hour_threshold":settings.ot_half_hour_threshold,"attendance_day_start":settings.attendance_day_start.strftime("%H:%M")} if settings else None),"shifts":[{"id":x.id,"name":x.name,"required_hours":x.required_hours,"is_default":x.is_default,"is_active":x.is_active} for x in shifts]},
+        "activity":[{"id":x.id,"actor_username":x.actor_username,"action":x.action,"entity_type":x.entity_type,"entity_id":x.entity_id,"details":x.details,"created_at":x.created_at.isoformat() if x.created_at else None} for x in audit]}
+    finally: _restore_scope(db,previous)

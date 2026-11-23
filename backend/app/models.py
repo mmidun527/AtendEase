@@ -291,7 +291,8 @@ def _assign_company_scope(session, flush_context, instances):
             obj.company_id = company_id
 
 
-# Phase 26: Developer Control Center persisted platform configuration
+
+# Restored legacy Developer Console models (Phase 26 must not remove these).
 class DeveloperFeatureSetting(Base):
     __tablename__ = "developer_feature_settings"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

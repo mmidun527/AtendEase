@@ -67,3 +67,64 @@ def test_developer_testing_endpoints_are_company_scoped_and_only_mutate_testing_
     assert api_main.developer_testing_punches(company_a.id, 2026, 6, developer, db) == []
     assert db.query(models.PunchEvent).filter(models.PunchEvent.employee_id == employee_b.id).count() == 1
     db.close()
+
+
+# Phase 26 Developer Control Center regression checks
+def test_developer_company_create_rejects_whitespace_name():
+    db = make_db()
+    payload = api_main.DeveloperCompanyCreatePayload(
+        company_name="   ", admin_username="new-admin", admin_password="long-enough-password"
+    )
+    try:
+        api_main.developer_create_company(payload, {"sub": "developer-test"}, db)
+    except api_main.HTTPException as exc:
+        assert exc.status_code == 422
+    else:
+        raise AssertionError("Whitespace-only company name should be rejected")
+    assert db.query(models.Company).count() == 0
+
+
+def test_developer_company_update_rejects_whitespace_name():
+    db = make_db()
+    company = models.Company(name="Phase 26 Test Company")
+    db.add(company)
+    db.commit()
+    payload = api_main.DeveloperCompanyUpdate(name="   ")
+    try:
+        api_main.developer_update_company(company.id, payload, {"sub": "developer-test"}, db)
+    except api_main.HTTPException as exc:
+        assert exc.status_code == 422
+    else:
+        raise AssertionError("Whitespace-only company name should be rejected")
+    db.refresh(company)
+    assert company.name == "Phase 26 Test Company"
+
+
+def test_phase26_preserves_preexisting_developer_console_models():
+    assert hasattr(models, "DeveloperFeatureSetting")
+    assert hasattr(models, "CompanyFeatureOverride")
+    assert hasattr(models, "DeveloperRegistrationSetting")
+    assert hasattr(models, "CompanySuspensionHistory")
+
+
+def test_developer_company_last_activity_sort_includes_punches():
+    db = make_db()
+    older = models.Company(name="Older Activity Company")
+    newer = models.Company(name="Newer Activity Company")
+    db.add_all([older, newer])
+    db.flush()
+    older_employee = models.Employee(employee_code="A26-01", full_name="Older", company_id=older.id, created_at=datetime(2020, 1, 1))
+    newer_employee = models.Employee(employee_code="A26-02", full_name="Newer", company_id=newer.id, created_at=datetime(2020, 1, 1))
+    db.add_all([older_employee, newer_employee])
+    db.flush()
+    db.add_all([
+        models.PunchEvent(employee_id=older_employee.id, company_id=older.id, event_type="IN", occurred_at=datetime(2026, 1, 1, 9, 0), source="testing"),
+        models.PunchEvent(employee_id=newer_employee.id, company_id=newer.id, event_type="IN", occurred_at=datetime(2026, 1, 2, 9, 0), source="testing"),
+    ])
+    db.commit()
+    result = api_main.developer_company_list(
+        search="", status="all", sort="last_activity_desc", created_after="", created_before="",
+        min_employees=None, max_employees=None, page=1, page_size=25,
+        developer={"sub": "developer-test"}, db=db,
+    )
+    assert [company["company_id"] for company in result["companies"]][:2] == [newer.id, older.id]

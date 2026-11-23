@@ -1016,7 +1016,22 @@ const developerRequest = async <T,>(path:string, options?:RequestInit):Promise<T
   if(!response.ok) throw new Error(data.detail||`Request failed (${response.status})`)
   return data as T
 }
+
+export type DeveloperSaasOverview = {
+  period:string; bucket:string;
+  stats:{total_companies:number;active_companies:number;suspended_companies:number;total_employees:number;total_users:number;total_admins:number};
+  registrations:{period:string;count:number}[];
+  status_breakdown:{status:string;count:number}[];
+  recent_companies:(DeveloperCompany & {name?:string;company_id:number;created_at:string|null;is_active:boolean})[];
+  attention:{company_id:number;name:string;reason:string;is_active:boolean;created_at:string|null}[];
+}
+export type DeveloperCompanyListResponse = {total:number;page:number;page_size:number;pages:number;companies:any[]}
+
 export const developerApi = {
+  saasOverview:(period:string='30d')=>developerRequest<DeveloperSaasOverview>(`/api/developer/saas-overview?period=${encodeURIComponent(period)}`),
+  companyList:(params:{search?:string;status?:string;sort?:string;created_after?:string;created_before?:string;min_employees?:number;max_employees?:number;page?:number;page_size?:number})=>developerRequest<DeveloperCompanyListResponse>('/api/developer/companies/list?'+new URLSearchParams(Object.entries(params).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)] as [string,string])).toString()),
+  createCompany:(payload:{company_name:string;admin_username:string;admin_password:string})=>developerRequest<{company_id:number;name:string;admin_username:string}>(`/api/developer/companies/create`,{method:'POST',body:JSON.stringify(payload)}),
+  companyProfile:(id:number)=>developerRequest<any>(`/api/developer/companies/${id}/profile`),
   login:async(username:string,password:string)=>{
     const response=await fetch(apiUrl('/api/developer/login'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})})
     const data=await response.json().catch(()=>({}))
