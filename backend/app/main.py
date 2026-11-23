@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text, inspect, update, func, case
 from sqlalchemy.orm import Session
@@ -111,10 +111,27 @@ async def lifespan(app: FastAPI):
                     connection.execute(text(f"ALTER TABLE {table} ADD COLUMN company_id INTEGER NOT NULL DEFAULT 1"))
         if "companies" in tables:
             company_columns = {c["name"] for c in inspect(engine).get_columns("companies")}
-            additions = {"is_active":"BOOLEAN NOT NULL DEFAULT TRUE","plan_id":"INTEGER", "max_employees":"INTEGER NOT NULL DEFAULT 25", "max_admins":"INTEGER NOT NULL DEFAULT 1", "storage_limit_mb":"INTEGER NOT NULL DEFAULT 250", "subscription_expires_at":"TIMESTAMP NULL"}
+            additions = {"is_active":"BOOLEAN NOT NULL DEFAULT TRUE","plan_id":"INTEGER", "max_employees":"INTEGER NOT NULL DEFAULT 25", "max_admins":"INTEGER NOT NULL DEFAULT 1", "storage_limit_mb":"INTEGER NOT NULL DEFAULT 250", "subscription_expires_at":"TIMESTAMP NULL", "suspension_reason":"TEXT NULL", "suspended_at":"TIMESTAMP NULL", "suspension_expires_at":"TIMESTAMP NULL", "suspended_by":"VARCHAR(80) NULL"}
             for column, definition in additions.items():
                 if column not in company_columns:
                     connection.execute(text(f"ALTER TABLE companies ADD COLUMN {column} {definition}"))
+        if "admin_users" in tables:
+            user_columns = {c["name"] for c in inspect(engine).get_columns("admin_users")}
+            user_additions = {
+                "locked_at": "TIMESTAMP NULL",
+                "locked_until": "TIMESTAMP NULL",
+                "lock_reason": "TEXT NULL",
+                "deactivated_at": "TIMESTAMP NULL",
+                "force_password_reset": "BOOLEAN NOT NULL DEFAULT FALSE",
+                "password_reset_requested_at": "TIMESTAMP NULL",
+                "token_version": "INTEGER NOT NULL DEFAULT 0",
+                "failed_login_attempts": "INTEGER NOT NULL DEFAULT 0",
+                "last_login_at": "TIMESTAMP NULL",
+                "last_activity_at": "TIMESTAMP NULL",
+            }
+            for column, definition in user_additions.items():
+                if column not in user_columns:
+                    connection.execute(text(f"ALTER TABLE admin_users ADD COLUMN {column} {definition}"))
         if "attendance_settings" in tables:
             cols = {c["name"] for c in inspect(engine).get_columns("attendance_settings")}
             attendance_additions = {
@@ -198,6 +215,9 @@ async def lifespan(app: FastAPI):
                                  applies_from=time(19, 0), is_default=False),
             ])
             db.commit()
+    # Tables for platform-wide account sessions, access history and user activity
+    # are created additively by Base.metadata.create_all above. These indexes are
+    # also declared in the SQLAlchemy models and are safe to recreate on startup.
     stale_monitor_task = asyncio.create_task(_stale_session_monitor())
     try:
         yield
