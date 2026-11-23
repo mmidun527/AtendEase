@@ -3314,6 +3314,7 @@ class DeveloperCompanyStatusPayload(BaseModel):
 def developer_saas_overview(period: str = "30d", developer=Depends(_require_developer), db: Session=Depends(get_db)):
     previous = _developer_unscoped(db)
     try:
+        _phase28_restore_expired_companies(db)
         companies = db.query(models.Company).order_by(models.Company.created_at.desc()).all()
         employees = db.query(models.Employee).count()
         accounts = db.query(models.AdminUser).count()
@@ -3361,6 +3362,7 @@ def developer_saas_overview(period: str = "30d", developer=Depends(_require_deve
 def developer_company_list(search:str="",status:str="all",sort:str="created_desc",created_after:str="",created_before:str="",min_employees:int|None=None,max_employees:int|None=None,page:int=1,page_size:int=25,developer=Depends(_require_developer),db:Session=Depends(get_db)):
     previous=_developer_unscoped(db)
     try:
+        _phase28_restore_expired_companies(db)
         q=db.query(models.Company)
         if search.strip():
             if search.strip().isdigit(): q=q.filter(models.Company.id==int(search.strip()))
@@ -3389,7 +3391,7 @@ def developer_company_list(search:str="",status:str="all",sort:str="created_desc
         activity_map={cid:dt for cid,dt in db.query(models.AuditLog.company_id,func.max(models.AuditLog.created_at)).filter(models.AuditLog.company_id.in_(ids)).group_by(models.AuditLog.company_id).all()} if ids else {}
         punch_map={cid:dt for cid,dt in db.query(models.PunchEvent.company_id,func.max(models.PunchEvent.occurred_at)).filter(models.PunchEvent.company_id.in_(ids)).group_by(models.PunchEvent.company_id).all()} if ids else {}
         last_activity_map={cid:max([dt for dt in (activity_map.get(cid),punch_map.get(cid)) if dt is not None]) if activity_map.get(cid) or punch_map.get(cid) else None for cid in ids}
-        return {"total":total,"page":page,"page_size":page_size,"pages":max(1,(total+page_size-1)//page_size),"companies":[{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"last_activity":last_activity_map.get(c.id).isoformat() if last_activity_map.get(c.id) else None,"is_active":c.is_active,**_company_usage(db,c)} for c in rows]}
+        return {"total":total,"page":page,"page_size":page_size,"pages":max(1,(total+page_size-1)//page_size),"companies":[{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"last_activity":last_activity_map.get(c.id).isoformat() if last_activity_map.get(c.id) else None,"is_active":c.is_active,"suspension_reason":c.suspension_reason,"suspended_at":c.suspended_at.isoformat() if c.suspended_at else None,"suspended_by":c.suspended_by,"suspension_expires_at":c.suspension_expires_at.isoformat() if c.suspension_expires_at else None,**_company_usage(db,c)} for c in rows]}
     finally: _restore_scope(db,previous)
 
 @app.post("/api/developer/companies/create",status_code=201)
@@ -3417,6 +3419,7 @@ def developer_create_company(payload:DeveloperCompanyCreatePayload,developer=Dep
 def developer_company_profile(company_id:int,developer=Depends(_require_developer),db:Session=Depends(get_db)):
     previous=_developer_unscoped(db)
     try:
+        _phase28_restore_expired_companies(db, company_id)
         c=db.query(models.Company).filter(models.Company.id==company_id).first()
         if c is None: raise HTTPException(status_code=404,detail="Company not found.")
         emp=db.query(models.Employee).filter(models.Employee.company_id==c.id).all()
@@ -3431,8 +3434,10 @@ def developer_company_profile(company_id:int,developer=Depends(_require_develope
         settings=db.query(models.AttendanceSettings).filter(models.AttendanceSettings.company_id==c.id).first()
         shifts=db.query(models.ShiftRule).filter(models.ShiftRule.company_id==c.id).all()
         developer_history=db.query(models.DeveloperAuditLog).filter(models.DeveloperAuditLog.entity_type=="company",models.DeveloperAuditLog.entity_id==str(c.id)).order_by(models.DeveloperAuditLog.created_at.desc()).limit(50).all()
-        return {"company":{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,"plan_name":plan.name if plan else "Custom / unassigned","max_employees":c.max_employees,"max_admins":c.max_admins,"storage_limit_mb":c.storage_limit_mb,"subscription_expires_at":c.subscription_expires_at.isoformat() if c.subscription_expires_at else None,"last_activity_at":last_activity.isoformat() if last_activity else None},
+        access_history=db.query(models.CompanySuspensionHistory).filter(models.CompanySuspensionHistory.company_id==c.id).order_by(models.CompanySuspensionHistory.created_at.desc()).limit(50).all()
+        return {"company":{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,"plan_name":plan.name if plan else "Custom / unassigned","max_employees":c.max_employees,"max_admins":c.max_admins,"storage_limit_mb":c.storage_limit_mb,"subscription_expires_at":c.subscription_expires_at.isoformat() if c.subscription_expires_at else None,"last_activity_at":last_activity.isoformat() if last_activity else None,"suspension_reason":c.suspension_reason,"suspended_at":c.suspended_at.isoformat() if c.suspended_at else None,"suspended_by":c.suspended_by,"suspension_expires_at":c.suspension_expires_at.isoformat() if c.suspension_expires_at else None},
         "developer_history":[{"id":x.id,"actor":x.actor_username,"action":x.action,"details":x.details,"created_at":x.created_at.isoformat() if x.created_at else None} for x in developer_history],
+        "access_history":[{"id":x.id,"action":x.action,"previous_status":x.previous_status,"new_status":x.new_status,"reason":x.reason,"actor":x.actor_username,"actor_role":x.actor_role,"automatic":x.is_automatic,"suspension_expires_at":x.suspension_expires_at.isoformat() if x.suspension_expires_at else None,"created_at":x.created_at.isoformat() if x.created_at else None} for x in access_history],
         "employees":{"total":len(emp),"active":sum(x.is_active for x in emp),"inactive":sum(not x.is_active for x in emp),"items":[{"id":x.id,"employee_code":x.employee_code,"full_name":x.full_name,"is_active":x.is_active,"created_at":x.created_at.isoformat() if x.created_at else None} for x in emp[:100]]},
         "accounts":{"total":len(admins),"admins":sum(x.role=="admin" for x in admins),"items":[{"id":x.id,"username":x.username,"role":x.role,"is_active":x.is_active,"created_at":x.created_at.isoformat() if x.created_at else None} for x in admins]},
         "attendance":{"punch_events":punches,"latest_punch_at":recent_punches[0].occurred_at.isoformat() if recent_punches and recent_punches[0].occurred_at else None},
