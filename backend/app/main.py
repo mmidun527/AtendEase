@@ -3028,7 +3028,8 @@ class DeveloperPlanPayload(BaseModel):
 def _require_developer(credentials=Depends(__import__("app.auth_service", fromlist=["bearer"]).bearer)):
     from .auth_service import _b64, TOKEN_SECRET
     import hmac as _hmac, base64 as _base64
-    if credentials is None: raise HTTPException(status_code=401, detail="Developer login required.")
+    if credentials is None or str(getattr(credentials, "scheme", "")).lower() != "bearer":
+        raise HTTPException(status_code=401, detail="Developer login required.", headers={"WWW-Authenticate": "Bearer"})
     try:
         body, signature = credentials.credentials.split(".", 1)
         expected = _b64(_hmac.new(TOKEN_SECRET.encode(), body.encode(), hashlib.sha256).digest())
@@ -3043,15 +3044,55 @@ def _developer_unscoped(db):
     return db.info.pop("company_id",None)
 def _restore_scope(db, previous):
     if previous is not None: db.info["company_id"]=previous
-def _company_usage(db, company):
-    employees=db.query(models.Employee).filter(models.Employee.company_id==company.id).count()
-    active=db.query(models.Employee).filter(models.Employee.company_id==company.id,models.Employee.is_active.is_(True)).count()
-    admins=db.query(models.AdminUser).filter(models.AdminUser.company_id==company.id,models.AdminUser.role=="admin").count()
-    accounts=db.query(models.AdminUser).filter(models.AdminUser.company_id==company.id).count()
-    punches=db.query(models.PunchEvent).filter(models.PunchEvent.company_id==company.id).count()
-    sizes=db.query(models.FaceEnrollmentImage.file_size).filter(models.FaceEnrollmentImage.company_id==company.id).all()
-    storage=sum(int(x[0] or 0) for x in sizes)
-    return {"employees":employees,"active_employees":active,"admins":admins,"accounts":accounts,"punch_events":punches,"storage_bytes":storage,"storage_mb":round(storage/1048576,2)}
+def _company_usage_map(db: Session, company_ids: list[int]) -> dict[int, dict[str, int | float]]:
+    """Fetch platform usage totals in a bounded number of aggregate queries."""
+    ids = list(dict.fromkeys(int(company_id) for company_id in company_ids))
+    usage = {
+        company_id: {
+            "employees": 0, "active_employees": 0, "admins": 0,
+            "accounts": 0, "punch_events": 0, "storage_bytes": 0,
+            "storage_mb": 0.0,
+        }
+        for company_id in ids
+    }
+    if not ids:
+        return usage
+
+    employee_query = db.query(
+        models.Employee.company_id,
+        func.count(models.Employee.id),
+        func.coalesce(func.sum(case((models.Employee.is_active.is_(True), 1), else_=0)), 0),
+    ).filter(models.Employee.company_id.in_(ids)).group_by(models.Employee.company_id)
+    for company_id, total, active in employee_query.all():
+        usage[company_id]["employees"] = int(total or 0)
+        usage[company_id]["active_employees"] = int(active or 0)
+
+    account_query = db.query(
+        models.AdminUser.company_id,
+        func.count(models.AdminUser.id),
+        func.coalesce(func.sum(case((models.AdminUser.role == "admin", 1), else_=0)), 0),
+    ).filter(models.AdminUser.company_id.in_(ids)).group_by(models.AdminUser.company_id)
+    for company_id, total, admins in account_query.all():
+        usage[company_id]["accounts"] = int(total or 0)
+        usage[company_id]["admins"] = int(admins or 0)
+
+    punch_query = db.query(
+        models.PunchEvent.company_id,
+        func.count(models.PunchEvent.id),
+    ).filter(models.PunchEvent.company_id.in_(ids)).group_by(models.PunchEvent.company_id)
+    for company_id, total in punch_query.all():
+        usage[company_id]["punch_events"] = int(total or 0)
+
+    storage_query = db.query(
+        models.FaceEnrollmentImage.company_id,
+        func.coalesce(func.sum(models.FaceEnrollmentImage.file_size), 0),
+    ).filter(models.FaceEnrollmentImage.company_id.in_(ids)).group_by(models.FaceEnrollmentImage.company_id)
+    for company_id, total_bytes in storage_query.all():
+        size = int(total_bytes or 0)
+        usage[company_id]["storage_bytes"] = size
+        usage[company_id]["storage_mb"] = round(size / 1048576, 2)
+
+    return usage
 
 @app.post("/api/developer/login")
 def developer_login(payload:DeveloperLoginPayload,db:Session=Depends(get_db)):
@@ -3068,13 +3109,21 @@ def developer_login(payload:DeveloperLoginPayload,db:Session=Depends(get_db)):
 def developer_overview(_developer=Depends(_require_developer),db:Session=Depends(get_db)):
     previous=_developer_unscoped(db)
     try:
-        companies=db.query(models.Company).order_by(models.Company.created_at.desc()).all(); rows=[]
+        companies=db.query(models.Company).order_by(models.Company.created_at.desc()).all()
+        usage_by_company = _company_usage_map(db, [company.id for company in companies])
+        plan_ids = {company.plan_id for company in companies if company.plan_id is not None}
+        plans_by_id = {
+            plan.id: plan for plan in db.query(models.SubscriptionPlan).filter(
+                models.SubscriptionPlan.id.in_(plan_ids)
+            ).all()
+        } if plan_ids else {}
+        rows=[]
         for c in companies:
-            plan=db.get(models.SubscriptionPlan,c.plan_id) if c.plan_id else None
+            plan=plans_by_id.get(c.plan_id)
             rows.append({"company_id":c.id,"company_name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,
                 "is_active":c.is_active,"plan_id":c.plan_id,"plan_name":plan.name if plan else "Custom / unassigned",
                 "max_employees":c.max_employees,"max_admins":c.max_admins,"storage_limit_mb":c.storage_limit_mb,
-                "subscription_expires_at":c.subscription_expires_at.isoformat() if c.subscription_expires_at else None,**_company_usage(db,c)})
+                "subscription_expires_at":c.subscription_expires_at.isoformat() if c.subscription_expires_at else None,**usage_by_company[c.id]})
         return {"company_count":len(rows),"active_company_count":sum(1 for x in rows if x["is_active"]),
             "suspended_company_count":sum(1 for x in rows if not x["is_active"]),"account_count":sum(x["accounts"] for x in rows),
             "employee_count":sum(x["employees"] for x in rows),"active_employee_count":sum(x["active_employees"] for x in rows),
@@ -3373,7 +3422,7 @@ def developer_saas_overview(period: str = "30d", developer=Depends(_require_deve
         recent_activity=recent_activity[:20]
         return {"period":period,"bucket":bucket,"stats":{"total_companies":len(companies),"active_companies":active,"suspended_companies":suspended,"total_employees":employees,"total_users":accounts,"total_admins":admins},
             "registrations":[{"period":k,"count":v} for k,v in sorted(registrations.items())],"status_breakdown":[{"status":"Active","count":active},{"status":"Suspended","count":suspended}],
-            "recent_companies":[{"company_id":c.id,"company_name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,**_company_usage(db,c)} for c in companies[:8]],
+            "recent_companies":[{"company_id":c.id,"company_name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,**recent_usage[c.id]} for c in companies[:8]],
             "recent_activity":recent_activity,
             "attention":[{"company_id":c.id,"name":c.name,"reason":"Company is suspended","is_active":False,"created_at":c.created_at.isoformat() if c.created_at else None} for c in companies if not c.is_active][:8]}
     finally: _restore_scope(db,previous)
@@ -3408,10 +3457,11 @@ def developer_company_list(search:str="",status:str="all",sort:str="created_desc
         total=q.count(); page=max(1,page); page_size=max(1,min(100,page_size))
         rows=q.offset((page-1)*page_size).limit(page_size).all()
         ids=[c.id for c in rows]
+        usage_by_company = _company_usage_map(db, ids)
         activity_map={cid:dt for cid,dt in db.query(models.AuditLog.company_id,func.max(models.AuditLog.created_at)).filter(models.AuditLog.company_id.in_(ids)).group_by(models.AuditLog.company_id).all()} if ids else {}
         punch_map={cid:dt for cid,dt in db.query(models.PunchEvent.company_id,func.max(models.PunchEvent.occurred_at)).filter(models.PunchEvent.company_id.in_(ids)).group_by(models.PunchEvent.company_id).all()} if ids else {}
         last_activity_map={cid:max([dt for dt in (activity_map.get(cid),punch_map.get(cid)) if dt is not None]) if activity_map.get(cid) or punch_map.get(cid) else None for cid in ids}
-        return {"total":total,"page":page,"page_size":page_size,"pages":max(1,(total+page_size-1)//page_size),"companies":[{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"last_activity":last_activity_map.get(c.id).isoformat() if last_activity_map.get(c.id) else None,"is_active":c.is_active,"suspension_reason":c.suspension_reason,"suspended_at":c.suspended_at.isoformat() if c.suspended_at else None,"suspended_by":c.suspended_by,"suspension_expires_at":c.suspension_expires_at.isoformat() if c.suspension_expires_at else None,**_company_usage(db,c)} for c in rows]}
+        return {"total":total,"page":page,"page_size":page_size,"pages":max(1,(total+page_size-1)//page_size),"companies":[{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"last_activity":last_activity_map.get(c.id).isoformat() if last_activity_map.get(c.id) else None,"is_active":c.is_active,"suspension_reason":c.suspension_reason,"suspended_at":c.suspended_at.isoformat() if c.suspended_at else None,"suspended_by":c.suspended_by,"suspension_expires_at":c.suspension_expires_at.isoformat() if c.suspension_expires_at else None,**usage_by_company[c.id]} for c in rows]}
     finally: _restore_scope(db,previous)
 
 @app.post("/api/developer/companies/create",status_code=201)
