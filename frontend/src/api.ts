@@ -1021,7 +1021,15 @@ const developerRequest = async <T,>(path:string, options?:RequestInit):Promise<T
   if(options?.body && !(options.body instanceof FormData)) headers.set('Content-Type','application/json')
   const response=await fetch(apiUrl(path),{...options,headers})
   const data=await response.json().catch(()=>({}))
-  if(!response.ok) throw new Error(data.detail||`Request failed (${response.status})`)
+  if(!response.ok) {
+    const detail=data?.detail
+    const message=typeof detail==='string'
+      ? detail
+      : typeof detail?.message==='string'
+        ? detail.message
+        : `Request failed (${response.status})`
+    throw new Error(message)
+  }
   return data as T
 }
 

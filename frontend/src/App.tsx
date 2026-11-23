@@ -1463,6 +1463,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [companyDialog,setCompanyDialog]=useState<{company:DeveloperCompany;kind:'rename'|'expiry'}|null>(null)
   const [companyDialogValue,setCompanyDialogValue]=useState('')
   const [companyConfirm,setCompanyConfirm]=useState<DeveloperCompany|null>(null)
+  const [suspensionReason,setSuspensionReason]=useState('')
   const [savingCompany,setSavingCompany]=useState(false)
   const tabs:('Overview'|'Companies'|'Plans'|'Audit'|'System'|'Testing')[]=['Overview','Companies','Plans','Audit','System','Testing']
   async function loadAll(){
@@ -1474,18 +1475,32 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const companies=(data?.companies||[]).filter(c=>(c.company_name+' '+c.company_id).toLowerCase().includes(search.toLowerCase()))
   const bytes=(n:number)=>n<1048576?`${(n/1024).toFixed(1)} KB`:`${(n/1048576).toFixed(1)} MB`
   async function status(c:DeveloperCompany){
+    setError('')
+    setSuspensionReason('')
     setCompanyConfirm(c)
   }
   async function confirmCompanyStatus(){
-    if(!companyConfirm)return
+    if(!companyConfirm || savingCompany)return
     const c=companyConfirm
     const active=!c.is_active
+    const reason=suspensionReason.trim()
+    if(!active && reason.length<5){
+      setError('Enter a suspension reason of at least 5 characters.')
+      return
+    }
+    setSavingCompany(true)
+    setError('')
     try{
-      await developerApi.updateCompany(c.company_id,{is_active:active})
+      await developerApi.updateCompany(c.company_id,{
+        is_active:active,
+        reason:reason || 'Access restored by Developer.',
+      })
       setCompanyConfirm(null)
+      setSuspensionReason('')
       setNotice(`Company ${active?'activated':'suspended'}.`)
       await loadAll()
     }catch(e){setError(e instanceof Error?e.message:'Could not update company')}
+    finally{setSavingCompany(false)}
   }
   function rename(c:DeveloperCompany){
     setCompanyDialog({company:c,kind:'rename'})
@@ -1561,9 +1576,10 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
         <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setCompanyDialog(null)} disabled={savingCompany}>Cancel</button><button className="primary-btn" disabled={savingCompany}>{savingCompany?'Saving…':'Save changes'}</button></div>
       </form>
     </Modal>}
-    {companyConfirm&&<Modal title={companyConfirm.is_active?'Suspend company?':'Activate company?'} subtitle={companyConfirm.company_name} onClose={()=>setCompanyConfirm(null)}>
+    {companyConfirm&&<Modal title={companyConfirm.is_active?'Suspend company?':'Activate company?'} subtitle={companyConfirm.company_name} onClose={()=>{if(!savingCompany){setCompanyConfirm(null);setSuspensionReason('')}}}>
       <p className="dialog-copy">{companyConfirm.is_active?'All company users will be blocked from signing in until the workspace is reactivated. Existing attendance history will be retained.':'Company users will be allowed to sign in again, subject to subscription expiry and limits.'}</p>
-      <div className="form-actions"><button className="secondary-btn" onClick={()=>setCompanyConfirm(null)}>Cancel</button><button className="primary-btn danger-btn" onClick={confirmCompanyStatus}>{companyConfirm.is_active?'Suspend workspace':'Activate workspace'}</button></div>
+      {companyConfirm.is_active&&<label>Required suspension reason<textarea rows={3} maxLength={1000} minLength={5} value={suspensionReason} onChange={e=>setSuspensionReason(e.target.value)} placeholder="Enter at least 5 characters to explain this suspension."/></label>}
+      <div className="form-actions"><button className="secondary-btn" disabled={savingCompany} onClick={()=>{setCompanyConfirm(null);setSuspensionReason('')}}>Cancel</button><button className="primary-btn danger-btn" disabled={savingCompany || (companyConfirm.is_active && suspensionReason.trim().length<5)} onClick={confirmCompanyStatus}>{savingCompany?'Saving…':companyConfirm.is_active?'Suspend workspace':'Activate workspace'}</button></div>
     </Modal>}
   </div>
 }
