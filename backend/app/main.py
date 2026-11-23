@@ -115,6 +115,19 @@ async def lifespan(app: FastAPI):
             for column, definition in additions.items():
                 if column not in company_columns:
                     connection.execute(text(f"ALTER TABLE companies ADD COLUMN {column} {definition}"))
+        if "company_suspension_history" in tables:
+            history_columns = {c["name"] for c in inspect(engine).get_columns("company_suspension_history")}
+            history_additions = {
+                "company_name_snapshot": "VARCHAR(160) NULL",
+                "previous_status": "VARCHAR(30) NULL",
+                "new_status": "VARCHAR(30) NULL",
+                "actor_role": "VARCHAR(30) NOT NULL DEFAULT 'developer'",
+                "suspension_expires_at": "TIMESTAMP NULL",
+                "is_automatic": "BOOLEAN NOT NULL DEFAULT FALSE",
+            }
+            for column, definition in history_additions.items():
+                if column not in history_columns:
+                    connection.execute(text(f"ALTER TABLE company_suspension_history ADD COLUMN {column} {definition}"))
         if "admin_users" in tables:
             user_columns = {c["name"] for c in inspect(engine).get_columns("admin_users")}
             user_additions = {
