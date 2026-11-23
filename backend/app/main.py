@@ -128,6 +128,7 @@ async def lifespan(app: FastAPI):
                 "failed_login_attempts": "INTEGER NOT NULL DEFAULT 0",
                 "last_login_at": "TIMESTAMP NULL",
                 "last_activity_at": "TIMESTAMP NULL",
+                "login_tracking_started_at": "TIMESTAMP NULL",
             }
             for column, definition in user_additions.items():
                 if column not in user_columns:
@@ -2295,28 +2296,153 @@ def terminal_config(db: Session = Depends(get_db), user=Depends(get_current_admi
 
 
 @app.post("/api/auth/login")
-def admin_login(payload: AdminLoginPayload, db: Session = Depends(get_db)):
-    user = db.query(models.AdminUser).filter(
-        models.AdminUser.username == payload.username.strip(),
-        models.AdminUser.is_active.is_(True)
-    ).first()
-    if user is None or not verify_password(payload.password, user.password_hash):
+def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depends(get_db)):
+    username = payload.username.strip()
+    user = db.query(models.AdminUser).filter(models.AdminUser.username == username).first()
+    now = datetime.utcnow()
+    ip_address = request.client.host if request.client else None
+
+    if user is None:
+        db.add(models.PlatformUserEvent(username=username, event_type="login.failed", result="failure",
+            reason="Unknown username or invalid credentials.", ip_address=ip_address, actor_role="system"))
+        db.commit()
         raise HTTPException(status_code=401, detail="Incorrect username or password.")
+
+    if user.locked_until and user.locked_until <= now:
+        user.locked_at = None
+        user.locked_until = None
+        user.lock_reason = None
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="account.unlocked", result="success",
+            reason="Temporary account lock expired.", ip_address=ip_address, actor_username="system", actor_role="system"))
+
+    if not user.is_active:
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="login.failed", result="failure", reason="Account is deactivated.",
+            ip_address=ip_address, actor_role="system"))
+        db.commit()
+        raise HTTPException(status_code=403, detail="This account has been deactivated. Contact your company administrator.")
+
+    if user.locked_until and user.locked_until > now:
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="login.failed", result="failure", reason="Account is temporarily locked.",
+            ip_address=ip_address, actor_role="system"))
+        db.commit()
+        raise HTTPException(status_code=423, detail="This account is temporarily locked. Contact your company administrator.")
+
+    if not verify_password(payload.password, user.password_hash):
+        user.failed_login_attempts = int(user.failed_login_attempts or 0) + 1
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="login.failed", result="failure", reason="Incorrect credentials.",
+            ip_address=ip_address, actor_role="system"))
+        db.commit()
+        raise HTTPException(status_code=401, detail="Incorrect username or password.")
+
     company = db.get(models.Company, user.company_id)
-    if company is None or not company.is_active:
-        raise HTTPException(status_code=403, detail="This company workspace is suspended. Contact AttendEase support.")
-    if company.subscription_expires_at and company.subscription_expires_at <= datetime.utcnow():
+    if company is None:
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="login.failed", result="failure", reason="Company workspace not found.",
+            ip_address=ip_address, actor_role="system"))
+        db.commit()
+        raise HTTPException(status_code=403, detail="Company workspace is unavailable.")
+
+    if company.suspension_expires_at and company.suspension_expires_at <= now and not company.is_active:
+        company.is_active = True
+        db.add(models.CompanySuspensionHistory(company_id=company.id, company_name_snapshot=company.name,
+            previous_status="suspended", new_status="active", action="suspension_expired",
+            reason=company.suspension_reason or "Temporary company suspension expired.",
+            actor_username="system", actor_role="system",
+            suspension_expires_at=company.suspension_expires_at, is_automatic=True))
+        _dev_audit(db, "system", "company.suspension_expired", "company", str(company.id),
+            {"company_name": company.name})
+        company.suspension_reason = None
+        company.suspended_at = None
+        company.suspended_by = None
+        company.suspension_expires_at = None
+
+    if not company.is_active:
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="login.blocked_company_suspended", result="failure",
+            reason=company.suspension_reason or "Company access is suspended.", ip_address=ip_address,
+            actor_role="system"))
+        db.commit()
+        raise HTTPException(status_code=403, detail={"code": "company_suspended",
+            "message": company.suspension_reason or "This company workspace is suspended. Contact AttendEase support."})
+
+    if company.subscription_expires_at and company.subscription_expires_at <= now:
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="login.failed", result="failure", reason="Company subscription expired.",
+            ip_address=ip_address, actor_role="system"))
+        db.commit()
         raise HTTPException(status_code=403, detail="This company's subscription has expired. Contact AttendEase support.")
-    db.info["company_id"] = user.company_id
-    token = issue_token(user.username, user.role, user.company_id)
-    return {"access_token": token, "token_type": "bearer",
-            "expires_in": int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")) * 3600,
-            "username": user.username, "role": user.role, "company_id": user.company_id, "company_name": company.name}
+
+    ttl_hours = int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8"))
+    session_id = secrets.token_urlsafe(32)
+    expires_at = now + timedelta(hours=ttl_hours)
+    user.failed_login_attempts = 0
+    user.last_login_at = now
+    user.last_activity_at = now
+    db.add(models.UserSession(session_id=session_id, user_id=user.id, company_id=user.company_id,
+        username=user.username, token_version=user.token_version, ip_address=ip_address,
+        created_at=now, last_activity_at=now, expires_at=expires_at))
+    db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+        role=user.role, event_type="login.succeeded", result="success", ip_address=ip_address,
+        actor_username=user.username, actor_role=user.role))
+    db.commit()
+    token = issue_token(user.username, user.role, user.company_id, session_id, user.token_version)
+    return {"access_token": token, "token_type": "bearer", "expires_in": ttl_hours * 3600,
+            "username": user.username, "role": user.role, "company_id": user.company_id,
+            "company_name": company.name, "force_password_reset": bool(user.force_password_reset)}
+
+
+@app.post("/api/auth/logout")
+def admin_logout(user=Depends(get_current_admin), db: Session = Depends(get_db)):
+    session_id = db.info.pop("current_session_id", None)
+    if session_id:
+        session = db.query(models.UserSession).filter(models.UserSession.session_id == session_id,
+            models.UserSession.user_id == user.id, models.UserSession.revoked_at.is_(None)).first()
+        if session:
+            session.revoked_at = datetime.utcnow()
+            session.revoked_by = user.username
+            session.revocation_reason = "User signed out."
+    db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+        role=user.role, event_type="logout", result="success", actor_username=user.username, actor_role=user.role))
+    db.commit()
+    return {"message": "Signed out."}
+
+
+class ChangePasswordPayload(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=12, max_length=200)
+
+
+@app.post("/api/auth/change-password")
+def change_own_password(payload: ChangePasswordPayload, user=Depends(get_current_admin), db: Session = Depends(get_db)):
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Current password is incorrect.")
+    try:
+        user.password_hash = hash_password(payload.new_password)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    user.force_password_reset = False
+    user.password_reset_requested_at = None
+    user.token_version = int(user.token_version or 0) + 1
+    now = datetime.utcnow()
+    db.query(models.UserSession).filter(models.UserSession.user_id == user.id,
+        models.UserSession.revoked_at.is_(None)).update({models.UserSession.revoked_at: now,
+        models.UserSession.revoked_by: "system", models.UserSession.revocation_reason: "Password changed; reauthentication required."},
+        synchronize_session=False)
+    db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+        role=user.role, event_type="password.reset_completed", result="success",
+        reason="Password changed successfully.", actor_username=user.username, actor_role=user.role))
+    db.commit()
+    return {"message": "Password changed. Sign in again with your new password."}
 
 
 @app.get("/api/auth/me")
 def admin_me(user=Depends(get_current_admin)):
-    return {"username": user.username, "role": user.role, "company_id": user.company_id, "company_name": user.company_name}
+    return {"username": user.username, "role": user.role, "company_id": user.company_id,
+            "company_name": user.company_name, "force_password_reset": bool(user.force_password_reset)}
 
 
 def _audit(db: Session, actor: str, action: str, entity_type: str,
