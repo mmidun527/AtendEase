@@ -152,3 +152,61 @@ def test_scoped_session_overrides_legacy_company_id_default_on_new_tenant_rows()
     db.info["company_id"] = company_b.id
     assert db.query(models.Department).filter(models.Department.id == department.id).first() is not None
     db.close()
+
+
+# Phase 27: Admin testing endpoints must enforce tenant ownership explicitly.
+def test_admin_testing_punch_endpoints_cannot_access_foreign_company_records():
+    db = make_db()
+    company_a = models.Company(name="Testing Scope A")
+    company_b = models.Company(name="Testing Scope B")
+    db.add_all([company_a, company_b])
+    db.flush()
+    employee_a = models.Employee(employee_code="P27-A", full_name="Company A", company_id=company_a.id, created_at=datetime(2020, 1, 1))
+    employee_b = models.Employee(employee_code="P27-B", full_name="Company B", company_id=company_b.id, created_at=datetime(2020, 1, 1))
+    db.add_all([employee_a, employee_b])
+    db.flush()
+    foreign_event = models.PunchEvent(employee_id=employee_b.id, company_id=company_b.id, event_type="IN", occurred_at=datetime(2026, 6, 1, 9, 0), source="testing")
+    own_event = models.PunchEvent(employee_id=employee_a.id, company_id=company_a.id, event_type="IN", occurred_at=datetime(2026, 6, 1, 9, 0), source="testing")
+    db.add_all([foreign_event, own_event])
+    db.commit()
+    db.info["company_id"] = company_a.id
+    admin = models.AdminUser(username="scope-admin", company_id=company_a.id, role="admin", is_active=True)
+
+    listed = api_main.list_testing_punches(2026, 6, db, admin)
+    assert [row["employee_code"] for row in listed] == ["P27-A"]
+
+    foreign_payload = api_main.TestingPunchPayload(employee_id=employee_b.id, event_type="IN", occurred_at=datetime(2026, 6, 2, 9, 0))
+    try:
+        api_main.create_testing_punch(foreign_payload, db, admin)
+    except api_main.HTTPException as exc:
+        assert exc.status_code == 404
+    else:
+        raise AssertionError("Company A must not create a testing punch for Company B employee")
+
+    try:
+        api_main.delete_testing_punch(foreign_event.id, db, admin)
+    except api_main.HTTPException as exc:
+        assert exc.status_code == 404
+    else:
+        raise AssertionError("Company A must not delete Company B testing punch")
+
+    # Temporarily remove ORM tenant filtering to confirm the foreign record
+    # still exists; the test above must not have deleted it.
+    previous_scope = db.info.pop("company_id", None)
+    assert db.query(models.PunchEvent).filter(models.PunchEvent.id == foreign_event.id).first() is not None
+    if previous_scope is not None:
+        db.info["company_id"] = previous_scope
+    db.close()
+
+
+def test_developer_test_company_restores_previous_scope_when_company_not_found():
+    db = make_db()
+    db.info["company_id"] = 123456
+    try:
+        api_main._developer_test_company(db, 987654, {"sub": "developer-test"})
+    except api_main.HTTPException as exc:
+        assert exc.status_code == 404
+    else:
+        raise AssertionError("Unknown company should fail")
+    assert db.info.get("company_id") == 123456
+    db.close()

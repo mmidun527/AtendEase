@@ -2319,10 +2319,13 @@ def list_testing_punches(
     end = _datetime(year, month, monthrange(year, month)[1], 23, 59, 59)
     rows = db.query(models.PunchEvent, models.Employee).join(
         models.Employee, models.Employee.id == models.PunchEvent.employee_id
-    ).filter(models.PunchEvent.source == "testing",
-             models.PunchEvent.occurred_at >= start,
-             models.PunchEvent.occurred_at <= end).order_by(
-                 models.PunchEvent.occurred_at.desc()).all()
+    ).filter(
+        models.PunchEvent.company_id == user.company_id,
+        models.Employee.company_id == user.company_id,
+        models.PunchEvent.source == "testing",
+        models.PunchEvent.occurred_at >= start,
+        models.PunchEvent.occurred_at <= end,
+    ).order_by(models.PunchEvent.occurred_at.desc()).all()
     return [{"id": e.id, "employee_id": emp.id, "employee_code": emp.employee_code,
              "full_name": emp.full_name, "event_type": e.event_type,
              "occurred_at": e.occurred_at.isoformat(sep=" ", timespec="seconds")}
@@ -2333,7 +2336,10 @@ def list_testing_punches(
 def create_testing_punch(
     payload: TestingPunchPayload, db: Session = Depends(get_db), user=Depends(require_admin)
 ):
-    employee = db.get(models.Employee, payload.employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == payload.employee_id,
+        models.Employee.company_id == user.company_id,
+    ).first()
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
     stamp = payload.occurred_at
@@ -2360,8 +2366,12 @@ def create_testing_punch(
 
 @app.post("/api/admin/testing/punches/bulk", status_code=201)
 def create_testing_punches_bulk(payload: TestingPunchBulkPayload, db: Session = Depends(get_db), user=Depends(require_admin)):
-    employee = db.get(models.Employee, payload.employee_id)
-    if employee is None or not employee.is_active:
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == payload.employee_id,
+        models.Employee.company_id == user.company_id,
+        models.Employee.is_active.is_(True),
+    ).first()
+    if employee is None:
         raise HTTPException(status_code=404, detail="Active employee not found")
     records = []
     for index, row in enumerate(payload.rows, start=1):
@@ -2387,10 +2397,17 @@ def create_testing_punches_bulk(payload: TestingPunchBulkPayload, db: Session = 
 def delete_testing_punch(
     event_id: int, db: Session = Depends(get_db), user=Depends(require_admin)
 ):
-    event = db.get(models.PunchEvent, event_id)
-    if event is None or event.source != "testing":
+    event = db.query(models.PunchEvent).filter(
+        models.PunchEvent.id == event_id,
+        models.PunchEvent.company_id == user.company_id,
+        models.PunchEvent.source == "testing",
+    ).first()
+    if event is None:
         raise HTTPException(status_code=404, detail="Testing punch not found")
-    employee = db.get(models.Employee, event.employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == event.employee_id,
+        models.Employee.company_id == user.company_id,
+    ).first()
     work_date = attendance_work_date(db, event.occurred_at)
     before = {"employee_id": event.employee_id, "event_type": event.event_type,
               "occurred_at": event.occurred_at.isoformat(sep=" ")}
@@ -2996,11 +3013,19 @@ def developer_system(_dev=Depends(_require_developer),db:Session=Depends(get_db)
 def _developer_test_company(db: Session, company_id: int, developer):
     previous = db.info.get("company_id")
     db.info.pop("company_id", None)
-    company = db.query(models.Company).filter(models.Company.id == company_id).first()
-    if company is None:
-        raise HTTPException(status_code=404, detail="Company not found.")
-    db.info["company_id"] = company_id
-    return company, previous
+    try:
+        company = db.query(models.Company).filter(models.Company.id == company_id).first()
+        if company is None:
+            raise HTTPException(status_code=404, detail="Company not found.")
+        db.info["company_id"] = company_id
+        return company, previous
+    except Exception:
+        # Restore the prior scope even when lookup/validation fails. Callers
+        # begin their try/finally only after this helper returns.
+        db.info.pop("company_id", None)
+        if previous is not None:
+            db.info["company_id"] = previous
+        raise
 
 
 def _developer_test_restore_scope(db: Session, previous):
