@@ -119,7 +119,7 @@ async function requestBlob(url: string): Promise<Blob> {
   const response = await fetch(apiUrl(url), { headers })
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
-    throw new Error(data.detail || `Request failed (${response.status})`)
+    throw new Error(typeof data.detail === 'string' ? data.detail : data.detail?.message || `Request failed (${response.status})`)
   }
   return response.blob()
 }
@@ -143,7 +143,7 @@ async function request<T>(
   const data = await response.json().catch(() => ({}))
 
   if (!response.ok) {
-    throw new Error(data.detail || `Request failed (${response.status})`)
+    throw new Error(typeof data.detail === 'string' ? data.detail : data.detail?.message || `Request failed (${response.status})`)
   }
 
   return data as T
@@ -841,6 +841,7 @@ export const adminApi = {
       username: string
       role: string
       company_name?: string
+      force_password_reset?: boolean
     }>('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -979,6 +980,13 @@ export const authApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+
+  changePassword: (current_password: string, new_password: string) =>
+    request<{ message: string }>('/api/auth/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ current_password, new_password }),
+    }),
 }
 
 export const settingsApi = {
@@ -1032,6 +1040,21 @@ export const developerApi = {
   companyList:(params:{search?:string;status?:string;sort?:string;created_after?:string;created_before?:string;min_employees?:number;max_employees?:number;page?:number;page_size?:number})=>developerRequest<DeveloperCompanyListResponse>('/api/developer/companies/list?'+new URLSearchParams(Object.entries(params).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)] as [string,string])).toString()),
   createCompany:(payload:{company_name:string;admin_username:string;admin_password:string})=>developerRequest<{company_id:number;name:string;admin_username:string}>(`/api/developer/companies/create`,{method:'POST',body:JSON.stringify(payload)}),
   companyProfile:(id:number)=>developerRequest<any>(`/api/developer/companies/${id}/profile`),
+  companyAccessHistory:(id:number,page=1,page_size=25)=>developerRequest<any>(`/api/developer/companies/${id}/access-history?page=${page}&page_size=${page_size}`),
+  suspendCompany:(id:number,payload:{reason:string;expires_at?:string|null})=>developerRequest<any>(`/api/developer/companies/${id}/access/suspend`,{method:'POST',body:JSON.stringify(payload)}),
+  reactivateCompany:(id:number,reason='Access restored by Developer.')=>developerRequest<any>(`/api/developer/companies/${id}/access/reactivate`,{method:'POST',body:JSON.stringify({reason})}),
+  editCompanySuspension:(id:number,payload:{reason:string;expires_at?:string|null})=>developerRequest<any>(`/api/developer/companies/${id}/access/suspension`,{method:'PATCH',body:JSON.stringify(payload)}),
+  users:(params:{search?:string;company_id?:number;role?:string;status?:string;sort?:string;page?:number;page_size?:number})=>developerRequest<any>('/api/developer/users?'+new URLSearchParams(Object.entries(params).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)] as [string,string])).toString()),
+  userProfile:(id:number)=>developerRequest<any>(`/api/developer/users/${id}`),
+  userSessions:(id:number,page=1,page_size=25)=>developerRequest<any>(`/api/developer/users/${id}/sessions?page=${page}&page_size=${page_size}`),
+  userEvents:(id:number,page=1,page_size=25)=>developerRequest<any>(`/api/developer/users/${id}/events?page=${page}&page_size=${page_size}`),
+  platformUserEvents:(params:{company_id?:number;event_type?:string;result?:string;start_date?:string;end_date?:string;page?:number;page_size?:number}={})=>developerRequest<any>('/api/developer/user-events?'+new URLSearchParams(Object.entries(params).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)] as [string,string])).toString()),
+  deactivateUser:(id:number,reason='Account deactivated by Developer.')=>developerRequest<any>(`/api/developer/users/${id}/deactivate`,{method:'POST',body:JSON.stringify({reason})}),
+  reactivateUser:(id:number,reason='Account reactivated by Developer.')=>developerRequest<any>(`/api/developer/users/${id}/reactivate`,{method:'POST',body:JSON.stringify({reason})}),
+  lockUser:(id:number,payload:{duration_minutes:number;reason:string})=>developerRequest<any>(`/api/developer/users/${id}/lock`,{method:'POST',body:JSON.stringify(payload)}),
+  unlockUser:(id:number,reason='Account unlocked by Developer.')=>developerRequest<any>(`/api/developer/users/${id}/unlock`,{method:'POST',body:JSON.stringify({reason})}),
+  forcePasswordReset:(id:number,reason='Password reset required by Developer.')=>developerRequest<any>(`/api/developer/users/${id}/force-password-reset`,{method:'POST',body:JSON.stringify({reason})}),
+  revokeUserSessions:(id:number,reason='Sessions revoked by Developer.')=>developerRequest<any>(`/api/developer/users/${id}/revoke-sessions`,{method:'POST',body:JSON.stringify({reason})}),
   login:async(username:string,password:string)=>{
     const response=await fetch(apiUrl('/api/developer/login'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})})
     const data=await response.json().catch(()=>({}))
