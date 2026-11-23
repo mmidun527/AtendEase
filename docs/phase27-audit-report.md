@@ -1,41 +1,71 @@
 # Phase 27 — Critical & High-Priority Audit Report
 
-**Branch:** `phase-27-critical-high-audit-fixes`  
-**Audit baseline:** `main` at branch creation  
-**Scope:** Authentication/token validation, tenant scoping, developer endpoints, registration, face enrollment/recognition storage, attendance APIs, file handling, and existing frontend/backend contracts.
+**Branch:** `phase-27-audit-completion`  
+**Audit baseline:** `main` after the initial Phase 27 tenant insert fix  
+**Scope:** Multi-tenant isolation, developer tenant context, admin testing punches, authentication/authorization endpoint coverage, face enrollment access, registration, attendance, reports, file storage, and frontend/API contracts.
 
-## Summary
+## Executive summary
 
-One verified High-priority tenant-data-integrity defect was identified and fixed. The active SQLAlchemy tenant scope was not authoritative for inserts: tenant models have a legacy `company_id` default of `1`, and the `before_flush` listener only assigned the active tenant when `company_id` was `None`. A new tenant row could therefore retain the model default rather than the request's company context.
+Three verified High-priority tenant-isolation/context defects have been addressed in this implementation branch. The first, scoped tenant inserts retaining a legacy company ID default, was implemented in the initial Phase 27 PR. This continuation hardens admin testing endpoints against foreign-company access and restores tenant context if developer-company lookup fails.
 
-## Finding H-01 — Scoped inserts can retain the legacy company ID
+The review also confirmed that the majority of application routes have explicit authentication dependencies. Public registration is the intentionally unauthenticated route and includes its own token-based handling for account creation within an existing company.
+
+## Findings
+
+### H-01 — Scoped inserts can retain the legacy company ID
 
 - **Severity:** High
-- **Area:** Multi-tenant isolation / data integrity
-- **Affected file:** `backend/app/models.py`
-- **Root cause:** The `before_flush` hook assigned `session.info["company_id"]` only when a new tenant model's `company_id` was `None`. The TenantMixin provides a legacy default of `1`, so the condition did not reliably override it.
-- **Impact:** In scoped sessions, newly created tenant records could be attributed to company 1 instead of the authenticated company. This can lead to cross-tenant data misattribution and may bypass the intended tenant isolation assumptions for subsequent operations.
-- **Fix:** When a tenant scope is present, the `before_flush` hook now sets the company ID on every new tenant model to the active scope. This makes the authenticated/developer-selected tenant context authoritative for new rows.
-- **Regression test:** Added `test_scoped_session_overrides_legacy_company_id_default_on_new_tenant_rows` in `backend/tests/test_phase25_attendance_rules.py`. It verifies company assignment and that scoped queries cannot see the row from another tenant.
+- **Area:** Tenant integrity
+- **File:** `backend/app/models.py`
+- **Root cause:** New tenant rows could retain a legacy model default instead of the current scope.
+- **Fix:** Active tenant ID is assigned authoritatively to all new tenant-model rows when a scoped session is active.
+- **Regression:** `test_scoped_session_overrides_legacy_company_id_default_on_new_tenant_rows`
 
-## Files changed
+### H-02 — Admin testing-punch endpoints did not explicitly enforce company ownership
 
-- `backend/app/models.py` — active tenant scope overrides legacy defaults for new tenant rows.
-- `backend/tests/test_phase25_attendance_rules.py` — tenant-insert regression test.
-- `docs/phase27-audit-report.md` — this audit report.
+- **Severity:** High
+- **Area:** Tenant isolation / test attendance data
+- **File:** `backend/app/main.py`
+- **Root cause:** Admin Testing routes relied on ORM scope and used identity lookups / event queries without explicit company ownership predicates.
+- **Impact:** In identity-map/session edge cases or future scope changes, testing-punch endpoints could operate on an employee/event outside the authenticated administrator's company. Testing data is particularly sensitive because it can affect derived sessions and daily attendance summaries.
+- **Fix:** Added explicit `company_id == user.company_id` predicates to listing, single and bulk punch creation employee lookups, and deletion event/employee lookups.
+- **Regression:** `test_admin_testing_punch_endpoints_cannot_access_foreign_company_records` verifies listing excludes another company, creation for a foreign employee returns 404, and foreign testing punch deletion returns 404 while the record remains.
+
+### H-03 — Developer test-company lookup failure could leave ORM tenant scope removed
+
+- **Severity:** High
+- **Area:** Tenant-context isolation / developer testing
+- **File:** `backend/app/main.py`
+- **Root cause:** `_developer_test_company` removed the current tenant scope, then raised 404 before returning. The caller's try/finally begins only after the helper returns, so the previous scope was not restored on lookup failure.
+- **Impact:** A reused SQLAlchemy session could remain unscoped after a failed developer-company lookup, potentially making subsequent ORM reads unscoped.
+- **Fix:** The helper now restores the previous company scope on every exception before re-raising.
+- **Regression:** `test_developer_test_company_restores_previous_scope_when_company_not_found` checks that an invalid company lookup returns 404 and the previous scope is preserved.
+
+## Files changed in this continuation
+
+- `backend/app/main.py` — explicit company ownership predicates for admin Testing endpoints and tenant-scope restoration on failed developer test-company lookup.
+- `backend/tests/test_phase25_attendance_rules.py` — two regression tests for foreign-company Testing access and scope restoration.
+- `docs/phase27-audit-report.md` — updated audit report.
+
+The initial Phase 27 tenant insert fix is already present on `main` from the earlier PR.
 
 ## Validation status
 
-Tests have **not yet been executed in this environment**. CI validation is required after the branch is pushed. The regression test is added but must be confirmed by the test workflow.
+Tests have **not been executed from this tool environment**. The new regression tests have been added but require CI execution to confirm. No tests are marked passed without an actual run.
 
-## Findings not verified as Critical/High
+## Areas reviewed and remaining verification
 
-No additional Critical/High findings are documented at this point. This is not a claim that the entire application has been penetration-tested or that all security risks are eliminated. Medium/Low observations and further manual testing may still be warranted, particularly around biometric retention/deletion, token lifecycle, operational configuration, and production monitoring.
+- Authentication/token validation and role dependencies: reviewed; no additional verified Critical/High finding documented in this continuation.
+- Company suspension/subscription handling: existing admin authentication checks reviewed.
+- Developer endpoints: reviewed for token role and tenant context; the identified helper failure-path scope defect was fixed.
+- Face enrollment and private storage: upload validation, re-encoding, storage-limit checks, replacement cleanup, and admin authorization reviewed; no additional Critical/High finding verified in this pass.
+- Attendance/reporting and frontend/API contracts: reviewed at a code-inspection level; CI and API-level tests are still needed.
+- Medium/Low issues and broader manual/penetration testing are outside the implementation scope of these fixes and should be tracked before production rollout.
 
 ## Before real-company testing
 
-- Confirm CI runs and the tenant insert regression test passes.
-- Validate cross-company reads and writes through API-level tests for each resource family.
-- Confirm production token secret and developer credentials are configured securely.
-- Confirm face enrollment storage is private and persistent, and validate backup/deletion/retention policy.
-- Review Medium/Low findings and perform a controlled test with two separate company accounts.
+1. CI must pass, including the new regression tests and all existing attendance regressions.
+2. Test API-level isolation with two separate company-admin tokens across employees, departments, attendance, exports, face enrollment, and settings.
+3. Confirm production token secrets and developer credentials are strong, private, and correctly configured.
+4. Verify biometric storage persistence, access controls, backup, and deletion/retention behavior.
+5. Review remaining Medium/Low risks and complete a controlled two-company pilot.
