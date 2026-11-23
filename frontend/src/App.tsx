@@ -10,6 +10,7 @@ import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, t
 import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
 import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyReportUtils.js'
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
+import DeveloperUsersCenter from './DeveloperUsers'
 
 type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
@@ -1422,6 +1423,8 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
       sessionStorage.setItem('attendease_admin_username',result.username)
       sessionStorage.setItem('attendease_admin_role',result.role)
       sessionStorage.setItem('attendease_company_name',result.company_name || '')
+      if (result.force_password_reset) sessionStorage.setItem('attendease_force_password_reset','true')
+      else sessionStorage.removeItem('attendease_force_password_reset')
       onLogin(result.access_token)
     } catch(err) {setError(err instanceof Error?err.message:'Login failed')}
     finally {setBusy(false)}
@@ -2157,7 +2160,7 @@ function AdminSettingsPage() {
 }
 
 
-function DeveloperSaaSControlCenter({onLogout,onLegacy}:{onLogout:()=>void;onLegacy:()=>void}) {
+function DeveloperSaaSControlCenter({onLogout,onLegacy,onUsers}:{onLogout:()=>void;onLegacy:()=>void;onUsers:()=>void}) {
   type View='Overview'|'Companies'
   const [view,setView]=useState<View>('Overview')
   const [overview,setOverview]=useState<any>(null)
@@ -2202,7 +2205,7 @@ function DeveloperSaaSControlCenter({onLogout,onLegacy}:{onLogout:()=>void;onLeg
   const attention=overview?.attention||[]
   const card=(title:string,value:any,desc:string,icon:string)=><div className="dev-kpi" key={title}><span className="dev-kpi-icon">{icon}</span><span>{title}</span><strong>{value??'—'}</strong><small>{desc}</small></div>
   return <div className="dev-shell">
-    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Developer · Platform</small></div>{(['Overview','Companies'] as View[]).map(t=><button key={t} className={`dev-nav ${view===t?'active':''}`} onClick={()=>{setView(t);setProfile(null)}}>{t==='Overview'?'▦':'▣'} {t}</button>)}<button className="secondary-btn" onClick={onLegacy}>Legacy developer tools</button><div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
+    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Developer · Platform</small></div>{(['Overview','Companies'] as View[]).map(t=><button key={t} className={`dev-nav ${view===t?'active':''}`} onClick={()=>{setView(t);setProfile(null)}}>{t==='Overview'?'▦':'▣'} {t}</button>)}<button className="dev-nav" onClick={onUsers}><UserRound size={16}/> Users & Accounts</button><button className="secondary-btn" onClick={onLegacy}>Legacy developer tools</button><div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
     <main className="dev-main">
       <header className="dev-top"><span>Platform / {view}</span><button className="secondary-btn" onClick={()=>view==='Overview'?loadOverview():loadCompanies()} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
       <div className="dev-title"><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12}}><div><div className="eyebrow">ATTENDEASE PLATFORM OPERATIONS</div></div><button className="secondary-btn" onClick={onLegacy}>Legacy developer tools</button></div><h1>{view==='Overview'?'SaaS Overview':'Company Management'}</h1><p>{view==='Overview'?'Your platform at a glance—companies, usage, growth and activity.':'View and manage every company registered on AtendEase.'}</p></div>
@@ -2217,7 +2220,7 @@ function DeveloperSaaSControlCenter({onLogout,onLegacy}:{onLogout:()=>void;onLeg
       <div className="dev-panel"><div className="panel-heading"><h2>Recent registrations</h2><button className="text-action" onClick={()=>setView('Companies')}>View all →</button></div>{recent.length?recent.map((c:any)=><div className="dev-company-row" key={c.company_id} onClick={()=>openProfile(c.company_id)}><div><strong>{c.company_name||c.name}</strong><small>Registered {c.created_at?new Date(c.created_at).toLocaleDateString():'—'} · {c.employees} employees · {c.admins} admins</small></div><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></div>):<p className="dev-muted">No companies yet.</p>}</div></div>
       {attention.length>0&&<div className="dev-panel"><h2>Requires attention</h2>{attention.map((c:any)=><div className="dev-company-row" key={c.company_id} onClick={()=>openProfile(c.company_id)}><div><strong>{c.name}</strong><small>{c.reason} · Registered {c.created_at?new Date(c.created_at).toLocaleDateString():'—'}</small></div><span className="dev-pill off">Suspended</span></div>)}</div>}
       <div className="dev-panel"><h2>Recent platform activity</h2><p className="dev-muted">Company events recorded by the Developer console.</p>{(overview?.recent_activity||[]).length?overview.recent_activity.map((a:any)=><div className="dev-company-row" key={a.id} onClick={()=>a.company_id&&openProfile(a.company_id)}><div><strong>{a.action.replaceAll('_',' ').replaceAll('.','')}</strong><small>{a.company_name} · by {a.actor} · {a.created_at?new Date(a.created_at).toLocaleString():'—'}</small></div><span className="dev-pill">{a.action.includes('created')?'Created':a.action.includes('updated')?'Updated':'Activity'}</span></div>):<p className="dev-muted">No company-related Developer activity has been recorded yet.</p>}</div>
-      <div className="dev-panel"><h2>Quick actions</h2><div className="dev-actions"><button className="primary-btn" onClick={()=>setView('Companies')}>All companies</button><button className="secondary-btn" onClick={()=>setCompanyModal(true)}>+ Add company</button><button className="secondary-btn" onClick={()=>{setStatus('active');setView('Companies')}}>Active companies</button><button className="secondary-btn" onClick={()=>{setStatus('suspended');setView('Companies')}}>Suspended companies</button></div></div>
+      <div className="dev-panel"><h2>Quick actions</h2><div className="dev-actions"><button className="primary-btn" onClick={()=>setView('Companies')}>All companies</button><button className="secondary-btn" onClick={()=>setCompanyModal(true)}>+ Add company</button><button className="secondary-btn" onClick={()=>{setStatus('active');setView('Companies')}}>Active companies</button><button className="secondary-btn" onClick={()=>{setStatus('suspended');setView('Companies')}}>Suspended companies</button><button className="secondary-btn" onClick={onUsers}>Users & Accounts</button></div></div>
       </>}
       {view==='Companies'&&<><div className="dev-kpis">{card('Companies',overview?.stats?.total_companies,'All workspaces','🏢')}{card('Active',overview?.stats?.active_companies,'Enabled accounts','✓')}{card('Suspended',overview?.stats?.suspended_companies,'Restricted accounts','⛔')}{card('Latest companies displayed',recent.length,'Most recent companies in this list','🆕')}</div>
       <div className="dev-panel"><div className="panel-heading"><div><h2>Companies</h2><p className="dev-muted">Search, filter, inspect, and manage company accounts.</p></div><button className="primary-btn" onClick={()=>setCompanyModal(true)}>+ Add company</button></div>
@@ -2805,8 +2808,45 @@ function DepartmentManagementPage({
 
 function DeveloperOverview({onLogout}:{onLogout:()=>void}) {
   const [legacy,setLegacy]=useState(false)
-  return legacy ? <LegacyDeveloperConsole onLogout={onLogout} onReturn={()=>setLegacy(false)}/> : <DeveloperSaaSControlCenter onLogout={onLogout} onLegacy={()=>setLegacy(true)}/>;
+  const [users,setUsers]=useState(false)
+  if (legacy) return <LegacyDeveloperConsole onLogout={onLogout} onReturn={()=>setLegacy(false)}/>
+  if (users) return <DeveloperUsersCenter onLogout={onLogout} onBack={()=>setUsers(false)}/>
+  return <DeveloperSaaSControlCenter onLogout={onLogout} onLegacy={()=>setLegacy(true)} onUsers={()=>setUsers(true)}/>
 }
+function PasswordChangeRequired({onComplete}:{onComplete:()=>void}) {
+  const [currentPassword,setCurrentPassword]=useState('')
+  const [newPassword,setNewPassword]=useState('')
+  const [confirmPassword,setConfirmPassword]=useState('')
+  const [error,setError]=useState('')
+  const [saving,setSaving]=useState(false)
+  async function submit(event:FormEvent) {
+    event.preventDefault()
+    setError('')
+    if (newPassword.length < 12) { setError('New password must contain at least 12 characters.'); return }
+    if (newPassword !== confirmPassword) { setError('The new password and confirmation do not match.'); return }
+    setSaving(true)
+    try {
+      await authApi.changePassword(currentPassword,newPassword)
+      sessionStorage.removeItem('attendease_force_password_reset')
+      onComplete()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Password change failed.')
+    } finally {
+      setSaving(false)
+    }
+  }
+  return <div className="auth-screen"><form className="auth-card" onSubmit={submit}>
+    <div className="brand-mark auth-mark"><ShieldCheck size={25}/></div>
+    <div className="eyebrow">ACCOUNT SECURITY</div><h1>Password update required</h1>
+    <p>Your account must use a new password before you can continue to AtendEase.</p>
+    <label>Current password<input type="password" autoComplete="current-password" value={currentPassword} onChange={e=>setCurrentPassword(e.target.value)} required/></label>
+    <label>New password<input type="password" autoComplete="new-password" minLength={12} value={newPassword} onChange={e=>setNewPassword(e.target.value)} required/><small>At least 12 characters.</small></label>
+    <label>Confirm new password<input type="password" autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} required/></label>
+    {error&&<div className="inline-error">{error}</div>}
+    <button className="primary-btn auth-submit" disabled={saving}>{saving?'Updating password…':'Update password securely'}</button>
+  </form></div>
+}
+
 function App() {
   const [sessionToken,setSessionToken] = useState(sessionStorage.getItem('attendease_admin_token') || '')
   const [page, setPage] = useState<Page>('Overview')
@@ -2883,6 +2923,7 @@ function App() {
 
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
+  if (sessionStorage.getItem('attendease_force_password_reset') === 'true') return <PasswordChangeRequired onComplete={()=>{sessionStorage.clear();setSessionToken('')}} />
   if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management</footer></main></div>
 
   async function downloadEmployeeFile(format:'csv'|'xlsx') {
