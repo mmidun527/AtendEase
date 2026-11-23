@@ -190,7 +190,12 @@ def test_admin_testing_punch_endpoints_cannot_access_foreign_company_records():
     else:
         raise AssertionError("Company A must not delete Company B testing punch")
 
+    # Temporarily remove ORM tenant filtering to confirm the foreign record
+    # still exists; the test above must not have deleted it.
+    previous_scope = db.info.pop("company_id", None)
     assert db.query(models.PunchEvent).filter(models.PunchEvent.id == foreign_event.id).first() is not None
+    if previous_scope is not None:
+        db.info["company_id"] = previous_scope
     db.close()
 
 
