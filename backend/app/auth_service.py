@@ -5,7 +5,7 @@ import json
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from .database import get_db
@@ -41,21 +41,21 @@ def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
 
-def issue_token(username: str, role: str, company_id: int) -> str:
+def issue_token(username: str, role: str, company_id: int, session_id: str | None = None, token_version: int = 0) -> str:
     if len(TOKEN_SECRET) < 32:
         raise HTTPException(status_code=503, detail="Set ATTENDEASE_TOKEN_SECRET to a random secret of at least 32 characters.")
     now = datetime.now(timezone.utc)
-    payload = {"sub": username, "role": role, "company_id": company_id, "iat": int(now.timestamp()),
-               "exp": int((now + timedelta(hours=TOKEN_TTL_HOURS)).timestamp())}
+    payload = {"sub": username, "role": role, "company_id": company_id, "ver": int(token_version),
+               "iat": int(now.timestamp()), "exp": int((now + timedelta(hours=TOKEN_TTL_HOURS)).timestamp())}
+    if session_id:
+        payload["sid"] = session_id
     body = _b64(json.dumps(payload, separators=(",", ":")).encode())
     signature = _b64(hmac.new(TOKEN_SECRET.encode(), body.encode(), hashlib.sha256).digest())
     return body + "." + signature
 
 
-def get_current_admin(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-    db: Session = Depends(get_db),
-):
+def authenticate_admin_token(credentials: HTTPAuthorizationCredentials | None, db: Session,
+                              allow_password_reset: bool = False):
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(status_code=401, detail="Administrator login required.", headers={"WWW-Authenticate": "Bearer"})
     try:
@@ -64,7 +64,8 @@ def get_current_admin(
         if len(TOKEN_SECRET) < 32 or not hmac.compare_digest(signature, expected):
             raise ValueError("bad signature")
         payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-        if int(payload["exp"]) <= int(datetime.now(timezone.utc).timestamp()):
+        now_epoch = int(datetime.now(timezone.utc).timestamp())
+        if int(payload["exp"]) <= now_epoch:
             raise ValueError("expired")
         username = str(payload["sub"])
         user = db.query(models.AdminUser).filter(
@@ -73,17 +74,80 @@ def get_current_admin(
         ).first()
         if user is None or user.role != payload.get("role") or user.company_id != int(payload.get("company_id", 0)):
             raise ValueError("revoked")
+        now = datetime.utcnow()
+        if int(getattr(user, "token_version", 0) or 0) != int(payload.get("ver", 0)):
+            raise ValueError("session revoked")
+        # Enforce temporary locks even for already-issued tokens. Expiry is
+        # evaluated against the database on every protected request.
+        if user.locked_until and user.locked_until <= now:
+            user.locked_until = None
+            user.locked_at = None
+            user.lock_reason = None
+            db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+                role=user.role, event_type="account.unlocked", result="success",
+                reason="Temporary account lock expired.", actor_username="system", actor_role="system"))
+            db.commit()
+        if user.locked_until and user.locked_until > now:
+            raise HTTPException(status_code=423, detail="This account is temporarily locked. Contact your company administrator.")
+        sid = payload.get("sid")
+        if sid:
+            session = db.query(models.UserSession).filter(
+                models.UserSession.session_id == sid,
+                models.UserSession.user_id == user.id,
+                models.UserSession.token_version == int(payload.get("ver", 0)),
+                models.UserSession.revoked_at.is_(None),
+                models.UserSession.expires_at > now,
+            ).first()
+            if session is None:
+                raise ValueError("session revoked")
+        elif int(getattr(user, "token_version", 0) or 0) != 0:
+            raise ValueError("legacy token revoked")
+        if user.force_password_reset and not allow_password_reset:
+            raise HTTPException(status_code=403, detail={"code": "password_reset_required", "message": "You must change your password before continuing."})
         company = db.get(models.Company, user.company_id)
-        if company is None or not company.is_active:
-            raise HTTPException(status_code=403, detail="This company workspace is suspended. Contact AttendEase support.")
-        if company.subscription_expires_at and company.subscription_expires_at <= datetime.utcnow():
+        if company is None:
+            raise HTTPException(status_code=403, detail="Company workspace is unavailable.")
+        if company.suspension_expires_at and company.suspension_expires_at <= now and not company.is_active:
+            company.is_active = True
+            history = models.CompanySuspensionHistory(
+                company_id=company.id, company_name_snapshot=company.name,
+                previous_status="suspended", new_status="active", action="suspension_expired",
+                reason=company.suspension_reason or "Temporary company suspension expired.",
+                actor_username="system", actor_role="system", suspension_expires_at=company.suspension_expires_at,
+                is_automatic=True,
+            )
+            db.add(history)
+            db.add(models.DeveloperAuditLog(actor_username="system", action="company.suspension_expired",
+                entity_type="company", entity_id=str(company.id),
+                details=json.dumps({"company_name": company.name, "reason": history.reason}, ensure_ascii=False)))
+            company.suspension_reason = None
+            company.suspended_at = None
+            company.suspended_by = None
+            company.suspension_expires_at = None
+            db.commit()
+        if not company.is_active:
+            raise HTTPException(status_code=403, detail={
+                "code": "company_suspended",
+                "message": company.suspension_reason or "This company workspace is suspended. Contact AttendEase support.",
+            })
+        if company.subscription_expires_at and company.subscription_expires_at <= now:
             raise HTTPException(status_code=403, detail="This company's subscription has expired. Contact AttendEase support.")
         db.info["company_id"] = user.company_id
+        user.last_activity_at = now
         return user
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=401, detail="Login token is invalid or expired.", headers={"WWW-Authenticate": "Bearer"}) from exc
+        raise HTTPException(status_code=401, detail="Login token is invalid, expired, or revoked.", headers={"WWW-Authenticate": "Bearer"}) from exc
+
+
+def get_current_admin(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    db: Session = Depends(get_db),
+    request: Request | None = None,
+):
+    allow_reset = bool(request and request.url.path == "/api/auth/change-password")
+    return authenticate_admin_token(credentials, db, allow_password_reset=allow_reset)
 
 
 def require_admin(user=Depends(get_current_admin)):
