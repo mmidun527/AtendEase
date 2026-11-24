@@ -1042,6 +1042,36 @@ export type DeveloperSaasOverview = {
   attention:{company_id:number;name:string;reason:string;is_active:boolean;created_at:string|null}[];
 }
 export type DeveloperCompanyListResponse = {total:number;page:number;page_size:number;pages:number;companies:any[]}
+export type DeveloperEmployeeRow = {
+  id:number
+  employee_code:string
+  full_name:string
+  department_id:number|null
+  department_name:string|null
+  is_active:boolean
+  created_at:string|null
+}
+export type DeveloperEmployeeListResponse = {
+  total:number
+  page:number
+  page_size:number
+  pages:number
+  employees:DeveloperEmployeeRow[]
+}
+export type DeveloperEmployeeDeletePreview = {
+  company_id:number
+  employee:{id:number;employee_code:string;full_name:string;department_name:string|null;is_active:boolean}
+  related_record_counts:Record<string,number>
+  enrollment_folder_exists:boolean
+}
+export type DeveloperEmployeeDeleteResult = {
+  message:string
+  company_id:number
+  employee:DeveloperEmployeeDeletePreview['employee']
+  deleted_related_records:Record<string,number>
+  biometric_files_removed:boolean
+  audit_recorded:boolean
+}
 
 export const developerApi = {
   saasOverview:(period:string='30d')=>developerRequest<DeveloperSaasOverview>(`/api/developer/saas-overview?period=${encodeURIComponent(period)}`),
@@ -1076,6 +1106,16 @@ export const developerApi = {
   updatePlan:(id:number,payload:Omit<SubscriptionPlan,'id'>)=>developerRequest<{message:string}>(`/api/developer/plans/${id}`,{method:'PATCH',body:JSON.stringify(payload)}),
   audit:()=>developerRequest<any[]>('/api/developer/audit?limit=200'),
   system:()=>developerRequest<any>('/api/developer/system'),
+  companyEmployees:(companyId:number,search='',page=1,pageSize=100)=>developerRequest<DeveloperEmployeeListResponse>(
+    `/api/developer/companies/${companyId}/employees?${new URLSearchParams({search,page:String(page),page_size:String(pageSize)}).toString()}`
+  ),
+  employeeDeletePreview:(companyId:number,employeeId:number)=>developerRequest<DeveloperEmployeeDeletePreview>(
+    `/api/developer/companies/${companyId}/employees/${employeeId}/permanent-delete-preview`
+  ),
+  permanentlyDeleteEmployee:(companyId:number,employeeId:number,payload:{confirm_employee_code:string;reason:string})=>developerRequest<DeveloperEmployeeDeleteResult>(
+    `/api/developer/companies/${companyId}/employees/${employeeId}/permanent-delete`,
+    {method:'POST',body:JSON.stringify(payload)}
+  ),
   testingEmployees:(companyId:number)=>developerRequest<Employee[]>(`/api/developer/companies/${companyId}/testing/employees`),
   testingPunches:(companyId:number,year:number,month:number)=>developerRequest<TestingPunch[]>(`/api/developer/companies/${companyId}/testing/punches?year=${year}&month=${month}`),
   createTestingPunch:(companyId:number,payload:{employee_id:number;event_type:'IN'|'OUT';occurred_at:string})=>developerRequest<TestingPunch>(`/api/developer/companies/${companyId}/testing/punches`,{method:'POST',body:JSON.stringify(payload)}),
