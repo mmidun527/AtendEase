@@ -1346,6 +1346,6 @@ button,a,input,select,textarea{touch-action:manipulation}
   .terminal-video{max-height:43dvh;min-height:190px}
   .terminal-camera,.terminal-result-panel{padding:12px}
 }
-@media(display-mode:standalone){
+@media (display-mode: standalone){
   .terminal-app-shell .main-content{padding-top:env(safe-area-inset-top)}
 }
