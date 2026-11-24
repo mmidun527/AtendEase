@@ -57,6 +57,14 @@ def find_duplicate_codes(connection, limit: int = 100) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def assert_no_duplicate_codes(connection, limit: int = 100) -> list[dict[str, Any]]:
+    """Raise with a row-level summary instead of changing duplicate employee IDs."""
+    duplicates = find_duplicate_codes(connection, limit=limit)
+    if duplicates:
+        raise DuplicateEmployeeCodesError(duplicates)
+    return duplicates
+
+
 def _normalise_definition(value: str | None) -> str:
     return re.sub(r"\s+", " ", (value or "").strip()).lower()
 
@@ -128,9 +136,7 @@ def migrate(connection, apply: bool = False) -> dict[str, Any]:
         )
 
     schema = connection.execute(text("SELECT current_schema()")).scalar_one()
-    duplicates = find_duplicate_codes(connection)
-    if duplicates:
-        raise DuplicateEmployeeCodesError(duplicates)
+    duplicates = assert_no_duplicate_codes(connection)
 
     indexes = _postgres_indexes(connection, schema)
     constraints = _postgres_constraints(connection, schema)
