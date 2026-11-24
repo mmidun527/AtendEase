@@ -1,0 +1,80 @@
+/* AtendEase application-shell service worker.
+ * Only same-origin app navigation and versioned static JS/CSS/font assets are cached.
+ * API, authentication, employee data, images, and biometric material are never cached.
+ */
+const CACHE_PREFIX = 'attendease-shell-'
+const CACHE_NAME = CACHE_PREFIX + 'v1'
+const APP_SHELL = [
+  '/',
+  '/index.html',
+  '/manifest.webmanifest',
+  '/offline.html',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/icon-maskable-512.png',
+]
+
+self.addEventListener('install', event => {
+  event.waitUntil(
+    caches.open(CACHE_NAME)
+      .then(cache => cache.addAll(APP_SHELL))
+      .then(() => self.skipWaiting())
+  )
+})
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(
+        keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
+          .map(key => caches.delete(key))
+      ))
+      .then(() => self.clients.claim())
+  )
+})
+
+function isCacheableStaticAsset(url, request) {
+  if (url.origin !== self.location.origin) return false
+  if (request.method !== 'GET') return false
+  if (url.pathname.startsWith('/api/')) return false
+  if (request.headers.has('authorization')) return false
+  if (!url.pathname.startsWith('/assets/')) return false
+  return /\.(?:m?js|css|woff2?|ttf|otf)$/i.test(url.pathname)
+}
+
+self.addEventListener('fetch', event => {
+  const request = event.request
+  if (request.method !== 'GET') return
+
+  const url = new URL(request.url)
+  if (url.origin !== self.location.origin) return
+  if (url.pathname.startsWith('/api/')) return
+
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request).catch(async () => {
+        const cachedOffline = await caches.match('/offline.html')
+        return cachedOffline || new Response(
+          '<!doctype html><title>AtendEase unavailable</title><h1>AtendEase is unavailable offline</h1><p>Reconnect to the internet to use attendance.</p>',
+          { headers: { 'Content-Type': 'text/html; charset=utf-8' }, status: 503 }
+        )
+      })
+    )
+    return
+  }
+
+  if (!isCacheableStaticAsset(url, request)) return
+
+  event.respondWith(
+    caches.open(CACHE_NAME).then(async cache => {
+      const cached = await cache.match(request)
+      if (cached) return cached
+      const response = await fetch(request)
+      const contentType = response.headers.get('content-type') || ''
+      if (response.ok && /(?:javascript|ecmascript|text\/css|font\/)/i.test(contentType)) {
+        await cache.put(request, response.clone())
+      }
+      return response
+    })
+  )
+})
