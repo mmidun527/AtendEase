@@ -667,7 +667,7 @@ def employee_to_read(employee: models.Employee, db: Session) -> EmployeeRead:
 
 @app.get("/api/employees/stats")
 def employee_statistics(db: Session = Depends(get_db), admin=Depends(require_admin)):
-    employees = db.query(models.Employee).all()
+    employees = db.query(models.Employee).filter(models.Employee.company_id == admin.company_id).all()
     employee_ids = [employee.id for employee in employees]
     template_ids = {
         row[0] for row in db.query(models.FaceTemplate.employee_id).filter(
@@ -701,7 +701,7 @@ def list_employees(
     if face_enrollment_status not in {"all", "complete", "needs_attention", "not_enrolled"}:
         raise HTTPException(status_code=422, detail="Invalid face enrollment filter")
 
-    query = db.query(models.Employee)
+    query = db.query(models.Employee).filter(models.Employee.company_id == admin.company_id)
     if employment_status == "active":
         query = query.filter(models.Employee.is_active.is_(True))
     elif employment_status == "inactive":
@@ -735,24 +735,30 @@ def list_employees(
 
 @app.post("/api/employees", response_model=EmployeeRead, status_code=201)
 def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admin=Depends(require_admin)):
+    company_id = int(admin.company_id)
     code = payload.employee_code.strip().upper()
     name = payload.full_name.strip()
     if not code or not name:
         raise HTTPException(status_code=422, detail="Employee ID and name are required")
 
-    company = db.get(models.Company, admin.company_id)
-    employee_count = db.query(models.Employee).filter(models.Employee.company_id == admin.company_id).count()
+    company = db.query(models.Company).filter(models.Company.id == company_id).first()
+    employee_count = db.query(models.Employee).filter(
+        models.Employee.company_id == company_id
+    ).count()
     if company and employee_count >= company.max_employees:
         raise HTTPException(status_code=403, detail=f"Employee limit reached for your subscription ({company.max_employees}). Contact AttendEase support to upgrade.")
-    if db.query(models.Employee).filter(
-        models.Employee.employee_code == code
-    ).first():
-        raise HTTPException(status_code=409, detail="Employee ID already exists")
+
+    duplicate = db.query(models.Employee.id).filter(
+        models.Employee.company_id == company_id,
+        models.Employee.employee_code == code,
+    ).first()
+    if duplicate:
+        raise HTTPException(status_code=409, detail="Employee ID already exists in this company.")
 
     if payload.department_id is not None:
         department = db.query(models.Department).filter(
             models.Department.id == payload.department_id,
-            models.Department.company_id == admin.company_id,
+            models.Department.company_id == company_id,
             models.Department.is_active.is_(True),
         ).first()
         if department is None:
@@ -762,19 +768,39 @@ def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admi
         employee_code=code,
         full_name=name,
         department_id=payload.department_id,
-        company_id=admin.company_id,
+        company_id=company_id,
     )
-    db.add(employee)
-    db.flush()
-    ensure_initial_assignment(
-        db, employee, actor=admin.username,
-        reason="Initial department assignment on employee creation",
-        effective_from=india_business_date(),
-    )
-    _audit(db, admin.username, "employee.created", "employee", str(employee.id),
-           "Employee record created", {"employee_code": code, "full_name": name,
-           "department_id": payload.department_id})
-    db.commit()
+    try:
+        db.add(employee)
+        db.flush()
+        ensure_initial_assignment(
+            db, employee, actor=admin.username,
+            reason="Initial department assignment on employee creation",
+            effective_from=india_business_date(),
+        )
+        _audit(db, admin.username, "employee.created", "employee", str(employee.id),
+               "Employee record created", {"employee_code": code, "full_name": name,
+               "department_id": payload.department_id})
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        duplicate_after_conflict = db.query(models.Employee.id).filter(
+            models.Employee.company_id == company_id,
+            models.Employee.employee_code == code,
+        ).first()
+        if duplicate_after_conflict:
+            raise HTTPException(
+                status_code=409,
+                detail="Employee ID already exists in this company.",
+            ) from exc
+        raise HTTPException(
+            status_code=409,
+            detail="Employee could not be created because a related record conflicts. Please refresh and try again.",
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+
     db.refresh(employee)
     return employee_to_read(employee, db)
 
@@ -827,19 +853,24 @@ def _employee_import_rows(content: bytes, filename: str) -> list[tuple[int, dict
     return parsed
 
 
-def _preview_employee_import(content: bytes, filename: str, db: Session) -> dict:
+def _preview_employee_import(content: bytes, filename: str, db: Session, company_id: int) -> dict:
     parsed = _employee_import_rows(content, filename)
     existing_codes = {
         str(code).strip().upper()
-        for (code,) in db.query(models.Employee.employee_code).all()
+        for (code,) in db.query(models.Employee.employee_code).filter(
+            models.Employee.company_id == company_id
+        ).all()
     }
     existing_names = {
         str(name).strip().casefold()
-        for (name,) in db.query(models.Employee.full_name).all()
+        for (name,) in db.query(models.Employee.full_name).filter(
+            models.Employee.company_id == company_id
+        ).all()
     }
     departments = {
         department.name.strip().casefold(): department.id
         for department in db.query(models.Department).filter(
+            models.Department.company_id == company_id,
             models.Department.is_active.is_(True)
         ).all()
     }
@@ -912,7 +943,7 @@ def export_employees(
 ):
     if format not in {"csv", "xlsx"}:
         raise HTTPException(status_code=422, detail="Export format must be csv or xlsx")
-    query = db.query(models.Employee)
+    query = db.query(models.Employee).filter(models.Employee.company_id == admin.company_id)
     if not include_inactive:
         query = query.filter(models.Employee.is_active.is_(True))
     employees = query.order_by(models.Employee.employee_code).all()
@@ -970,7 +1001,7 @@ async def preview_employee_import(
     await file.close()
     if not content or len(content) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Employee import file must be between 1 byte and 10 MB")
-    return _preview_employee_import(content, file.filename or "", db)
+    return _preview_employee_import(content, file.filename or "", db, admin.company_id)
 
 
 @app.post("/api/employees/import")
@@ -982,10 +1013,10 @@ async def import_employees(
     await file.close()
     if not content or len(content) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Employee import file must be between 1 byte and 10 MB")
-    preview = _preview_employee_import(content, file.filename or "", db)
+    preview = _preview_employee_import(content, file.filename or "", db, admin.company_id)
     accepted = [row for row in preview["rows"] if row["valid"]]
     company = db.get(models.Company, admin.company_id)
-    current_count = db.query(models.Employee).count()
+    current_count = db.query(models.Employee).filter(models.Employee.company_id == admin.company_id).count()
     capacity = max(0, (company.max_employees - current_count)) if company else len(accepted)
     imported = []
     failed = [
@@ -1004,6 +1035,7 @@ async def import_employees(
             employee_code=row["employee_code"],
             full_name=row["full_name"],
             department_id=row["department_id"],
+            company_id=admin.company_id,
         )
         try:
             with db.begin_nested():
@@ -1020,9 +1052,18 @@ async def import_employees(
                 "status": "imported", "message": "Employee imported",
             })
         except IntegrityError:
+            existing_code = db.query(models.Employee.id).filter(
+                models.Employee.company_id == admin.company_id,
+                models.Employee.employee_code == row["employee_code"],
+            ).first()
             failed.append({
                 "row_number": row["row_number"], "employee_code": row["employee_code"],
-                "status": "failed", "message": "Employee ID conflicts with an existing record",
+                "status": "failed",
+                "message": (
+                    "Employee ID already exists in this company."
+                    if existing_code
+                    else "Employee could not be imported because a related record conflicts."
+                ),
             })
     if imported:
         _audit(
@@ -1054,7 +1095,8 @@ def employee_profile(
     # SELECT, which would bypass the company's loader criteria after a tenant
     # context switch in a reused session.
     employee = db.query(models.Employee).filter(
-        models.Employee.id == employee_id
+        models.Employee.id == employee_id,
+        models.Employee.company_id == admin.company_id,
     ).first()
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
@@ -1185,7 +1227,10 @@ async def upload_face_enrollment_images(
     YuNet/SFace embedding generation. This endpoint does not yet recognize
     faces or create templates.
     """
-    employee = db.get(models.Employee, employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == employee_id,
+        models.Employee.company_id == admin.company_id,
+    ).first()
     if employee is None or not employee.is_active:
         raise HTTPException(status_code=404, detail="Active employee not found")
 
@@ -1302,7 +1347,10 @@ async def upload_face_enrollment_images(
 
 @app.post("/api/employees/{employee_id}/face-template", status_code=201)
 def create_face_template(employee_id: int, db: Session = Depends(get_db), admin=Depends(require_admin)):
-    employee = db.get(models.Employee, employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == employee_id,
+        models.Employee.company_id == admin.company_id,
+    ).first()
     if employee is None or not employee.is_active:
         raise HTTPException(status_code=404, detail="Active employee not found")
     try:
@@ -1370,7 +1418,10 @@ async def detect_face_presence(image: UploadFile = File(...), user=Depends(get_c
 
 @app.delete("/api/employees/{employee_id}/face-enrollment", status_code=200)
 def delete_face_enrollment_images(employee_id: int, db: Session = Depends(get_db), admin=Depends(require_admin)):
-    employee = db.get(models.Employee, employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == employee_id,
+        models.Employee.company_id == admin.company_id,
+    ).first()
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
 
@@ -1391,7 +1442,10 @@ def delete_face_enrollment_images(employee_id: int, db: Session = Depends(get_db
 
 @app.get("/api/attendance/status/{employee_id}")
 def attendance_status(employee_id: int, db: Session = Depends(get_db), user=Depends(get_current_admin)):
-    employee = db.get(models.Employee, employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == employee_id,
+        models.Employee.company_id == user.company_id,
+    ).first()
     if employee is None or not employee.is_active:
         raise HTTPException(status_code=404, detail="Active employee not found")
     last = db.query(models.PunchEvent).filter(
@@ -2653,7 +2707,10 @@ def resolve_pending_attendance_punch(
     session = db.query(models.AttendanceSession).filter(
         models.AttendanceSession.id == pending.session_id
     ).with_for_update().first()
-    employee = db.get(models.Employee, pending.employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == pending.employee_id,
+        models.Employee.company_id == user.company_id,
+    ).first()
     in_event = db.get(models.PunchEvent, session.in_event_id) if session else None
     if session is None or employee is None or in_event is None or session.status != "stale_pending_review":
         raise HTTPException(status_code=409, detail="The stale session associated with this pending punch is no longer available.")
@@ -2767,7 +2824,10 @@ def list_stale_attendance_sessions(db: Session = Depends(get_db), user=Depends(r
     from .session_service import get_or_reconcile_session, session_age_hours
     now = now_ist_naive()
     settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
-    employees = db.query(models.Employee).filter(models.Employee.is_active.is_(True)).all()
+    employees = db.query(models.Employee).filter(
+        models.Employee.company_id == user.company_id,
+        models.Employee.is_active.is_(True),
+    ).all()
     for employee in employees:
         get_or_reconcile_session(db, employee, settings, now)
     db.commit()
@@ -2812,7 +2872,10 @@ def resolve_stale_attendance_session(
     ).with_for_update().first()
     if session is None or session.status != "stale_pending_review":
         raise HTTPException(status_code=404, detail="Stale attendance session not found.")
-    employee = db.get(models.Employee, session.employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == session.employee_id,
+        models.Employee.company_id == user.company_id,
+    ).first()
     in_event = db.get(models.PunchEvent, session.in_event_id)
     if employee is None or in_event is None:
         raise HTTPException(status_code=409, detail="Session records are incomplete. Contact support.")
@@ -2902,7 +2965,10 @@ def correct_attendance_event(
            reason, {"before": old, "after": {"event_type": event.event_type,
                                             "occurred_at": event.occurred_at.isoformat(sep=" ")}})
     db.commit()
-    employee = db.get(models.Employee, event.employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == event.employee_id,
+        models.Employee.company_id == user.company_id,
+    ).first()
     if employee:
         settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
         from .session_service import get_or_reconcile_session

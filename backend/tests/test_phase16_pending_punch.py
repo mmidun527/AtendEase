@@ -100,8 +100,12 @@ def resolve_pending(db, pending_id, action, reason, previous_out_at=None):
         previous_out_at=previous_out_at,
         reason=reason,
     )
+    pending = db.query(models.PendingAttendancePunch).filter(
+        models.PendingAttendancePunch.id == pending_id
+    ).first()
     return api_main.resolve_pending_attendance_punch(
-        pending_id, payload, db, SimpleNamespace(username="admin16")
+        pending_id, payload, db,
+        SimpleNamespace(username="admin16", company_id=pending.company_id),
     )
 
 

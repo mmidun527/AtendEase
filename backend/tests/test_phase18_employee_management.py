@@ -140,7 +140,7 @@ def test_employee_statistics_filters_and_face_readiness_are_tenant_scoped():
 
 def test_employee_import_preview_rejects_duplicate_ids_unknown_departments_and_missing_fields():
     db = make_db()
-    add_company(db)
+    company = add_company(db)
     db.add(models.Department(name="Production"))
     db.add(models.Employee(
         employee_code="E18-001", full_name="Existing Employee"
@@ -157,7 +157,7 @@ def test_employee_import_preview_rejects_duplicate_ids_unknown_departments_and_m
     ).encode("utf-8")
 
     preview = api_main._preview_employee_import(
-        content, "employees.csv", db
+        content, "employees.csv", db, company.id
     )
 
     assert preview["total_rows"] == 5
