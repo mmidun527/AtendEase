@@ -61,8 +61,11 @@ class Department(TenantMixin, Base):
 
 class Employee(TenantMixin, Base):
     __tablename__ = "employees"
+    __table_args__ = (
+        UniqueConstraint("company_id", "employee_code", name="uq_employee_company_code"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    employee_code: Mapped[str] = mapped_column(String(40), unique=True, nullable=False, index=True)
+    employee_code: Mapped[str] = mapped_column(String(40), nullable=False)
     full_name: Mapped[str] = mapped_column(String(160), nullable=False)
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
