@@ -34,7 +34,8 @@ test('service worker never intercepts or caches API requests', () => {
 test('service worker runtime cache is restricted to bundled code, styles and fonts', () => {
   assert.ok(serviceWorker.includes("url.pathname.startsWith('/assets/')"))
   assert.ok(serviceWorker.includes("return /\\.(?:m?js|css|woff2?|ttf|otf)$/i.test(url.pathname)"))
-  assert.ok(serviceWorker.includes("text\\\\/css"))
+  assert.ok(serviceWorker.includes("contentType"))
+  assert.ok(serviceWorker.includes("cache.put(request, response.clone())"))
   assert.ok(serviceWorker.includes("font\\\\/"))
   assert.doesNotMatch(serviceWorker, /url\.pathname\.startsWith\('\/uploads\/'\)/)
 })
