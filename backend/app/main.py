@@ -1227,7 +1227,10 @@ async def upload_face_enrollment_images(
     YuNet/SFace embedding generation. This endpoint does not yet recognize
     faces or create templates.
     """
-    employee = db.get(models.Employee, employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == employee_id,
+        models.Employee.company_id == admin.company_id,
+    ).first()
     if employee is None or not employee.is_active:
         raise HTTPException(status_code=404, detail="Active employee not found")
 
@@ -1344,7 +1347,10 @@ async def upload_face_enrollment_images(
 
 @app.post("/api/employees/{employee_id}/face-template", status_code=201)
 def create_face_template(employee_id: int, db: Session = Depends(get_db), admin=Depends(require_admin)):
-    employee = db.get(models.Employee, employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == employee_id,
+        models.Employee.company_id == admin.company_id,
+    ).first()
     if employee is None or not employee.is_active:
         raise HTTPException(status_code=404, detail="Active employee not found")
     try:
@@ -1412,7 +1418,10 @@ async def detect_face_presence(image: UploadFile = File(...), user=Depends(get_c
 
 @app.delete("/api/employees/{employee_id}/face-enrollment", status_code=200)
 def delete_face_enrollment_images(employee_id: int, db: Session = Depends(get_db), admin=Depends(require_admin)):
-    employee = db.get(models.Employee, employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == employee_id,
+        models.Employee.company_id == admin.company_id,
+    ).first()
     if employee is None:
         raise HTTPException(status_code=404, detail="Employee not found")
 
@@ -1433,7 +1442,10 @@ def delete_face_enrollment_images(employee_id: int, db: Session = Depends(get_db
 
 @app.get("/api/attendance/status/{employee_id}")
 def attendance_status(employee_id: int, db: Session = Depends(get_db), user=Depends(get_current_admin)):
-    employee = db.get(models.Employee, employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == employee_id,
+        models.Employee.company_id == user.company_id,
+    ).first()
     if employee is None or not employee.is_active:
         raise HTTPException(status_code=404, detail="Active employee not found")
     last = db.query(models.PunchEvent).filter(
@@ -2695,7 +2707,10 @@ def resolve_pending_attendance_punch(
     session = db.query(models.AttendanceSession).filter(
         models.AttendanceSession.id == pending.session_id
     ).with_for_update().first()
-    employee = db.get(models.Employee, pending.employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == pending.employee_id,
+        models.Employee.company_id == user.company_id,
+    ).first()
     in_event = db.get(models.PunchEvent, session.in_event_id) if session else None
     if session is None or employee is None or in_event is None or session.status != "stale_pending_review":
         raise HTTPException(status_code=409, detail="The stale session associated with this pending punch is no longer available.")
@@ -2809,7 +2824,10 @@ def list_stale_attendance_sessions(db: Session = Depends(get_db), user=Depends(r
     from .session_service import get_or_reconcile_session, session_age_hours
     now = now_ist_naive()
     settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
-    employees = db.query(models.Employee).filter(models.Employee.is_active.is_(True)).all()
+    employees = db.query(models.Employee).filter(
+        models.Employee.company_id == user.company_id,
+        models.Employee.is_active.is_(True),
+    ).all()
     for employee in employees:
         get_or_reconcile_session(db, employee, settings, now)
     db.commit()
@@ -2854,7 +2872,10 @@ def resolve_stale_attendance_session(
     ).with_for_update().first()
     if session is None or session.status != "stale_pending_review":
         raise HTTPException(status_code=404, detail="Stale attendance session not found.")
-    employee = db.get(models.Employee, session.employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == session.employee_id,
+        models.Employee.company_id == user.company_id,
+    ).first()
     in_event = db.get(models.PunchEvent, session.in_event_id)
     if employee is None or in_event is None:
         raise HTTPException(status_code=409, detail="Session records are incomplete. Contact support.")
@@ -2944,7 +2965,10 @@ def correct_attendance_event(
            reason, {"before": old, "after": {"event_type": event.event_type,
                                             "occurred_at": event.occurred_at.isoformat(sep=" ")}})
     db.commit()
-    employee = db.get(models.Employee, event.employee_id)
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == event.employee_id,
+        models.Employee.company_id == user.company_id,
+    ).first()
     if employee:
         settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
         from .session_service import get_or_reconcile_session
