@@ -31,14 +31,30 @@ test('service worker never intercepts or caches API requests', () => {
   assert.match(serviceWorker, /if \(url\.origin !== self\.location\.origin\) return false/)
 })
 
-test('service worker only runtime-caches versioned script, style and font assets', () => {
-  assert.match(serviceWorker, /url\.pathname\.startsWith\('\/assets\/'\)/)
-  assert.match(serviceWorker, /\\\.\(\?:m\?js\|css\|woff2\?\|ttf\|otf\)\$/)
+test('service worker runtime cache is restricted to bundled code, styles and fonts', () => {
+  assert.ok(serviceWorker.includes("url.pathname.startsWith('/assets/')"))
+  assert.ok(serviceWorker.includes("return /\\.(?:m?js|css|woff2?|ttf|otf)$/i.test(url.pathname)"))
+  assert.match(serviceWorker, /text\\\/css|font\\\//)
   assert.doesNotMatch(serviceWorker, /url\.pathname\.startsWith\('\/uploads\/'\)/)
 })
 
-test('offline navigation shows an unavailable message instead of using stale attendance data', () => {
+test('offline navigation shows an unavailable message instead of stale attendance data', () => {
   assert.match(serviceWorker, /fetch\(request\)\.catch\(async \(\) =>/)
   assert.match(serviceWorker, /caches\.match\('\/offline\.html'\)/)
   assert.match(serviceWorker, /AtendEase is unavailable offline/)
+})
+
+test('PWA icon PNGs use the required Android dimensions', async () => {
+  const icon192 = await readFile(new URL('../public/icons/icon-192.png', import.meta.url))
+  const icon512 = await readFile(new URL('../public/icons/icon-512.png', import.meta.url))
+  const maskable512 = await readFile(new URL('../public/icons/icon-maskable-512.png', import.meta.url))
+  for (const icon of [icon192, icon512, maskable512]) {
+    assert.equal(icon.subarray(1, 4).toString(), 'PNG')
+  }
+  assert.equal(icon192.readUInt32BE(16), 192)
+  assert.equal(icon192.readUInt32BE(20), 192)
+  assert.equal(icon512.readUInt32BE(16), 512)
+  assert.equal(icon512.readUInt32BE(20), 512)
+  assert.equal(maskable512.readUInt32BE(16), 512)
+  assert.equal(maskable512.readUInt32BE(20), 512)
 })
