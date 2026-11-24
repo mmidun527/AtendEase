@@ -63,6 +63,14 @@ self.addEventListener('fetch', event => {
     return
   }
 
+  // Manifest and generated home-screen icons are pre-cached as install assets.
+  if (['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png', '/offline.html'].includes(url.pathname)) {
+    event.respondWith(
+      caches.match(request).then(cached => cached || fetch(request))
+    )
+    return
+  }
+
   if (!isCacheableStaticAsset(url, request)) return
 
   event.respondWith(
