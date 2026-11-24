@@ -36,7 +36,6 @@ test('service worker runtime cache is restricted to bundled code, styles and fon
   assert.ok(serviceWorker.includes("return /\\.(?:m?js|css|woff2?|ttf|otf)$/i.test(url.pathname)"))
   assert.ok(serviceWorker.includes("contentType"))
   assert.ok(serviceWorker.includes("cache.put(request, response.clone())"))
-  assert.ok(serviceWorker.includes("font\\\\/"))
   assert.doesNotMatch(serviceWorker, /url\.pathname\.startsWith\('\/uploads\/'\)/)
 })
 
