@@ -157,7 +157,7 @@ def test_employee_import_preview_rejects_duplicate_ids_unknown_departments_and_m
     ).encode("utf-8")
 
     preview = api_main._preview_employee_import(
-        content, "employees.csv", db
+        content, "employees.csv", db, company.id
     )
 
     assert preview["total_rows"] == 5
