@@ -190,6 +190,7 @@ def test_employee_model_has_company_composite_uniqueness_and_preserves_relations
     ).one()
     assert saved_punch.id == punch.id
     assert saved_department.name == "Production"
+    db.info["company_id"] = company_b.id
     assert db.query(models.Employee).filter(
         models.Employee.company_id == company_b.id
     ).count() == 1
