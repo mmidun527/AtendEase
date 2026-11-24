@@ -2264,6 +2264,14 @@ class TestingPunchBulkPayload(BaseModel):
     rows: list[dict] = Field(min_length=1, max_length=500)
 
 
+class DeveloperEmployeePermanentDeletePayload(BaseModel):
+    confirm_employee_code: str = Field(min_length=1, max_length=40)
+    reason: str = Field(
+        default="Developer permanent deletion for employee-ID reuse/testing.",
+        max_length=500,
+    )
+
+
 @app.post("/api/auth/register", status_code=201)
 def register_account(payload: RegistrationPayload, db: Session = Depends(get_db), credentials=Depends(__import__("app.auth_service", fromlist=["bearer"]).bearer)):
     """Create a new company workspace and its first Admin, or add a user to the signed-in Admin's company."""
@@ -3347,6 +3355,234 @@ def developer_testing_employees(company_id: int, developer=Depends(_require_deve
     try:
         employees = db.query(models.Employee).filter(models.Employee.is_active.is_(True)).order_by(models.Employee.employee_code).all()
         return [employee_to_read(employee, db).model_dump() for employee in employees]
+    finally:
+        _developer_test_restore_scope(db, previous)
+
+
+@app.get("/api/developer/companies/{company_id}/employees")
+def developer_employee_directory(
+    company_id: int,
+    search: str = "",
+    page: int = 1,
+    page_size: int = 50,
+    developer=Depends(_require_developer),
+    db: Session = Depends(get_db),
+):
+    """List active and inactive employees for Developer-only permanent cleanup."""
+    if page < 1 or page_size < 1 or page_size > 200:
+        raise HTTPException(status_code=422, detail="Page must be positive and page size must be between 1 and 200.")
+
+    company, previous = _developer_test_company(db, company_id, developer)
+    try:
+        query = db.query(models.Employee, models.Department.name.label("department_name")).outerjoin(
+            models.Department,
+            (models.Department.id == models.Employee.department_id)
+            & (models.Department.company_id == company_id),
+        ).filter(models.Employee.company_id == company_id)
+
+        term = search.strip()
+        if term:
+            pattern = f"%{term}%"
+            query = query.filter(
+                (models.Employee.employee_code.ilike(pattern))
+                | (models.Employee.full_name.ilike(pattern))
+                | (models.Department.name.ilike(pattern))
+            )
+
+        total = query.count()
+        rows = query.order_by(
+            models.Employee.employee_code.asc(),
+            models.Employee.id.asc(),
+        ).offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "pages": (total + page_size - 1) // page_size,
+            "employees": [
+                {
+                    "id": employee.id,
+                    "employee_code": employee.employee_code,
+                    "full_name": employee.full_name,
+                    "department_id": employee.department_id,
+                    "department_name": department_name,
+                    "is_active": employee.is_active,
+                    "created_at": employee.created_at.isoformat() if employee.created_at else None,
+                }
+                for employee, department_name in rows
+            ],
+        }
+    finally:
+        _developer_test_restore_scope(db, previous)
+
+
+def _employee_deletion_record_counts(db: Session, employee_id: int, company_id: int) -> dict[str, int]:
+    dependent_models = {
+        "department_assignments": models.EmployeeDepartmentAssignment,
+        "face_templates": models.FaceTemplate,
+        "face_enrollment_images": models.FaceEnrollmentImage,
+        "punch_events": models.PunchEvent,
+        "attendance_sessions": models.AttendanceSession,
+        "pending_attendance_punches": models.PendingAttendancePunch,
+        "daily_attendance": models.DailyAttendance,
+        "face_recognition_grants": models.FaceRecognitionGrant,
+    }
+    return {
+        name: db.query(model).filter(
+            model.employee_id == employee_id,
+            model.company_id == company_id,
+        ).count()
+        for name, model in dependent_models.items()
+    }
+
+
+@app.get("/api/developer/companies/{company_id}/employees/{employee_id}/permanent-delete-preview")
+def developer_employee_permanent_delete_preview(
+    company_id: int,
+    employee_id: int,
+    developer=Depends(_require_developer),
+    db: Session = Depends(get_db),
+):
+    """Show exactly which employee-owned records will be removed."""
+    company, previous = _developer_test_company(db, company_id, developer)
+    try:
+        employee = db.query(models.Employee).filter(
+            models.Employee.id == employee_id,
+            models.Employee.company_id == company_id,
+        ).first()
+        if employee is None:
+            raise HTTPException(status_code=404, detail="Employee not found in the selected company.")
+        return {
+            "company_id": company_id,
+            "employee": {
+                "id": employee.id,
+                "employee_code": employee.employee_code,
+                "full_name": employee.full_name,
+                "department_name": employee.department.name if employee.department else None,
+                "is_active": employee.is_active,
+            },
+            "related_record_counts": _employee_deletion_record_counts(db, employee_id, company_id),
+            "enrollment_folder_exists": (ENROLLMENT_DIR / str(employee_id)).is_dir(),
+        }
+    finally:
+        _developer_test_restore_scope(db, previous)
+
+
+@app.post("/api/developer/companies/{company_id}/employees/{employee_id}/permanent-delete")
+def developer_permanently_delete_employee(
+    company_id: int,
+    employee_id: int,
+    payload: DeveloperEmployeePermanentDeletePayload,
+    developer=Depends(_require_developer),
+    db: Session = Depends(get_db),
+):
+    """Permanently remove one company employee and all employee-owned records."""
+    company, previous = _developer_test_company(db, company_id, developer)
+    try:
+        employee = db.query(models.Employee).filter(
+            models.Employee.id == employee_id,
+            models.Employee.company_id == company_id,
+        ).with_for_update().first()
+        if employee is None:
+            raise HTTPException(status_code=404, detail="Employee not found in the selected company.")
+
+        expected_code = employee.employee_code.strip().upper()
+        supplied_code = payload.confirm_employee_code.strip().upper()
+        if supplied_code != expected_code:
+            raise HTTPException(
+                status_code=422,
+                detail="Confirmation failed. Enter the employee code exactly as shown.",
+            )
+
+        employee_snapshot = {
+            "employee_id": employee.id,
+            "employee_code": employee.employee_code,
+            "full_name": employee.full_name,
+            "department_id": employee.department_id,
+            "department_name": employee.department.name if employee.department else None,
+            "is_active": employee.is_active,
+        }
+
+        deleted_counts = _employee_deletion_record_counts(db, employee_id, company_id)
+
+        enrollment_root = ENROLLMENT_DIR.resolve()
+        employee_enrollment_dir = (enrollment_root / str(employee_id)).resolve()
+        remove_enrollment_dir = (
+            employee_enrollment_dir != enrollment_root
+            and employee_enrollment_dir.is_relative_to(enrollment_root)
+        )
+
+        reason = payload.reason.strip() or "Developer permanent deletion for employee-ID reuse/testing."
+
+        # Remove child rows before parents. Pending punches reference attendance
+        # sessions, while sessions and punches both reference the employee.
+        deletion_order = [
+            models.PendingAttendancePunch,
+            models.AttendanceSession,
+            models.FaceRecognitionGrant,
+            models.FaceTemplate,
+            models.FaceEnrollmentImage,
+            models.DailyAttendance,
+            models.EmployeeDepartmentAssignment,
+            models.PunchEvent,
+        ]
+        for model in deletion_order:
+            db.query(model).filter(
+                model.employee_id == employee_id,
+                model.company_id == company_id,
+            ).delete(synchronize_session=False)
+
+        _dev_audit(
+            db,
+            developer["sub"],
+            "developer.employee_permanently_deleted",
+            "employee",
+            str(employee_id),
+            {
+                "company_id": company_id,
+                "employee": employee_snapshot,
+                "reason": reason,
+                "deleted_related_records": deleted_counts,
+            },
+        )
+        db.delete(employee)
+        db.commit()
+
+        biometric_files_removed = True
+        if remove_enrollment_dir and employee_enrollment_dir.exists():
+            try:
+                import shutil
+                shutil.rmtree(employee_enrollment_dir)
+            except OSError:
+                biometric_files_removed = False
+                logger.exception(
+                    "Developer deleted employee %s but could not remove enrollment files at %s",
+                    employee_id,
+                    employee_enrollment_dir,
+                )
+
+        return {
+            "message": "Employee permanently deleted. Its employee code can now be reused in this company.",
+            "company_id": company_id,
+            "employee": employee_snapshot,
+            "deleted_related_records": deleted_counts,
+            "biometric_files_removed": biometric_files_removed,
+            "audit_recorded": True,
+        }
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        logger.exception(
+            "Developer permanent employee deletion failed for company %s employee %s",
+            company_id,
+            employee_id,
+        )
+        raise HTTPException(
+            status_code=409,
+            detail="Employee could not be permanently deleted. No database changes were committed.",
+        ) from exc
     finally:
         _developer_test_restore_scope(db, previous)
 

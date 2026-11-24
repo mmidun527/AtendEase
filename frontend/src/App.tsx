@@ -1465,6 +1465,19 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [companyConfirm,setCompanyConfirm]=useState<DeveloperCompany|null>(null)
   const [suspensionReason,setSuspensionReason]=useState('')
   const [savingCompany,setSavingCompany]=useState(false)
+  const [employeeCompanyId,setEmployeeCompanyId]=useState('')
+  const [employeeDirectorySearch,setEmployeeDirectorySearch]=useState('')
+  const [employeeDirectoryRows,setEmployeeDirectoryRows]=useState<import('./api').DeveloperEmployeeRow[]>([])
+  const [employeeDirectoryPage,setEmployeeDirectoryPage]=useState(1)
+  const [employeeDirectoryPages,setEmployeeDirectoryPages]=useState(1)
+  const [employeeDirectoryTotal,setEmployeeDirectoryTotal]=useState(0)
+  const [loadingEmployees,setLoadingEmployees]=useState(false)
+  const [employeeDeleteTarget,setEmployeeDeleteTarget]=useState<import('./api').DeveloperEmployeeRow|null>(null)
+  const [employeeDeletePreview,setEmployeeDeletePreview]=useState<import('./api').DeveloperEmployeeDeletePreview|null>(null)
+  const [loadingEmployeePreview,setLoadingEmployeePreview]=useState(false)
+  const [employeeDeleteConfirmCode,setEmployeeDeleteConfirmCode]=useState('')
+  const [employeeDeleteReason,setEmployeeDeleteReason]=useState('Permanent deletion requested by Developer to release this employee code for reuse.')
+  const [savingEmployeeDelete,setSavingEmployeeDelete]=useState(false)
   const tabs:('Overview'|'Companies'|'Plans'|'Audit'|'System'|'Testing')[]=['Overview','Companies','Plans','Audit','System','Testing']
   async function loadAll(){
     setLoading(true);setError('')
@@ -1473,6 +1486,71 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   }
   useEffect(()=>{loadAll()},[])
   const companies=(data?.companies||[]).filter(c=>(c.company_name+' '+c.company_id).toLowerCase().includes(search.toLowerCase()))
+
+  async function loadCompanyEmployees(companyId=Number(employeeCompanyId),page=1,query=employeeDirectorySearch){
+    if(!companyId)return
+    setLoadingEmployees(true)
+    setError('')
+    try{
+      const result=await developerApi.companyEmployees(companyId,query.trim(),page,100)
+      setEmployeeDirectoryRows(result.employees)
+      setEmployeeDirectoryPage(result.page)
+      setEmployeeDirectoryPages(Math.max(1,result.pages))
+      setEmployeeDirectoryTotal(result.total)
+    }catch(e){
+      setError(e instanceof Error?e.message:'Could not load company employees')
+      setEmployeeDirectoryRows([])
+    }finally{setLoadingEmployees(false)}
+  }
+
+  async function openEmployeePermanentDelete(employee:import('./api').DeveloperEmployeeRow){
+    if(!employeeCompanyId)return
+    setEmployeeDeleteTarget(employee)
+    setEmployeeDeletePreview(null)
+    setEmployeeDeleteConfirmCode('')
+    setEmployeeDeleteReason('Permanent deletion requested by Developer to release this employee code for reuse.')
+    setLoadingEmployeePreview(true)
+    setError('')
+    try{
+      const preview=await developerApi.employeeDeletePreview(Number(employeeCompanyId),employee.id)
+      setEmployeeDeletePreview(preview)
+    }catch(e){
+      setError(e instanceof Error?e.message:'Could not preview employee deletion')
+      setEmployeeDeleteTarget(null)
+    }finally{setLoadingEmployeePreview(false)}
+  }
+
+  async function confirmPermanentEmployeeDelete(){
+    if(!employeeDeleteTarget || !employeeDeletePreview || savingEmployeeDelete)return
+    const expected=employeeDeleteTarget.employee_code.trim().toUpperCase()
+    if(employeeDeleteConfirmCode.trim().toUpperCase()!==expected){
+      setError('Enter the exact employee code to confirm permanent deletion.')
+      return
+    }
+    if(employeeDeleteReason.trim().length<5){
+      setError('Enter a deletion reason of at least 5 characters.')
+      return
+    }
+    setSavingEmployeeDelete(true)
+    setError('')
+    try{
+      const result=await developerApi.permanentlyDeleteEmployee(
+        Number(employeeCompanyId),
+        employeeDeleteTarget.id,
+        {confirm_employee_code:employeeDeleteConfirmCode.trim(),reason:employeeDeleteReason.trim()}
+      )
+      setEmployeeDeleteTarget(null)
+      setEmployeeDeletePreview(null)
+      setEmployeeDeleteConfirmCode('')
+      setNotice(result.message)
+      if(!result.biometric_files_removed){
+        setError('The employee record was deleted, but the private face-enrollment folder could not be removed. Check backend storage logs.')
+      }
+      await Promise.all([loadCompanyEmployees(Number(employeeCompanyId),employeeDirectoryPage),loadAll()])
+    }catch(e){
+      setError(e instanceof Error?e.message:'Could not permanently delete employee')
+    }finally{setSavingEmployeeDelete(false)}
+  }
   const bytes=(n:number)=>n<1048576?`${(n/1024).toFixed(1)} KB`:`${(n/1048576).toFixed(1)} MB`
   async function status(c:DeveloperCompany){
     setError('')
@@ -1554,6 +1632,52 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
         {[{label:'Companies',value:data?.company_count},{label:'Active companies',value:data?.active_company_count},{label:'Suspended',value:data?.suspended_company_count},{label:'Accounts',value:data?.account_count},{label:'Employees',value:data?.employee_count},{label:'Active employees',value:data?.active_employee_count},{label:'Punch events',value:data?.punch_event_count},{label:'Enrollment storage',value:bytes(data?.storage_bytes||0)}].map(x=><div className="dev-kpi" key={x.label}><span>{x.label}</span><strong>{x.value??'—'}</strong></div>)}
       </div><div className="dev-panel"><h2>Company usage</h2><p className="dev-muted">Cross-company totals. Biometric images and face templates are never displayed in the dashboard.</p><div className="dev-table"><table><thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Employees</th><th>Accounts</th><th>Punch events</th></tr></thead><tbody>{(data?.companies||[]).slice(0,10).map(c=><tr key={c.company_id}><td><strong>{c.company_name}</strong><small>ID {c.company_id}</small></td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td>{c.plan_name}</td><td>{c.active_employees}/{c.max_employees}</td><td>{c.accounts}</td><td>{c.punch_events}</td></tr>)}</tbody></table></div></div></>}
       {tab==='Companies'&&<div className="dev-panel"><h2>Company management</h2><p className="dev-muted">Rename workspaces, activate or suspend access, and assign subscription plans. Plan limits are enforced by the API.</p><input className="date-input dev-search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search company name or ID"/><div className="dev-table"><table><thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Subscription expiry</th><th>Actions</th></tr></thead><tbody>{companies.map(c=><tr key={c.company_id}><td><strong>{c.company_name}</strong><small>Created {c.created_at?new Date(c.created_at).toLocaleDateString():'—'}</small></td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td><select value={c.plan_id??''} onChange={e=>assignPlan(c,e.target.value)}><option value="">Custom</option>{plans.filter(p=>p.is_active).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></td><td>{c.active_employees}/{c.max_employees}</td><td>{c.admins}/{c.max_admins}</td><td>{c.storage_mb.toFixed(1)}/{c.storage_limit_mb} MB</td><td>{c.subscription_expires_at?new Date(c.subscription_expires_at).toLocaleDateString():'No expiry'}</td><td><div className="dev-actions"><button className="secondary-btn" onClick={()=>rename(c)}>Rename</button><button className="secondary-btn" onClick={()=>setExpiry(c)}>Set expiry</button><button className="small-btn" onClick={()=>status(c)}>{c.is_active?'Suspend':'Activate'}</button></div></td></tr>)}</tbody></table></div></div>}
+      {tab==='Companies'&&<div className="dev-panel dev-employee-cleanup-panel">
+        <h2>Permanent employee cleanup</h2>
+        <p className="dev-muted">Developer-only tool to permanently remove an employee and free their employee code for reuse. Choose a company to inspect its employees.</p>
+        <div className="dev-employee-cleanup-toolbar">
+          <label>Company workspace
+            <select className="date-input" value={employeeCompanyId} onChange={e=>{
+              const next=e.target.value
+              setEmployeeCompanyId(next)
+              setEmployeeDirectorySearch('')
+              setEmployeeDirectoryRows([])
+              setEmployeeDirectoryPage(1)
+              if(next)void loadCompanyEmployees(Number(next),1,'')
+            }}>
+              <option value="">Select company</option>
+              {(data?.companies||[]).map(company=><option key={company.company_id} value={company.company_id}>{company.company_name} · ID {company.company_id}</option>)}
+            </select>
+          </label>
+          <form onSubmit={e=>{e.preventDefault();void loadCompanyEmployees(Number(employeeCompanyId),1,employeeDirectorySearch)}} className="dev-employee-search">
+            <input className="date-input" value={employeeDirectorySearch} onChange={e=>setEmployeeDirectorySearch(e.target.value)} placeholder="Search employee ID or name"/>
+            <button className="secondary-btn" type="submit" disabled={!employeeCompanyId||loadingEmployees}><Search size={14}/> Search</button>
+          </form>
+          <button className="secondary-btn" onClick={()=>void loadCompanyEmployees(Number(employeeCompanyId),employeeDirectoryPage)} disabled={!employeeCompanyId||loadingEmployees}><RefreshCw size={14}/> Refresh</button>
+        </div>
+        {employeeCompanyId&&<div className="dev-employee-cleanup-meta"><span>{employeeDirectoryTotal} employees in selected company</span><span>Permanent deletion releases the employee code for reuse only in this company.</span></div>}
+        <div className="dev-table">
+          <table className="dev-employee-cleanup-table">
+            <thead><tr><th>Employee ID</th><th>Employee</th><th>Department</th><th>Status</th><th>Created</th><th>Action</th></tr></thead>
+            <tbody>
+              {employeeDirectoryRows.map(employee=><tr key={employee.id}>
+                <td><strong>{employee.employee_code}</strong></td>
+                <td>{employee.full_name}<small>Record #{employee.id}</small></td>
+                <td>{employee.department_name||'Unassigned'}</td>
+                <td><span className={`dev-pill ${employee.is_active?'':'off'}`}>{employee.is_active?'Active':'Inactive'}</span></td>
+                <td>{employee.created_at?new Date(employee.created_at).toLocaleDateString():'—'}</td>
+                <td><button className="text-btn danger" onClick={()=>void openEmployeePermanentDelete(employee)} disabled={savingEmployeeDelete}><Trash2 size={13}/> Delete permanently</button></td>
+              </tr>)}
+              {!employeeDirectoryRows.length&&<tr><td colSpan={6} className="empty-cell">{loadingEmployees?'Loading employees…':employeeCompanyId?'No employees found for this company and search.':'Select a company to load employees.'}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        {employeeCompanyId&&employeeDirectoryPages>1&&<div className="dev-employee-cleanup-pagination">
+          <button className="secondary-btn" disabled={employeeDirectoryPage<=1||loadingEmployees} onClick={()=>void loadCompanyEmployees(Number(employeeCompanyId),employeeDirectoryPage-1)}>Previous</button>
+          <span>Page {employeeDirectoryPage} of {employeeDirectoryPages}</span>
+          <button className="secondary-btn" disabled={employeeDirectoryPage>=employeeDirectoryPages||loadingEmployees} onClick={()=>void loadCompanyEmployees(Number(employeeCompanyId),employeeDirectoryPage+1)}>Next</button>
+        </div>}
+      </div>}
       {tab==='Plans'&&<><div className="dev-panel"><h2>Create subscription plan</h2><p className="dev-muted">Prices and entitlements are metadata only; billing and payment collection are not connected in this phase.</p><form className="dev-form" onSubmit={savePlan}>
         <label>Plan name<input value={planName} onChange={e=>setPlanName(e.target.value)} required minLength={2}/></label><label>Monthly price (₹)<input type="number" min="0" value={monthly} onChange={e=>setMonthly(e.target.value)} required/></label><label>Annual price (₹)<input type="number" min="0" value={annual} onChange={e=>setAnnual(e.target.value)} required/></label><label>Max employees<input type="number" min="1" value={maxEmployees} onChange={e=>setMaxEmployees(e.target.value)} required/></label><label>Max admins<input type="number" min="1" value={maxAdmins} onChange={e=>setMaxAdmins(e.target.value)} required/></label><label>Storage limit (MB)<input type="number" min="1" value={storage} onChange={e=>setStorage(e.target.value)} required/></label><button className="primary-btn">Create plan</button>
       </form></div><div className="dev-panel"><h2>Subscription plans</h2><div className="dev-table"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Annual</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>{plans.map(p=><tr key={p.id}><td><strong>{p.name}</strong></td><td>₹{p.monthly_price.toLocaleString('en-IN')}</td><td>₹{p.annual_price.toLocaleString('en-IN')}</td><td>{p.max_employees}</td><td>{p.max_admins}</td><td>{p.storage_limit_mb} MB</td><td><span className={`dev-pill ${p.is_active?'':'off'}`}>{p.is_active?'Active':'Disabled'}</span></td><td><button className="secondary-btn" onClick={()=>togglePlan(p)}>{p.is_active?'Disable':'Enable'}</button></td></tr>)}</tbody></table></div></div></>}
@@ -1575,6 +1699,30 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
         {companyDialog.kind==='expiry'&&<p className="field-hint">Leave the date empty to remove the expiry. Otherwise, access remains valid through the selected local date.</p>}
         <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setCompanyDialog(null)} disabled={savingCompany}>Cancel</button><button className="primary-btn" disabled={savingCompany}>{savingCompany?'Saving…':'Save changes'}</button></div>
       </form>
+    </Modal>}
+    {employeeDeleteTarget&&<Modal title="Permanently delete employee?" subtitle={employeeDeleteTarget.full_name+' · '+employeeDeleteTarget.employee_code} onClose={()=>{if(!savingEmployeeDelete){setEmployeeDeleteTarget(null);setEmployeeDeletePreview(null)}}}>
+      <div className="dev-delete-warning">
+        <strong>This action cannot be undone.</strong>
+        <p>The employee record and all linked attendance history, punch events, attendance sessions, department assignment history, face templates, face-enrollment records and recognition grants will be permanently deleted. Their department and company will remain.</p>
+      </div>
+      {loadingEmployeePreview?<p className="dev-muted">Loading deletion preview…</p>:employeeDeletePreview&&<>
+        <div className="dev-delete-summary">
+          <div><span>Employee code</span><strong>{employeeDeletePreview.employee.employee_code}</strong></div>
+          <div><span>Department</span><strong>{employeeDeletePreview.employee.department_name||'Unassigned'}</strong></div>
+          {Object.entries(employeeDeletePreview.related_record_counts).map(([key,count])=><div key={key}><span>{key.replace(/_/g,' ')}</span><strong>{count}</strong></div>)}
+          <div><span>Face-enrollment folder</span><strong>{employeeDeletePreview.enrollment_folder_exists?'Present':'Not found'}</strong></div>
+        </div>
+        <label>Type {employeeDeleteTarget.employee_code} to confirm
+          <input autoComplete="off" value={employeeDeleteConfirmCode} onChange={e=>setEmployeeDeleteConfirmCode(e.target.value)} placeholder={employeeDeleteTarget.employee_code}/>
+        </label>
+        <label>Deletion reason
+          <textarea rows={3} minLength={5} maxLength={500} value={employeeDeleteReason} onChange={e=>setEmployeeDeleteReason(e.target.value)} required/>
+        </label>
+      </>}
+      <div className="form-actions">
+        <button className="secondary-btn" disabled={savingEmployeeDelete} onClick={()=>{setEmployeeDeleteTarget(null);setEmployeeDeletePreview(null)}}>Cancel</button>
+        <button className="primary-btn danger-btn" disabled={loadingEmployeePreview||!employeeDeletePreview||savingEmployeeDelete||employeeDeleteConfirmCode.trim().toUpperCase()!==employeeDeleteTarget.employee_code.trim().toUpperCase()||employeeDeleteReason.trim().length<5} onClick={()=>void confirmPermanentEmployeeDelete()}>{savingEmployeeDelete?'Deleting employee…':'Permanently delete employee'}</button>
+      </div>
     </Modal>}
     {companyConfirm&&<Modal title={companyConfirm.is_active?'Suspend company?':'Activate company?'} subtitle={companyConfirm.company_name} onClose={()=>{if(!savingCompany){setCompanyConfirm(null);setSuspensionReason('')}}}>
       <p className="dialog-copy">{companyConfirm.is_active?'All company users will be blocked from signing in until the workspace is reactivated. Existing attendance history will be retained.':'Company users will be allowed to sign in again, subject to subscription expiry and limits.'}</p>
