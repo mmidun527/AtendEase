@@ -1280,3 +1280,72 @@ footer{color:#a0acba;font-size:10px}
  .dev-employee-cleanup-toolbar>label,.dev-employee-search{min-width:100%;width:100%}
  .dev-delete-summary{grid-template-columns:1fr}
 }
+
+
+/* Phase 1 — Android installable terminal / PWA */
+html,body,#root{min-height:100%;overscroll-behavior-x:none}
+body{overflow-x:hidden}
+button,a,input,select,textarea{touch-action:manipulation}
+.terminal-app-shell{min-height:100dvh;width:100%;overflow-x:hidden}
+.terminal-app-shell .main-content{width:100%;max-width:none;margin:0;padding:0 clamp(12px,3vw,30px) calc(14px + env(safe-area-inset-bottom))}
+.terminal-app-shell .topbar{min-height:48px;padding-top:max(8px,env(safe-area-inset-top));}
+.terminal-app-shell footer{padding:10px 0 4px;color:#8290a0;font-size:10px;text-align:center}
+.terminal-page{width:100%;min-width:0;max-width:1180px;min-height:calc(100dvh - 90px);padding:clamp(10px,2vw,18px) 0 calc(16px + env(safe-area-inset-bottom));overflow-x:hidden;overscroll-behavior-x:none;touch-action:pan-y}
+.terminal-header{min-width:0;flex-wrap:wrap}
+.terminal-header-actions{min-width:0;flex-wrap:wrap;gap:8px}
+.terminal-install-toggle,.terminal-fullscreen-toggle{min-height:44px;padding:10px 12px;white-space:nowrap}
+.terminal-layout{min-width:0}
+.terminal-camera,.terminal-result-panel{min-width:0}
+.terminal-video{width:100%;max-width:100%;min-height:220px;max-height:58dvh;aspect-ratio:4/3}
+.terminal-video video{width:100%;height:100%;object-fit:cover}
+.terminal-scan-button{min-height:56px;touch-action:manipulation}
+.terminal-recovery .secondary-btn{min-height:44px;flex:0 0 auto}
+.terminal-state{overflow-wrap:anywhere}
+.terminal-install-guide p{font-size:12px;line-height:1.6;color:#63758a}
+.terminal-install-guide ol{padding-left:21px;margin:12px 0;color:#41566c;font-size:12px;line-height:1.8}
+.terminal-install-guide li{padding-left:3px;margin:5px 0}
+.terminal-install-guide .field-hint{padding:10px 12px;background:#f4f7fa;border-radius:9px}
+@media(max-width:760px){
+  .terminal-app-shell .main-content{padding-right:12px;padding-left:12px}
+  .terminal-app-shell .topbar{margin:0 -2px;padding-right:2px;padding-left:2px}
+  .terminal-page{padding-top:10px}
+  .terminal-header{align-items:center;gap:10px;padding:8px 0 12px}
+  .terminal-brand{gap:9px}
+  .terminal-brand-mark{width:42px;height:42px;border-radius:12px}
+  .terminal-brand strong{font-size:18px}
+  .terminal-header-actions{width:100%;justify-content:space-between;gap:7px}
+  .terminal-clock{text-align:left}
+  .terminal-clock strong{font-size:17px}
+  .terminal-clock span{font-size:9px}
+  .terminal-install-toggle,.terminal-fullscreen-toggle{min-height:46px;padding:9px 10px;font-size:11px}
+  .terminal-company-bar{align-items:flex-start;gap:8px;padding:11px}
+  .terminal-connection-list{width:100%;gap:6px}
+  .terminal-indicator{padding:7px 9px;font-size:10px}
+  .terminal-intro{padding:17px 2px 12px;align-items:flex-start}
+  .terminal-intro h1{font-size:24px}
+  .terminal-intro p{font-size:11px}
+  .terminal-live-pill{font-size:9px;padding:7px 8px}
+  .terminal-layout{grid-template-columns:minmax(0,1fr);gap:11px}
+  .terminal-camera,.terminal-result-panel{padding:13px;border-radius:14px}
+  .terminal-section-heading{margin-bottom:10px}
+  .terminal-section-heading h2{font-size:14px}
+  .terminal-section-heading p{font-size:10px}
+  .terminal-video{min-height:210px;max-height:48dvh;aspect-ratio:4/3;border-radius:11px}
+  .terminal-state{align-items:flex-start;padding:10px 11px;font-size:11px}
+  .terminal-state strong{white-space:normal}
+  .terminal-recovery{align-items:flex-start;flex-direction:column;gap:9px}
+  .terminal-recovery .secondary-btn{width:100%}
+  .terminal-scan-button{min-height:56px;font-size:14px}
+  .terminal-idle-state{min-height:180px;padding:14px}
+  .terminal-result-card{padding:16px}
+  .terminal-result-card h2{font-size:18px}
+  .system-foot{font-size:10px;line-height:1.5}
+}
+@media(max-height:720px) and (orientation:portrait){
+  .terminal-intro{padding-top:12px}
+  .terminal-video{max-height:43dvh;min-height:190px}
+  .terminal-camera,.terminal-result-panel{padding:12px}
+}
+@media(display-mode:standalone){
+  .terminal-app-shell .main-content{padding-top:env(safe-area-inset-top)}
+}
