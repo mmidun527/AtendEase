@@ -1052,9 +1052,18 @@ async def import_employees(
                 "status": "imported", "message": "Employee imported",
             })
         except IntegrityError:
+            existing_code = db.query(models.Employee.id).filter(
+                models.Employee.company_id == admin.company_id,
+                models.Employee.employee_code == row["employee_code"],
+            ).first()
             failed.append({
                 "row_number": row["row_number"], "employee_code": row["employee_code"],
-                "status": "failed", "message": "Employee ID conflicts with an existing record",
+                "status": "failed",
+                "message": (
+                    "Employee ID already exists in this company."
+                    if existing_code
+                    else "Employee could not be imported because a related record conflicts."
+                ),
             })
     if imported:
         _audit(
