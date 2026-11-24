@@ -159,6 +159,7 @@ def test_developer_permanent_delete_removes_employee_history_and_frees_code(monk
     employee, department, punch, session = seed_employee_and_history(
         db, company, "003", "Real Employee Candidate", enrollment_root
     )
+    db.info["company_id"] = other_company.id
     other_employee = models.Employee(
         company_id=other_company.id,
         employee_code="003",
@@ -166,6 +167,7 @@ def test_developer_permanent_delete_removes_employee_history_and_frees_code(monk
     )
     db.add(other_employee)
     db.commit()
+    db.info["company_id"] = company.id
     monkeypatch.setattr(api_main, "ENROLLMENT_DIR", enrollment_root)
 
     developer = {"sub": "developer"}
