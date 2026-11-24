@@ -10,6 +10,7 @@ import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, t
 import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
 import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyReportUtils.js'
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
+import { getInstallPrompt, isPwaInstalled, pwaEvents } from './pwa'
 
 type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
@@ -784,10 +785,30 @@ function FaceTerminal() {
   const [scanInProgress,setScanInProgress] = useState(false)
   const [scanArmed,setScanArmed] = useState(true)
   const [fullscreenMode,setFullscreenMode] = useState(false)
+  const [pwaInstalled,setPwaInstalled] = useState(()=>isPwaInstalled())
+  const [installAvailable,setInstallAvailable] = useState(()=>Boolean(getInstallPrompt()))
+  const [showInstallHelp,setShowInstallHelp] = useState(false)
 
   useEffect(()=>{
     const timer=window.setInterval(()=>setCurrentTime(new Date()),1000)
     return ()=>window.clearInterval(timer)
+  },[])
+
+  useEffect(()=>{
+    const syncInstallState=()=>{
+      setPwaInstalled(isPwaInstalled())
+      setInstallAvailable(Boolean(getInstallPrompt()))
+    }
+    const displayMode=window.matchMedia('(display-mode: standalone)')
+    window.addEventListener(pwaEvents.installReady,syncInstallState)
+    window.addEventListener(pwaEvents.installed,syncInstallState)
+    displayMode.addEventListener?.('change',syncInstallState)
+    syncInstallState()
+    return ()=>{
+      window.removeEventListener(pwaEvents.installReady,syncInstallState)
+      window.removeEventListener(pwaEvents.installed,syncInstallState)
+      displayMode.removeEventListener?.('change',syncInstallState)
+    }
   },[])
 
   useEffect(()=>{
@@ -1237,6 +1258,27 @@ function FaceTerminal() {
     }
   },[cameraRetryKey])
 
+  async function installPwaApp(){
+    const prompt=getInstallPrompt()
+    if(!prompt){
+      setShowInstallHelp(true)
+      return
+    }
+    try{
+      await prompt.prompt()
+      const choice=await prompt.userChoice
+      window.__attendeaseInstallPrompt=null
+      setInstallAvailable(false)
+      if(choice.outcome==='accepted'){
+        setPwaInstalled(true)
+      }else{
+        setShowInstallHelp(true)
+      }
+    }catch{
+      setShowInstallHelp(true)
+    }
+  }
+
   function startManualScan(){
     if(!manualScanButtonEnabled||!scanArmed||scanInProgress||serviceState==='offline')return
     scanRequestedRef.current = true
@@ -1309,6 +1351,9 @@ function FaceTerminal() {
       </div>
       <div className="terminal-header-actions">
         <div className="terminal-clock"><strong>{timeLabel}</strong><span>{dateLabel}</span></div>
+        {!pwaInstalled&&<button className="secondary-btn terminal-install-toggle" onClick={()=>void installPwaApp()} aria-label="Install AtendEase on this device">
+          <Download size={15}/>{installAvailable?'Install app':'Install guide'}
+        </button>}
         <button className="secondary-btn terminal-fullscreen-toggle" onClick={toggleFullscreen}>
           {fullscreenMode?<Minimize2 size={16}/>:<Maximize2 size={16}/>}
           {fullscreenMode?'Exit full screen':'Full screen'}
@@ -1399,6 +1444,19 @@ function FaceTerminal() {
         <div className="system-foot"><ShieldCheck size={16}/><span>Face verification and session validation are handled by the attendance server. Voice feedback is optional and may not be supported by every browser.</span></div>
       </div>
     </div>
+    {showInstallHelp&&<Modal title="Install AtendEase" subtitle="Add this attendance terminal to your Android home screen." onClose={()=>setShowInstallHelp(false)}>
+      <div className="terminal-install-guide">
+        <p>When Chrome does not show the automatic install prompt, use the browser menu:</p>
+        <ol>
+          <li>Open this page in <strong>Google Chrome</strong> over HTTPS.</li>
+          <li>Tap the Chrome menu <strong>⋮</strong> in the top corner.</li>
+          <li>Choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
+          <li>Confirm, then open AtendEase from the new home-screen icon.</li>
+        </ol>
+        <p className="field-hint">The installed app still requires internet access for employee verification and attendance punches. Sign in with the existing Terminal account on first launch.</p>
+      </div>
+      <div className="form-actions"><button className="primary-btn" onClick={()=>setShowInstallHelp(false)}>Got it</button></div>
+    </Modal>}
   </section>
 }
 function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
@@ -3006,7 +3064,7 @@ function App() {
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
   if (sessionStorage.getItem('attendease_force_password_reset') === 'true') return <PasswordChangeRequired onComplete={()=>{sessionStorage.clear();setSessionToken('')}} />
-  if (role === 'terminal') return <div className="app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management</footer></main></div>
+  if (role === 'terminal') return <div className="app-shell terminal-app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management</footer></main></div>
 
   async function downloadEmployeeFile(format:'csv'|'xlsx') {
     try {
