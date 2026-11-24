@@ -3416,6 +3416,58 @@ def developer_employee_directory(
         _developer_test_restore_scope(db, previous)
 
 
+def _employee_deletion_record_counts(db: Session, employee_id: int, company_id: int) -> dict[str, int]:
+    dependent_models = {
+        "department_assignments": models.EmployeeDepartmentAssignment,
+        "face_templates": models.FaceTemplate,
+        "face_enrollment_images": models.FaceEnrollmentImage,
+        "punch_events": models.PunchEvent,
+        "attendance_sessions": models.AttendanceSession,
+        "pending_attendance_punches": models.PendingAttendancePunch,
+        "daily_attendance": models.DailyAttendance,
+        "face_recognition_grants": models.FaceRecognitionGrant,
+    }
+    return {
+        name: db.query(model).filter(
+            model.employee_id == employee_id,
+            model.company_id == company_id,
+        ).count()
+        for name, model in dependent_models.items()
+    }
+
+
+@app.get("/api/developer/companies/{company_id}/employees/{employee_id}/permanent-delete-preview")
+def developer_employee_permanent_delete_preview(
+    company_id: int,
+    employee_id: int,
+    developer=Depends(_require_developer),
+    db: Session = Depends(get_db),
+):
+    """Show exactly which employee-owned records will be removed."""
+    company, previous = _developer_test_company(db, company_id, developer)
+    try:
+        employee = db.query(models.Employee).filter(
+            models.Employee.id == employee_id,
+            models.Employee.company_id == company_id,
+        ).first()
+        if employee is None:
+            raise HTTPException(status_code=404, detail="Employee not found in the selected company.")
+        return {
+            "company_id": company_id,
+            "employee": {
+                "id": employee.id,
+                "employee_code": employee.employee_code,
+                "full_name": employee.full_name,
+                "department_name": employee.department.name if employee.department else None,
+                "is_active": employee.is_active,
+            },
+            "related_record_counts": _employee_deletion_record_counts(db, employee_id, company_id),
+            "enrollment_folder_exists": (ENROLLMENT_DIR / str(employee_id)).is_dir(),
+        }
+    finally:
+        _developer_test_restore_scope(db, previous)
+
+
 @app.post("/api/developer/companies/{company_id}/employees/{employee_id}/permanent-delete")
 def developer_permanently_delete_employee(
     company_id: int,
@@ -3451,23 +3503,7 @@ def developer_permanently_delete_employee(
             "is_active": employee.is_active,
         }
 
-        dependent_models = {
-            "department_assignments": models.EmployeeDepartmentAssignment,
-            "face_templates": models.FaceTemplate,
-            "face_enrollment_images": models.FaceEnrollmentImage,
-            "punch_events": models.PunchEvent,
-            "attendance_sessions": models.AttendanceSession,
-            "pending_attendance_punches": models.PendingAttendancePunch,
-            "daily_attendance": models.DailyAttendance,
-            "face_recognition_grants": models.FaceRecognitionGrant,
-        }
-        deleted_counts = {
-            name: db.query(model).filter(
-                model.employee_id == employee_id,
-                model.company_id == company_id,
-            ).count()
-            for name, model in dependent_models.items()
-        }
+        deleted_counts = _employee_deletion_record_counts(db, employee_id, company_id)
 
         enrollment_root = ENROLLMENT_DIR.resolve()
         employee_enrollment_dir = (enrollment_root / str(employee_id)).resolve()
