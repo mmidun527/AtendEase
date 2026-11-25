@@ -7,7 +7,9 @@ import java.net.URL
 class TerminalApi(private val baseUrl: String) {
     data class Login(val token: String, val companyId: Long, val companyName: String, val role: String)
     data class Bundle(val companyId: Long, val companyName: String, val modelVersion: String,
-                      val threshold: Float, val employees: List<EncryptedTerminalStore.EmployeeTemplate>)
+                      val threshold: Float, val stabilitySeconds: Int, val consistentFrames: Int,
+                      val rearmSeconds: Int, val cooldownMinutes: Int,
+                      val employees: List<EncryptedTerminalStore.EmployeeTemplate>)
 
     fun login(username: String, password: String): Login {
         val json = JSONObject().put("username", username).put("password", password)
@@ -38,8 +40,11 @@ class TerminalApi(private val baseUrl: String) {
             if (value.third.isEmpty()) null
             else EncryptedTerminalStore.EmployeeTemplate(id, value.first, value.second, value.third)
         }
+        val cfg = obj.getJSONObject("terminal_config")
         return Bundle(obj.getLong("company_id"), obj.getString("company_name"),
-            obj.getString("model_version"), obj.getDouble("similarity_threshold").toFloat(), templates)
+            obj.getString("model_version"), obj.getDouble("similarity_threshold").toFloat(),
+            cfg.optInt("face_stability_seconds", 2), cfg.optInt("recognition_consistent_frames", 3),
+            cfg.optInt("face_rearm_seconds", 3), cfg.optInt("punch_cooldown_minutes", 2), templates)
     }
 
     private fun request(method: String, path: String, token: String?, body: String?): String {
