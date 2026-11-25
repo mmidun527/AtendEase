@@ -1282,7 +1282,7 @@ function FaceTerminal() {
     setPreparingOffline(true)
     setOfflinePreparationError('')
     try{
-      const bundle=await api.offlineBundle()
+      const bundle=await settingsApi.offlineBundle()
       const saved=await saveOfflineDirectory(bundle,sessionStorage.getItem('attendease_admin_token')||'')
       setOfflineDirectoryStatus('Prepared')
       setOfflineDirectoryCount(saved.employeeCount)
