@@ -104,6 +104,27 @@ class EncryptedTerminalStore(context: Context) {
     }
 
     @Synchronized
+    fun validateCooldown(companyId: Long, employeeId: Long, now: Long, cooldownMinutes: Int) {
+        val queued = readQueue().filter { it.companyId == companyId && it.employeeId == employeeId }
+            .maxByOrNull { it.deviceCapturedAt }
+        val lastTime = queued?.deviceCapturedAt ?: run {
+            val employee = readDirectory()?.takeIf { it.first == companyId }?.second
+                ?.firstOrNull { it.employeeId == employeeId }
+                ?: throw IllegalStateException("Employee is not in the provisioned directory.")
+            employee.lastPunchAt?.let {
+                try { java.time.Instant.parse(it).toEpochMilli() } catch (_: Exception) { 0L }
+            } ?: 0L
+        }
+        if (lastTime > 0L) {
+            val required = maxOf(2, cooldownMinutes.coerceAtLeast(0) * 60) * 1000L
+            val remaining = required - (now - lastTime)
+            check(remaining <= 0L) {
+                "Please wait ${(remaining / 1000L).coerceAtLeast(1L)} seconds before the next punch."
+            }
+        }
+    }
+
+    @Synchronized
     fun enqueuePunch(companyId: Long, employeeId: Long, eventType: String, confidence: Float, capturedAt: Long): PendingPunch {
         require(companyId > 0 && employeeId > 0 && eventType in listOf("IN", "OUT"))
         require(confidence in 0f..1f)
