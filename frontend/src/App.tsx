@@ -804,7 +804,7 @@ function FaceTerminal() {
   useEffect(()=>{
     if(!companyId)return
     let active=true
-    Promise.all([readOfflineDirectory(companyId),countPendingOfflinePunches(companyId)])
+    Promise.all([readOfflineDirectory(companyId,sessionStorage.getItem('attendease_admin_token')||''),countPendingOfflinePunches(companyId)])
       .then(([directory,pending])=>{
         if(!active)return
         setOfflineDirectoryStatus(directory?'Prepared':'Not prepared')
@@ -1283,7 +1283,7 @@ function FaceTerminal() {
     setOfflinePreparationError('')
     try{
       const bundle=await api.offlineBundle()
-      const saved=await saveOfflineDirectory(bundle)
+      const saved=await saveOfflineDirectory(bundle,sessionStorage.getItem('attendease_admin_token')||'')
       setOfflineDirectoryStatus('Prepared')
       setOfflineDirectoryCount(saved.employeeCount)
       setMessage('Offline employee directory prepared. Offline face matching is not yet enabled on this build.')
