@@ -56,8 +56,8 @@ class TerminalApi(private val baseUrl: String) {
             cfg.optInt("face_rearm_seconds", 3), cfg.optInt("punch_cooldown_minutes", 2), templates)
     }
 
-    fun syncOfflinePunches(token: String, punches: List<EncryptedTerminalStore.PendingPunch>): Set<String> {
-        if (punches.isEmpty()) return emptySet()
+    fun syncOfflinePunches(token: String, punches: List<EncryptedTerminalStore.PendingPunch>): Pair<Set<String>, Set<String>> {
+        if (punches.isEmpty()) return emptySet<String>() to emptySet()
         val events = org.json.JSONArray()
         punches.forEach { punch ->
             events.put(JSONObject()
@@ -70,14 +70,16 @@ class TerminalApi(private val baseUrl: String) {
         val response = JSONObject(request("POST", "/api/terminal/offline-punches/sync", token,
             JSONObject().put("events", events).toString()))
         val completed = mutableSetOf<String>()
+        val rejected = mutableSetOf<String>()
         val results = response.getJSONArray("results")
         for (i in 0 until results.length()) {
             val result = results.getJSONObject(i)
-            if (result.optString("status") in setOf("recorded", "review_required")) {
-                completed += result.getString("event_id")
+            when (result.optString("status")) {
+                "recorded", "review_required" -> completed += result.getString("event_id")
+                "rejected" -> rejected += result.getString("event_id")
             }
         }
-        return completed
+        return completed to rejected
     }
 
     private fun request(method: String, path: String, token: String?, body: String?): String {
