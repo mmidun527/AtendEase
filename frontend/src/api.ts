@@ -840,6 +840,7 @@ export const adminApi = {
       expires_in: number
       username: string
       role: string
+      company_id?: number
       company_name?: string
       force_password_reset?: boolean
     }>('/api/auth/login', {
