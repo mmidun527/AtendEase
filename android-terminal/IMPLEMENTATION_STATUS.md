@@ -1,24 +1,26 @@
 # Android terminal implementation status
 
 ## Implemented in the current branch
-- Native Android Gradle/Kotlin application shell.
-- CameraX front-camera preview and continuous ImageAnalysis frames.
-- Camera YUV_420_888 to OpenCV BGR conversion, including camera rotation.
-- Local YuNet detection and SFace feature extraction using the packaged ONNX model assets.
-- Cosine-similarity matching helper using the server's configured threshold.
-- Android Keystore AES-256-GCM encrypted local storage for a provisioned employee-template directory and pending punch queue.
-- UUID event identifiers, original device-capture timestamp, local creation timestamp, and pending/synced queue state.
+- Native Android Gradle/Kotlin application shell with CameraX front-camera preview.
+- Camera YUV_420_888 to OpenCV BGR conversion and local YuNet/SFace feature extraction.
+- Local cosine-similarity matching against employee face templates.
+- Android Keystore-backed AES-256-GCM encrypted employee-directory and punch-queue storage.
+- Existing AtendEase authentication endpoint integrated for first-time terminal sign-in.
+- Tenant-scoped employee/template download through the existing `/api/terminal/offline-bundle` endpoint.
+- Company ID and face-model version validation before provisioning.
+- Terminal token and connection settings stored using Android EncryptedSharedPreferences.
+- Employee directory saved in encrypted local storage; camera recognition displays local employee match.
 - GitHub Actions debug APK build workflow.
 
-## Still required before this is a usable offline attendance terminal
-1. Authenticated terminal login and device registration/revocation.
-2. Backend API contract for provisioning a tenant-scoped directory with model/version/settings metadata and secure device authorization.
-3. Download, validation and atomic replacement of employee templates in the encrypted store.
-4. Wire recognized employee identity to the encrypted directory and require stable consecutive matches before accepting.
-5. Implement attendance decision parity with backend session reconciliation, cooldown, day boundary, stale-session, shift and night-shift policies. Current local queue's simple alternating IN/OUT is only a placeholder and must not be used for actual attendance.
-6. Idempotent authenticated backend ingestion endpoint with a unique event ID constraint, clock-drift handling, audit trail and reconciliation response.
-7. WorkManager retry-based synchronization and server acknowledgement handling.
-8. Automated Kotlin tests, Python-vs-Android model parity tests, and physical Android testing for camera orientation, low light, multiple faces, process death, airplane mode and clock changes.
+## Not yet implemented — do not use for real attendance
+1. Device registration, device-specific revocation and terminal session lifecycle.
+2. Backend idempotent offline punch-ingestion endpoint and WorkManager retry sync.
+3. Verified local attendance decision parity (IN/OUT, cooldown, day boundary, shift/night rules, stale-session policy).
+4. Stable consecutive-frame acceptance and anti-spoof/liveness checks.
+5. Automated tests, Android/Python model parity tests and physical Android validation.
 
-## Safety / rollout
-The current APK is an engineering preview, not a production attendance terminal. Although local camera inference and encrypted local queue primitives are present, company login, employee provisioning, verified attendance rules and cloud sync are not connected. Do not replace the existing PWA or rely on this APK for payroll/attendance records until the remaining items and real-device tests are complete.
+## Important limitations
+- Sign-in currently accepts an existing AtendEase user with the `terminal` or `admin` role. The offline-bundle endpoint remains protected by the existing authenticated-user dependency and is company-scoped.
+- Provisioning requires internet access. The token expires according to the backend's existing login policy; reauthentication is required when it expires.
+- The app currently identifies employees locally but deliberately does not create attendance punches. The existing PWA remains the production attendance terminal until the remaining items and real-device tests are completed.
+- This is an engineering preview, not a production payroll/attendance terminal.
