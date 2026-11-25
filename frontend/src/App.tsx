@@ -1391,9 +1391,10 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
           <Download size={15}/>{installAvailable?'Install app':'Install guide'}
         </button>}
         {onLogout&&<button className="secondary-btn terminal-signout-toggle" onClick={onLogout}>Sign out</button>}
-        {!fullscreenMode&&<button className="secondary-btn terminal-fullscreen-toggle" onClick={toggleFullscreen}>
-          <Maximize2 size={16}/> Full screen
-        </button>}
+        <button className="secondary-btn terminal-fullscreen-toggle" onClick={toggleFullscreen}>
+          {fullscreenMode?<Minimize2 size={16}/>:<Maximize2 size={16}/>}
+          {fullscreenMode?'Exit full screen':'Full screen'}
+        </button>
       </div>
     </header>
 
@@ -3108,7 +3109,7 @@ function App() {
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
   if (sessionStorage.getItem('attendease_force_password_reset') === 'true') return <PasswordChangeRequired onComplete={()=>{sessionStorage.clear();setSessionToken('')}} />
-  if (role === 'terminal') return <div className="app-shell terminal-app-shell"><main className="main-content"><FaceTerminal autoFullscreen onLogout={()=>{sessionStorage.clear();setSessionToken('')}} /></main></div>
+  if (role === 'terminal') return <div className="app-shell terminal-app-shell"><main className="main-content"><FaceTerminal onLogout={()=>{sessionStorage.clear();setSessionToken('')}} /></main></div>
 
   async function downloadEmployeeFile(format:'csv'|'xlsx') {
     try {
