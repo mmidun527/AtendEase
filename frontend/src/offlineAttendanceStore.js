@@ -6,6 +6,7 @@ const DB_NAME = 'attendease-offline'
 const DB_VERSION = 1
 const PUNCH_STORE = 'pending-punches'
 const DEVICE_STORE = 'device-metadata'
+const DIRECTORY_STORE = 'offline-directory'
 
 export function createOfflinePunch(input, now = new Date()) {
   const companyId = Number(input?.companyId)
@@ -44,6 +45,7 @@ function openDatabase() {
         store.createIndex('by-employee-created', ['employeeId', 'createdAt'], { unique: false })
       }
       if (!db.objectStoreNames.contains(DEVICE_STORE)) db.createObjectStore(DEVICE_STORE, { keyPath: 'key' })
+      if (!db.objectStoreNames.contains(DIRECTORY_STORE)) db.createObjectStore(DIRECTORY_STORE, { keyPath: 'companyId' })
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error || new Error('Could not open offline attendance storage'))
@@ -112,4 +114,68 @@ export async function readOfflineDeviceMetadata(key) {
       request.onerror = () => reject(request.error || new Error('Could not read device metadata'))
     })
   } finally { db.close() }
+}
+ 
+export async function saveOfflineDirectory(bundle) {
+  const companyId = Number(bundle?.company_id)
+  if (!Number.isSafeInteger(companyId) || companyId <= 0) throw new Error('Offline bundle has an invalid company ID')
+  if (!Array.isArray(bundle.employees) || !Array.isArray(bundle.templates)) throw new Error('Offline bundle is incomplete')
+  if (!bundle.model_version || !Number.isFinite(bundle.similarity_threshold)) throw new Error('Offline recognition metadata is missing')
+  const employeeIds = new Set(bundle.employees.filter(x => x && Number.isSafeInteger(x.id)).map(x => x.id))
+  const templates = bundle.templates.filter(x =>
+    x && employeeIds.has(x.employee_id) && Array.isArray(x.embedding)
+    && x.embedding.length === 128 && x.embedding.every(Number.isFinite)
+  )
+  const record = {
+    companyId,
+    companyName: String(bundle.company_name || ''),
+    generatedAt: String(bundle.generated_at || new Date().toISOString()),
+    modelVersion: String(bundle.model_version),
+    similarityThreshold: Number(bundle.similarity_threshold),
+    employees: bundle.employees.filter(x => employeeIds.has(x.id)).map(x => ({
+      id: x.id, employeeCode: String(x.employee_code || ''), fullName: String(x.full_name || ''),
+    })),
+    templates: templates.map(x => ({ employeeId: x.employee_id, embedding: x.embedding })),
+    terminalConfig: bundle.terminal_config || null,
+  }
+  if (!record.employees.length || !record.templates.length) throw new Error('No active employees with compatible face templates are available')
+  await transact(DIRECTORY_STORE, 'readwrite', store => store.put(record))
+  return { companyId, employeeCount: record.employees.length, templateCount: record.templates.length, generatedAt: record.generatedAt }
+}
+
+export async function readOfflineDirectory(companyId) {
+  const id = Number(companyId)
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error('A valid companyId is required')
+  const db = await openDatabase()
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction(DIRECTORY_STORE, 'readonly').objectStore(DIRECTORY_STORE).get(id)
+      request.onsuccess = () => resolve(request.result || null)
+      request.onerror = () => reject(request.error || new Error('Could not read offline employee directory'))
+    })
+  } finally { db.close() }
+}
+
+export function matchOfflineEmbedding(probe, directory) {
+  if (!Array.isArray(probe) || probe.length !== 128 || !probe.every(Number.isFinite)) {
+    throw new Error('A valid 128-value face embedding is required')
+  }
+  if (!directory || !Array.isArray(directory.templates) || !Array.isArray(directory.employees)) {
+    throw new Error('Offline employee directory is unavailable')
+  }
+  const probeNorm = Math.sqrt(probe.reduce((sum, value) => sum + value * value, 0))
+  if (!Number.isFinite(probeNorm) || probeNorm < 1e-12) throw new Error('Invalid face embedding')
+  let best = null
+  for (const template of directory.templates) {
+    if (!Array.isArray(template.embedding) || template.embedding.length !== 128) continue
+    const vector = template.embedding
+    const norm = Math.sqrt(vector.reduce((sum, value) => sum + value * value, 0))
+    if (!Number.isFinite(norm) || norm < 1e-12) continue
+    const score = vector.reduce((sum, value, index) => sum + (value / norm) * (probe[index] / probeNorm), 0)
+    if (!best || score > best.similarity) best = { employeeId: template.employeeId, similarity: score }
+  }
+  if (!best) return { matched: false, employee: null, similarity: -1 }
+  const employee = directory.employees.find(x => x.id === best.employeeId) || null
+  const matched = Boolean(employee) && best.similarity >= directory.similarityThreshold
+  return { matched, employee: matched ? employee : null, similarity: Number(best.similarity.toFixed(4)) }
 }
