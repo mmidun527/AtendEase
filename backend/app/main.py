@@ -2412,17 +2412,28 @@ def terminal_offline_bundle(db: Session = Depends(get_db), user=Depends(get_curr
         })
 
     cfg = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    from .session_service import get_or_reconcile_session, last_valid_punch
+    provisioning_time = now_ist_naive()
+    employee_directory = []
+    for employee in employees:
+        current_session = get_or_reconcile_session(db, employee, cfg, provisioning_time)
+        last_event = last_valid_punch(db, employee.id)
+        employee_directory.append({
+            "id": employee.id,
+            "employee_code": employee.employee_code,
+            "full_name": employee.full_name,
+            "next_punch": "OUT" if current_session and current_session.status == "open" else ("REVIEW" if current_session and current_session.status == "stale_pending_review" else "IN"),
+            "session_status": current_session.status if current_session else "none",
+            "last_punch_at": last_event.occurred_at.isoformat() if last_event else None,
+        })
+    db.commit()
     return {
         "company_id": company_id,
         "company_name": company.name,
         "generated_at": datetime.utcnow().isoformat() + "Z",
         "model_version": MODEL_VERSION,
         "similarity_threshold": SIMILARITY_THRESHOLD,
-        "employees": [{
-            "id": employee.id,
-            "employee_code": employee.employee_code,
-            "full_name": employee.full_name,
-        } for employee in employees],
+        "employees": employee_directory,
         "templates": templates,
         "terminal_config": {
             "face_stability_seconds": cfg.face_stability_seconds,
