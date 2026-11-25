@@ -25,4 +25,19 @@ class TerminalConfig(context: Context) {
     var companyName: String
         get() = prefs.getString("company_name", "") ?: ""
         set(value) { prefs.edit().putString("company_name", value).apply() }
+    var similarityThreshold: Float
+        get() = prefs.getFloat("similarity_threshold", 0.45f)
+        set(value) { prefs.edit().putFloat("similarity_threshold", value).apply() }
+    var stabilitySeconds: Int
+        get() = prefs.getInt("stability_seconds", 2)
+        set(value) { prefs.edit().putInt("stability_seconds", value).apply() }
+    var consistentFrames: Int
+        get() = prefs.getInt("consistent_frames", 3)
+        set(value) { prefs.edit().putInt("consistent_frames", value).apply() }
+    var rearmSeconds: Int
+        get() = prefs.getInt("rearm_seconds", 3)
+        set(value) { prefs.edit().putInt("rearm_seconds", value).apply() }
+    var cooldownMinutes: Int
+        get() = prefs.getInt("cooldown_minutes", 2)
+        set(value) { prefs.edit().putInt("cooldown_minutes", value).apply() }
 }
