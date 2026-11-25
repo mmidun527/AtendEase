@@ -116,7 +116,20 @@ export async function readOfflineDeviceMetadata(key) {
   } finally { db.close() }
 }
  
-export async function saveOfflineDirectory(bundle) {
+async function deriveDirectoryKey(secret, salt) {
+  if (!globalThis.crypto?.subtle) throw new Error('Secure browser encryption is unavailable on this device')
+  if (typeof secret !== 'string' || secret.length < 16) throw new Error('Sign in again to unlock the offline employee directory')
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), 'PBKDF2', false, ['deriveKey'])
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  )
+}
+
+export async function saveOfflineDirectory(bundle, encryptionSecret) {
   const companyId = Number(bundle?.company_id)
   if (!Number.isSafeInteger(companyId) || companyId <= 0) throw new Error('Offline bundle has an invalid company ID')
   if (!Array.isArray(bundle.employees) || !Array.isArray(bundle.templates)) throw new Error('Offline bundle is incomplete')
@@ -126,7 +139,7 @@ export async function saveOfflineDirectory(bundle) {
     x && employeeIds.has(x.employee_id) && Array.isArray(x.embedding)
     && x.embedding.length === 128 && x.embedding.every(Number.isFinite)
   )
-  const record = {
+  const directory = {
     companyId,
     companyName: String(bundle.company_name || ''),
     generatedAt: String(bundle.generated_at || new Date().toISOString()),
@@ -138,22 +151,49 @@ export async function saveOfflineDirectory(bundle) {
     templates: templates.map(x => ({ employeeId: x.employee_id, embedding: x.embedding })),
     terminalConfig: bundle.terminal_config || null,
   }
-  if (!record.employees.length || !record.templates.length) throw new Error('No active employees with compatible face templates are available')
+  if (!directory.employees.length || !directory.templates.length) throw new Error('No active employees with compatible face templates are available')
+  const salt = crypto.getRandomValues(new Uint8Array(16))
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const key = await deriveDirectoryKey(encryptionSecret, salt)
+  const plaintext = new TextEncoder().encode(JSON.stringify(directory))
+  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext)
+  const record = {
+    companyId,
+    encrypted: true,
+    salt: Array.from(salt),
+    iv: Array.from(iv),
+    ciphertext: Array.from(new Uint8Array(ciphertext)),
+    updatedAt: new Date().toISOString(),
+  }
   await transact(DIRECTORY_STORE, 'readwrite', store => store.put(record))
-  return { companyId, employeeCount: record.employees.length, templateCount: record.templates.length, generatedAt: record.generatedAt }
+  return { companyId, employeeCount: directory.employees.length, templateCount: directory.templates.length, generatedAt: directory.generatedAt }
 }
 
-export async function readOfflineDirectory(companyId) {
+export async function readOfflineDirectory(companyId, encryptionSecret) {
   const id = Number(companyId)
   if (!Number.isSafeInteger(id) || id <= 0) throw new Error('A valid companyId is required')
   const db = await openDatabase()
+  let record
   try {
-    return await new Promise((resolve, reject) => {
+    record = await new Promise((resolve, reject) => {
       const request = db.transaction(DIRECTORY_STORE, 'readonly').objectStore(DIRECTORY_STORE).get(id)
       request.onsuccess = () => resolve(request.result || null)
       request.onerror = () => reject(request.error || new Error('Could not read offline employee directory'))
     })
   } finally { db.close() }
+  if (!record) return null
+  if (!record.encrypted) throw new Error('Offline employee data is not encrypted. Reconnect and prepare it again.')
+  try {
+    const salt = new Uint8Array(record.salt)
+    const iv = new Uint8Array(record.iv)
+    const key = await deriveDirectoryKey(encryptionSecret, salt)
+    const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, new Uint8Array(record.ciphertext))
+    const directory = JSON.parse(new TextDecoder().decode(plaintext))
+    if (directory.companyId !== id) throw new Error('Company mismatch')
+    return directory
+  } catch {
+    throw new Error('Could not unlock the offline employee directory. Sign in again while online and prepare offline data.')
+  }
 }
 
 export function matchOfflineEmbedding(probe, directory) {
