@@ -75,8 +75,8 @@ class TerminalApi(private val baseUrl: String) {
         for (i in 0 until results.length()) {
             val result = results.getJSONObject(i)
             when (result.optString("status")) {
-                "recorded", "review_required" -> completed += result.getString("event_id")
-                "rejected" -> rejected += result.getString("event_id")
+                "recorded" -> completed += result.getString("event_id")
+                "review_required", "rejected" -> rejected += result.getString("event_id")
             }
         }
         return completed to rejected
