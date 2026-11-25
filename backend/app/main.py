@@ -30,7 +30,7 @@ from .report_export import create_monthly_workbook
 from .attendance_management import build_attendance_rows, build_attendance_analytics, query_punch_events, export_rows
 from fastapi.responses import StreamingResponse
 from .attendance_service import now_ist_naive, next_punch_for_employee, employee_day_summary, refresh_daily_record, attendance_work_date
-from .face_service import build_template, recognize, detect_face_count, FaceModelUnavailable, FaceProcessingError
+from .face_service import build_template, recognize, detect_face_count, FaceModelUnavailable, FaceProcessingError, MODEL_VERSION, SIMILARITY_THRESHOLD
 from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
 from .department_service import ensure_initial_assignment, change_employee_department, india_business_date
 from .schemas import (
@@ -2367,6 +2367,69 @@ def terminal_config(db: Session = Depends(get_db), user=Depends(get_current_admi
         "face_rearm_seconds": cfg.face_rearm_seconds,
         "punch_cooldown_minutes": cfg.punch_cooldown_minutes,
         "manual_scan_button_enabled": cfg.manual_scan_button_enabled,
+    }
+
+
+@app.get("/api/terminal/offline-bundle")
+def terminal_offline_bundle(db: Session = Depends(get_db), user=Depends(get_current_admin)):
+    """Return only the authenticated company's active recognition directory.
+
+    The terminal must request this while online before an outage. This endpoint
+    does not create punch grants and does not expose enrollment photographs.
+    """
+    company_id = int(user.company_id)
+    company = db.query(models.Company).filter(models.Company.id == company_id).first()
+    if company is None or not company.is_active:
+        raise HTTPException(status_code=403, detail="Company workspace is unavailable.")
+
+    employees = db.query(models.Employee).filter(
+        models.Employee.company_id == company_id,
+        models.Employee.is_active.is_(True),
+    ).order_by(models.Employee.employee_code).all()
+    template_rows = db.query(models.FaceTemplate, models.Employee).join(
+        models.Employee, models.FaceTemplate.employee_id == models.Employee.id
+    ).filter(
+        models.FaceTemplate.company_id == company_id,
+        models.Employee.company_id == company_id,
+        models.Employee.is_active.is_(True),
+        models.FaceTemplate.model_version == MODEL_VERSION,
+    ).all()
+
+    templates = []
+    for record, employee in template_rows:
+        try:
+            vector = json.loads(record.embedding_json)
+            if not isinstance(vector, list) or len(vector) != 128:
+                continue
+            if not all(isinstance(value, (int, float)) and np.isfinite(value) for value in vector):
+                continue
+        except (TypeError, ValueError, json.JSONDecodeError):
+            continue
+        templates.append({
+            "employee_id": employee.id,
+            "embedding": vector,
+        })
+
+    cfg = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    return {
+        "company_id": company_id,
+        "company_name": company.name,
+        "generated_at": datetime.utcnow().isoformat() + "Z",
+        "model_version": MODEL_VERSION,
+        "similarity_threshold": SIMILARITY_THRESHOLD,
+        "employees": [{
+            "id": employee.id,
+            "employee_code": employee.employee_code,
+            "full_name": employee.full_name,
+        } for employee in employees],
+        "templates": templates,
+        "terminal_config": {
+            "face_stability_seconds": cfg.face_stability_seconds,
+            "recognition_consistent_frames": cfg.recognition_consistent_frames,
+            "face_rearm_seconds": cfg.face_rearm_seconds,
+            "punch_cooldown_minutes": cfg.punch_cooldown_minutes,
+            "manual_scan_button_enabled": cfg.manual_scan_button_enabled,
+        },
     }
 
 

@@ -52,10 +52,19 @@ self.addEventListener('fetch', event => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(async () => {
+      fetch(request).then(async response => {
+        if (response.ok) {
+          const cache = await caches.open(CACHE_NAME)
+          await cache.put('/index.html', response.clone())
+        }
+        return response
+      }).catch(async () => {
+        // Prefer the installed application shell so the terminal can start offline.
+        const appShell = await caches.match('/index.html')
+        if (appShell) return appShell
         const cachedOffline = await caches.match('/offline.html')
         return cachedOffline || new Response(
-          '<!doctype html><title>AtendEase unavailable</title><h1>AtendEase is unavailable offline</h1><p>Reconnect to the internet to use attendance.</p>',
+          '<!doctype html><title>AtendEase unavailable</title><h1>AtendEase is unavailable offline</h1><p>Reconnect and reopen the installed app after it has cached the application shell.</p>',
           { headers: { 'Content-Type': 'text/html; charset=utf-8' }, status: 503 }
         )
       })

@@ -840,6 +840,7 @@ export const adminApi = {
       expires_in: number
       username: string
       role: string
+      company_id?: number
       company_name?: string
       force_password_reset?: boolean
     }>('/api/auth/login', {
@@ -958,6 +959,18 @@ export type TerminalConfig = {
   manual_scan_button_enabled:boolean
 }
 
+export type TerminalOfflineBundle = {
+  company_id:number
+  company_name:string
+  generated_at:string
+  model_version:string
+  similarity_threshold:number
+  employees:{id:number;employee_code:string;full_name:string}[]
+  templates:{employee_id:number;embedding:number[]}[]
+  terminal_config:TerminalConfig
+}
+
+
 export const authApi = {
   bootstrap: () =>
     request<{ registration_open: boolean }>(
@@ -995,6 +1008,7 @@ export const settingsApi = {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   }),
   terminalConfig: () => request<TerminalConfig>('/api/terminal/config'),
+  offlineBundle: () => request<TerminalOfflineBundle>('/api/terminal/offline-bundle'),
 }
 
 
