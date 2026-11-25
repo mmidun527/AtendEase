@@ -11,6 +11,7 @@ import { classifyCameraError, describePunchFailure, describeRecognitionStatus } 
 import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyReportUtils.js'
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
 import { getInstallPrompt, isPwaInstalled, pwaEvents } from './pwa'
+import { saveOfflineDirectory, readOfflineDirectory, countPendingOfflinePunches } from './offlineAttendanceStore.js'
 
 type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
@@ -788,11 +789,30 @@ function FaceTerminal() {
   const [pwaInstalled,setPwaInstalled] = useState(()=>isPwaInstalled())
   const [installAvailable,setInstallAvailable] = useState(()=>Boolean(getInstallPrompt()))
   const [showInstallHelp,setShowInstallHelp] = useState(false)
+  const companyId = Number(sessionStorage.getItem('attendease_company_id') || 0)
+  const [offlineDirectoryStatus,setOfflineDirectoryStatus] = useState('Not prepared')
+  const [offlineDirectoryCount,setOfflineDirectoryCount] = useState(0)
+  const [pendingOfflineCount,setPendingOfflineCount] = useState(0)
+  const [preparingOffline,setPreparingOffline] = useState(false)
+  const [offlinePreparationError,setOfflinePreparationError] = useState('')
 
   useEffect(()=>{
     const timer=window.setInterval(()=>setCurrentTime(new Date()),1000)
     return ()=>window.clearInterval(timer)
   },[])
+
+  useEffect(()=>{
+    if(!companyId)return
+    let active=true
+    Promise.all([readOfflineDirectory(companyId),countPendingOfflinePunches(companyId)])
+      .then(([directory,pending])=>{
+        if(!active)return
+        setOfflineDirectoryStatus(directory?'Prepared':'Not prepared')
+        setOfflineDirectoryCount(directory?.employees?.length||0)
+        setPendingOfflineCount(pending)
+      }).catch(()=>{if(active)setOfflineDirectoryStatus('Storage unavailable')})
+    return ()=>{active=false}
+  },[companyId])
 
   useEffect(()=>{
     const syncInstallState=()=>{
@@ -1258,6 +1278,22 @@ function FaceTerminal() {
     }
   },[cameraRetryKey])
 
+  async function prepareOfflineDirectory(){
+    setPreparingOffline(true)
+    setOfflinePreparationError('')
+    try{
+      const bundle=await api.offlineBundle()
+      const saved=await saveOfflineDirectory(bundle)
+      setOfflineDirectoryStatus('Prepared')
+      setOfflineDirectoryCount(saved.employeeCount)
+      setMessage('Offline employee directory prepared. Offline face matching is not yet enabled on this build.')
+    }catch(error){
+      setOfflinePreparationError(error instanceof Error?error.message:'Could not prepare offline employee data')
+    }finally{
+      setPreparingOffline(false)
+    }
+  }
+
   async function installPwaApp(){
     const prompt=getInstallPrompt()
     if(!prompt){
@@ -1370,6 +1406,13 @@ function FaceTerminal() {
         <span className={`terminal-indicator ${backendStatus==='connected'?'online':backendStatus==='checking'?'checking':'offline'}`}>
           {backendStatus==='connected'?<Wifi size={14}/>:<WifiOff size={14}/>} {backendLabel}
         </span>
+      </div>
+      <div className="terminal-offline-preparation">
+        <span className="terminal-indicator">{offlineDirectoryStatus} · {offlineDirectoryCount} employees · {pendingOfflineCount} pending</span>
+        <button className="secondary-btn" onClick={()=>void prepareOfflineDirectory()} disabled={preparingOffline||backendStatus!=='connected'}>
+          {preparingOffline?'Preparing offline data…':'Prepare offline data'}
+        </button>
+        {offlinePreparationError&&<small role="alert">{offlinePreparationError}</small>}
       </div>
     </div>
 
