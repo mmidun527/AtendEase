@@ -2508,6 +2508,7 @@ def sync_offline_terminal_punches(payload: OfflinePunchBatchPayload, db: Session
         db.add(models.OfflinePunchReceipt(event_uuid=event_uuid, employee_id=employee.id, punch_event_id=event.id, captured_at=captured, result_status="recorded"))
         try:
             db.commit()
+            refresh_daily_record(db, employee, attendance_work_date(db, captured))
             results.append({"event_id": event_uuid, "status": "recorded", "punch_event_id": event.id, "event_type": expected})
         except IntegrityError:
             db.rollback()
