@@ -1,26 +1,25 @@
 # Android terminal implementation status
 
-## Implemented in the current branch
-- Native Android Gradle/Kotlin application shell with CameraX front-camera preview.
-- Camera YUV_420_888 to OpenCV BGR conversion and local YuNet/SFace feature extraction.
-- Local cosine-similarity matching against employee face templates.
-- Android Keystore-backed AES-256-GCM encrypted employee-directory and punch-queue storage.
-- Existing AtendEase authentication endpoint integrated for first-time terminal sign-in.
-- Tenant-scoped employee/template download through the existing `/api/terminal/offline-bundle` endpoint.
-- Company ID and face-model version validation before provisioning.
-- Terminal token and connection settings stored using Android EncryptedSharedPreferences.
-- Employee directory saved in encrypted local storage; camera recognition displays local employee match.
-- GitHub Actions debug APK build workflow.
+## Implemented in this branch
+- Native Android app with CameraX front-camera preview and local YuNet/SFace inference.
+- Existing AtendEase login and company-scoped offline-bundle download.
+- HTTPS-only backend URL validation and encrypted terminal token/settings storage.
+- Encrypted local employee face-template directory using Android Keystore AES-GCM.
+- Company ID, model version and 128-value embedding validation before provisioning.
+- Local cosine matching using the company's configured similarity threshold.
+- Consecutive-frame and time-window stability gate using company settings.
+- Re-arm protection: the same employee must leave the camera frame for the configured re-arm period before another recognition is accepted.
 
-## Not yet implemented — do not use for real attendance
-1. Device registration, device-specific revocation and terminal session lifecycle.
-2. Backend idempotent offline punch-ingestion endpoint and WorkManager retry sync.
-3. Verified local attendance decision parity (IN/OUT, cooldown, day boundary, shift/night rules, stale-session policy).
-4. Stable consecutive-frame acceptance and anti-spoof/liveness checks.
-5. Automated tests, Android/Python model parity tests and physical Android validation.
+## Current behaviour
+The Android app can provision an employee directory and show a stable local identity match. It does not yet create IN/OUT punches. This is intentional: the app must first receive the backend's current session state and reproduce the existing attendance rules without inventing an alternating IN/OUT sequence.
 
-## Important limitations
-- Sign-in currently accepts an existing AtendEase user with the `terminal` or `admin` role. The offline-bundle endpoint remains protected by the existing authenticated-user dependency and is company-scoped.
-- Provisioning requires internet access. The token expires according to the backend's existing login policy; reauthentication is required when it expires.
-- The app currently identifies employees locally but deliberately does not create attendance punches. The existing PWA remains the production attendance terminal until the remaining items and real-device tests are completed.
-- This is an engineering preview, not a production payroll/attendance terminal.
+## Remaining before offline attendance can be used
+1. Provision each employee's current attendance session / last valid punch and relevant policy state.
+2. Implement local punch decisions matching the existing backend session, cooldown, attendance-day boundary, stale-session, shift and night-shift behaviour.
+3. Persist offline events transactionally with UUID idempotency keys and original device timestamps.
+4. Add authenticated idempotent sync ingestion on the backend, duplicate handling and conflict responses.
+5. Add WorkManager retry sync and server acknowledgements.
+6. Automated tests, Python-vs-Android parity tests and physical Android testing.
+
+## Rollout safety
+Do not use this engineering preview for payroll or real attendance yet. The existing PWA remains the production terminal until local attendance policy parity, sync, and real-device testing are complete.
