@@ -38,7 +38,8 @@ class EncryptedTerminalStore(context: Context) {
         val eventType: String,
         val deviceCapturedAt: Long,
         val createdAt: Long,
-        val syncState: String
+        val syncState: String,
+        val confidence: Float = 0f
     )
 
     @Synchronized
@@ -117,7 +118,7 @@ class EncryptedTerminalStore(context: Context) {
                 put(JSONObject().put("event_id", item.eventId).put("company_id", item.companyId)
                     .put("employee_id", item.employeeId).put("event_type", item.eventType)
                     .put("device_captured_at", item.deviceCapturedAt).put("created_at", item.createdAt)
-                    .put("sync_state", item.syncState).put("confidence", if (item.eventId == event.eventId) confidence.toDouble() else 0.0))
+                    .put("sync_state", item.syncState).put("confidence", if (item.eventId == event.eventId) confidence.toDouble() else item.confidence.toDouble()))
             }
         }.toString())).commit()
         check(saved) { "Could not persist attendance event to encrypted local storage." }
@@ -160,7 +161,8 @@ class EncryptedTerminalStore(context: Context) {
                 .put("event_type", event.eventType)
                 .put("device_captured_at", event.deviceCapturedAt)
                 .put("created_at", event.createdAt)
-                .put("sync_state", event.syncState))
+                .put("sync_state", event.syncState)
+                .put("confidence", event.confidence.toDouble()))
         }
         putEncrypted("punch_queue", array.toString())
     }
