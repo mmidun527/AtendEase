@@ -38,8 +38,8 @@ export type OfflineDirectory = {
     manual_scan_button_enabled: boolean
   } | null
 }
-export function saveOfflineDirectory(bundle: unknown): Promise<{ companyId: number; employeeCount: number; templateCount: number; generatedAt: string }>
-export function readOfflineDirectory(companyId: number): Promise<OfflineDirectory | null>
+export function saveOfflineDirectory(bundle: unknown, encryptionSecret: string): Promise<{ companyId: number; employeeCount: number; templateCount: number; generatedAt: string }>
+export function readOfflineDirectory(companyId: number, encryptionSecret: string): Promise<OfflineDirectory | null>
 export function matchOfflineEmbedding(probe: number[], directory: OfflineDirectory): { matched: boolean; employee: OfflineDirectory['employees'][number] | null; similarity: number }
 
 export function matchOfflineEmbedding(probe: number[], directory: OfflineDirectory): { matched: boolean; employee: OfflineDirectory['employees'][number] | null; similarity: number }
