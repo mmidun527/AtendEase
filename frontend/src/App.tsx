@@ -1391,10 +1391,9 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
           <Download size={15}/>{installAvailable?'Install app':'Install guide'}
         </button>}
         {onLogout&&<button className="secondary-btn terminal-signout-toggle" onClick={onLogout}>Sign out</button>}
-        <button className="secondary-btn terminal-fullscreen-toggle" onClick={toggleFullscreen}>
-          {fullscreenMode?<Minimize2 size={16}/>:<Maximize2 size={16}/>}
-          {fullscreenMode?'Exit full screen':'Full screen'}
-        </button>
+        {!fullscreenMode&&<button className="secondary-btn terminal-fullscreen-toggle" onClick={toggleFullscreen}>
+          <Maximize2 size={16}/> Full screen
+        </button>}
       </div>
     </header>
 
@@ -1478,7 +1477,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
         {manualScanButtonEnabled&&<button className="primary-btn terminal-scan-button" disabled={!scanArmed||scanInProgress||terminalUnavailable} onClick={startManualScan}>
           <ScanFace size={19}/>{scanInProgress?'Scanning employee…':scanArmed?'Scan employee':'Waiting for camera area to clear'}
         </button>}
-        {fullscreenMode&&<button className="secondary-btn terminal-exit-fullscreen" onClick={toggleFullscreen}><Minimize2 size={15}/> Exit full screen</button>}
+
 
         {!employee&&recentPunch&&<div className="terminal-recent-punch">
           <div><span>LATEST CONFIRMED PUNCH</span><small>{recentPunch.time}</small></div>
