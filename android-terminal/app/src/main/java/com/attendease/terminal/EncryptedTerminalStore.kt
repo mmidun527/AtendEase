@@ -25,7 +25,10 @@ class EncryptedTerminalStore(context: Context) {
         val employeeId: Long,
         val employeeCode: String,
         val fullName: String,
-        val embedding: FloatArray
+        val embedding: FloatArray,
+        val nextPunch: String = "IN",
+        val sessionStatus: String = "none",
+        val lastPunchAt: String? = null
     )
 
     data class PendingPunch(
@@ -54,7 +57,10 @@ class EncryptedTerminalStore(context: Context) {
                 .put("employee_id", employee.employeeId)
                 .put("employee_code", employee.employeeCode)
                 .put("full_name", employee.fullName)
-                .put("embedding", vector))
+                .put("embedding", vector)
+                .put("next_punch", employee.nextPunch)
+                .put("session_status", employee.sessionStatus)
+                .put("last_punch_at", employee.lastPunchAt))
         }
         root.put("employees", array)
         putEncrypted("directory", root.toString())
@@ -74,29 +80,53 @@ class EncryptedTerminalStore(context: Context) {
                 item.getLong("employee_id"),
                 item.getString("employee_code"),
                 item.getString("full_name"),
-                vector
+                vector,
+                item.optString("next_punch", "IN"),
+                item.optString("session_status", "none"),
+                item.optString("last_punch_at").takeIf { it.isNotBlank() }
             )
         }
         return root.getLong("company_id") to list
     }
 
     @Synchronized
-    fun createLocalPunch(companyId: Long, employeeId: Long, capturedAt: Long): PendingPunch {
-        require(companyId > 0 && employeeId > 0)
-        val queue = readQueue().toMutableList()
-        val previous = queue.lastOrNull { it.companyId == companyId && it.employeeId == employeeId }
-        val eventType = if (previous == null || previous.eventType == "OUT") "IN" else "OUT"
+    fun nextPunchType(companyId: Long, employeeId: Long): String {
+        val queued = readQueue().filter { it.companyId == companyId && it.employeeId == employeeId }
+            .maxByOrNull { it.deviceCapturedAt }
+        if (queued != null) return if (queued.eventType == "IN") "OUT" else "IN"
+        val directory = readDirectory()?.takeIf { it.first == companyId }?.second
+            ?: throw IllegalStateException("Company employee directory is not provisioned.")
+        val employee = directory.firstOrNull { it.employeeId == employeeId }
+            ?: throw IllegalStateException("Employee is not in the provisioned directory.")
+        check(employee.nextPunch != "REVIEW") { "Attendance requires administrator review." }
+        return employee.nextPunch
+    }
+
+    @Synchronized
+    fun enqueuePunch(companyId: Long, employeeId: Long, eventType: String, confidence: Float, capturedAt: Long): PendingPunch {
+        require(companyId > 0 && employeeId > 0 && eventType in listOf("IN", "OUT"))
+        require(confidence in 0f..1f)
         val event = PendingPunch(
             UUID.randomUUID().toString(), companyId, employeeId, eventType,
             capturedAt, System.currentTimeMillis(), "pending"
         )
+        val queue = readQueue().toMutableList()
         queue += event
-        writeQueue(queue)
+        val saved = prefs.edit().putString("punch_queue", encryptToString(JSONArray().apply {
+            queue.forEach { item ->
+                put(JSONObject().put("event_id", item.eventId).put("company_id", item.companyId)
+                    .put("employee_id", item.employeeId).put("event_type", item.eventType)
+                    .put("device_captured_at", item.deviceCapturedAt).put("created_at", item.createdAt)
+                    .put("sync_state", item.syncState).put("confidence", if (item.eventId == event.eventId) confidence.toDouble() else 0.0))
+            }
+        }.toString())).commit()
+        check(saved) { "Could not persist attendance event to encrypted local storage." }
         return event
     }
 
     @Synchronized
     fun pendingPunches(): List<PendingPunch> = readQueue().filter { it.syncState == "pending" }
+        .sortedBy { it.deviceCapturedAt }
 
     @Synchronized
     fun markSynced(eventIds: Set<String>) {
@@ -140,7 +170,14 @@ class EncryptedTerminalStore(context: Context) {
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         val packed = cipher.iv + encrypted
-        prefs.edit().putString(name, Base64.encodeToString(packed, Base64.NO_WRAP)).apply()
+        val ok = prefs.edit().putString(name, Base64.encodeToString(packed, Base64.NO_WRAP)).commit()
+        check(ok) { "Could not persist encrypted terminal data." }
+    }
+
+    private fun encryptToString(value: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        return Base64.encodeToString(cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
     }
 
     private fun getEncrypted(name: String): String? {
