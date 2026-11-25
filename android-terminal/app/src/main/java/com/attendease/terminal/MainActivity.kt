@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
     private var lastMessageAt = 0L
     private var provisionedCompanyId = 0L
     private var templates: List<EncryptedTerminalStore.EmployeeTemplate> = emptyList()
+    @Volatile private var stableFaceGate: StableFaceGate? = null
 
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else status.text = "Camera permission is required"
@@ -110,7 +111,17 @@ class MainActivity : ComponentActivity() {
                     config.token = session.token
                     config.companyId = session.companyId
                     config.companyName = session.companyName
+                    config.similarityThreshold = bundle.threshold
+                    config.stabilitySeconds = bundle.stabilitySeconds.coerceIn(1, 10)
+                    config.consistentFrames = bundle.consistentFrames.coerceIn(2, 10)
+                    config.rearmSeconds = bundle.rearmSeconds.coerceIn(1, 15)
+                    config.cooldownMinutes = bundle.cooldownMinutes.coerceIn(0, 60)
                     store.saveDirectory(bundle.companyId, bundle.employees, bundle.modelVersion)
+                    stableFaceGate = StableFaceGate(
+                        config.consistentFrames,
+                        config.stabilitySeconds * 1000L,
+                        config.rearmSeconds * 1000L
+                    )
                     runOnUiThread {
                         login.isEnabled = true
                         templates = bundle.employees
@@ -145,6 +156,8 @@ class MainActivity : ComponentActivity() {
         signOut.setOnClickListener {
             config.token = null
             templates = emptyList()
+            stableFaceGate?.reset()
+            stableFaceGate = null
             showLogin()
         }
         setContentView(root)
@@ -183,15 +196,23 @@ class MainActivity : ComponentActivity() {
             val bgr = imageProxyToBgr(proxy)
             try {
                 val vector = engine.embedding(bgr)
-                val match = engine.bestMatch(vector, templates.map { it.employeeId to it.embedding })
+                val match = engine.bestMatch(
+                    vector,
+                    templates.map { it.employeeId to it.embedding },
+                    config.similarityThreshold
+                )
                 val now = System.currentTimeMillis()
-                if (now - lastMessageAt > 1200) {
+                val accepted = stableFaceGate?.observe(match, now)
+                if (now - lastMessageAt > 1200 || accepted != null) {
                     lastMessageAt = now
-                    val employee = match?.takeIf { it.matched }?.let { hit -> templates.firstOrNull { it.employeeId == hit.employeeId } }
+                    val employee = accepted?.let { hit -> templates.firstOrNull { it.employeeId == hit.employeeId } }
                     runOnUiThread {
                         if (employee != null) {
-                            status.text = "Recognized: ${employee.fullName}"
-                            detail.text = "Employee ID ${employee.employeeCode} • similarity ${"%.3f".format(match!!.score)} • local only"
+                            status.text = "Verified: ${employee.fullName}"
+                            detail.text = "Employee ID ${employee.employeeCode} • similarity ${"%.3f".format(accepted!!.similarity)} • stable local match"
+                        } else if (match?.matched == true) {
+                            status.text = "Face match candidate • verifying stability"
+                            detail.text = "Hold position for ${config.stabilitySeconds}s"
                         } else {
                             status.text = "Face detected • no employee match"
                             detail.text = "Keep your face centered and look at the camera"
