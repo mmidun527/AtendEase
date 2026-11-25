@@ -785,7 +785,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
   const [manualScanButtonEnabled,setManualScanButtonEnabled] = useState(true)
   const [scanInProgress,setScanInProgress] = useState(false)
   const [scanArmed,setScanArmed] = useState(true)
-  const [fullscreenMode,setFullscreenMode] = useState(autoFullscreen)
+  const [fullscreenMode,setFullscreenMode] = useState(()=>autoFullscreen || Boolean(document.fullscreenElement))
   const [pwaInstalled,setPwaInstalled] = useState(()=>isPwaInstalled())
   const [installAvailable,setInstallAvailable] = useState(()=>Boolean(getInstallPrompt()))
   const [showInstallHelp,setShowInstallHelp] = useState(false)
@@ -1391,10 +1391,9 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
           <Download size={15}/>{installAvailable?'Install app':'Install guide'}
         </button>}
         {onLogout&&<button className="secondary-btn terminal-signout-toggle" onClick={onLogout}>Sign out</button>}
-        <button className="secondary-btn terminal-fullscreen-toggle" onClick={toggleFullscreen}>
-          {fullscreenMode?<Minimize2 size={16}/>:<Maximize2 size={16}/>}
-          {fullscreenMode?'Exit full screen':'Full screen'}
-        </button>
+        {!fullscreenMode&&<button className="secondary-btn terminal-fullscreen-toggle" onClick={toggleFullscreen}>
+          <Maximize2 size={16}/> Full screen
+        </button>}
       </div>
     </header>
 
@@ -1516,10 +1515,19 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
   useEffect(()=>{authApi.bootstrap().then(x=>setRegistrationOpen(x.registration_open)).catch(()=>{})},[])
   async function submit(e:FormEvent) {
     e.preventDefault();setBusy(true);setError('')
+    let fullscreenRequest:Promise<void>|null=null
     try {
       if(developerMode){const data=await developerApi.login(username,password);sessionStorage.setItem('attendease_admin_token',data.access_token);sessionStorage.setItem('attendease_admin_username',data.username);sessionStorage.setItem('attendease_admin_role','developer');onLogin(data.access_token);return}
       if(registering){await authApi.register({company_name:company,username,role,password});setRegistering(false);setRegistrationOpen(false);setError('Account created. Please sign in.');return}
+      // Start native fullscreen synchronously from the Sign in gesture, before awaiting the network.
+      const fullscreenRoot=document.documentElement as HTMLElement & {requestFullscreen?:()=>Promise<void>}
+      if(!document.fullscreenElement&&fullscreenRoot.requestFullscreen){
+        fullscreenRequest=fullscreenRoot.requestFullscreen().catch(()=>{})
+      }
       const result=await adminApi.login(username,password)
+      if(result.role!=='terminal'&&document.fullscreenElement){
+        try{await document.exitFullscreen()}catch{}
+      }
       sessionStorage.setItem('attendease_admin_token',result.access_token)
       sessionStorage.setItem('attendease_admin_username',result.username)
       sessionStorage.setItem('attendease_admin_role',result.role)
@@ -1528,7 +1536,10 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
       if (result.force_password_reset) sessionStorage.setItem('attendease_force_password_reset','true')
       else sessionStorage.removeItem('attendease_force_password_reset')
       onLogin(result.access_token)
-    } catch(err) {setError(err instanceof Error?err.message:'Login failed')}
+    } catch(err) {
+      if(document.fullscreenElement){try{await document.exitFullscreen()}catch{}}
+      setError(err instanceof Error?err.message:'Login failed')
+    }
     finally {setBusy(false)}
   }
   return <div className="auth-screen"><form className="auth-card" onSubmit={submit}>
@@ -3109,7 +3120,7 @@ function App() {
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
   if (sessionStorage.getItem('attendease_force_password_reset') === 'true') return <PasswordChangeRequired onComplete={()=>{sessionStorage.clear();setSessionToken('')}} />
-  if (role === 'terminal') return <div className="app-shell terminal-app-shell"><main className="main-content"><FaceTerminal onLogout={()=>{sessionStorage.clear();setSessionToken('')}} /></main></div>
+  if (role === 'terminal') return <div className="app-shell terminal-app-shell"><main className="main-content"><FaceTerminal autoFullscreen onLogout={()=>{sessionStorage.clear();setSessionToken('')}} /></main></div>
 
   async function downloadEmployeeFile(format:'csv'|'xlsx') {
     try {
