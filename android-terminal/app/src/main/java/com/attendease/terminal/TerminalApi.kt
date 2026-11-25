@@ -38,7 +38,16 @@ class TerminalApi(private val baseUrl: String) {
         }
         val templates = employees.mapNotNull { (id, value) ->
             if (value.third.isEmpty()) null
-            else EncryptedTerminalStore.EmployeeTemplate(id, value.first, value.second, value.third)
+            else {
+                val employeeJson = (0 until employeeArray.length()).map { employeeArray.getJSONObject(it) }
+                    .first { it.getLong("id") == id }
+                EncryptedTerminalStore.EmployeeTemplate(
+                    id, value.first, value.second, value.third,
+                    employeeJson.optString("next_punch", "IN"),
+                    employeeJson.optString("session_status", "none"),
+                    employeeJson.optString("last_punch_at").takeIf { it.isNotBlank() }
+                )
+            }
         }
         val cfg = obj.getJSONObject("terminal_config")
         return Bundle(obj.getLong("company_id"), obj.getString("company_name"),
