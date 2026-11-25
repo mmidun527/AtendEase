@@ -56,6 +56,30 @@ class TerminalApi(private val baseUrl: String) {
             cfg.optInt("face_rearm_seconds", 3), cfg.optInt("punch_cooldown_minutes", 2), templates)
     }
 
+    fun syncOfflinePunches(token: String, punches: List<EncryptedTerminalStore.PendingPunch>): Set<String> {
+        if (punches.isEmpty()) return emptySet()
+        val events = org.json.JSONArray()
+        punches.forEach { punch ->
+            events.put(JSONObject()
+                .put("event_id", punch.eventId)
+                .put("employee_id", punch.employeeId)
+                .put("event_type", punch.eventType)
+                .put("confidence", punch.confidence.toDouble())
+                .put("captured_at", java.time.Instant.ofEpochMilli(punch.deviceCapturedAt).toString()))
+        }
+        val response = JSONObject(request("POST", "/api/terminal/offline-punches/sync", token,
+            JSONObject().put("events", events).toString()))
+        val completed = mutableSetOf<String>()
+        val results = response.getJSONArray("results")
+        for (i in 0 until results.length()) {
+            val result = results.getJSONObject(i)
+            if (result.optString("status") in setOf("recorded", "review_required")) {
+                completed += result.getString("event_id")
+            }
+        }
+        return completed
+    }
+
     private fun request(method: String, path: String, token: String?, body: String?): String {
         val url = URL(baseUrl.trimEnd('/') + path)
         val connection = (url.openConnection() as HttpURLConnection).apply {
