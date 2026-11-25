@@ -41,3 +41,5 @@ export type OfflineDirectory = {
 export function saveOfflineDirectory(bundle: unknown): Promise<{ companyId: number; employeeCount: number; templateCount: number; generatedAt: string }>
 export function readOfflineDirectory(companyId: number): Promise<OfflineDirectory | null>
 export function matchOfflineEmbedding(probe: number[], directory: OfflineDirectory): { matched: boolean; employee: OfflineDirectory['employees'][number] | null; similarity: number }
+
+export function matchOfflineEmbedding(probe: number[], directory: OfflineDirectory): { matched: boolean; employee: OfflineDirectory['employees'][number] | null; similarity: number }
