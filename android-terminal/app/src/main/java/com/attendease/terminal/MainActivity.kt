@@ -122,6 +122,7 @@ class MainActivity : ComponentActivity() {
                         config.stabilitySeconds * 1000L,
                         config.rearmSeconds * 1000L
                     )
+                    TerminalSyncScheduler.enqueue(applicationContext)
                     runOnUiThread {
                         login.isEnabled = true
                         templates = bundle.employees
@@ -210,8 +211,11 @@ class MainActivity : ComponentActivity() {
                         if (employee != null) {
                             try {
                                 check(config.companyId == provisionedCompanyId && provisionedCompanyId > 0L) { "Terminal company is not provisioned." }
+                                store.validateCooldown(
+                                    provisionedCompanyId, employee.employeeId, now, config.cooldownMinutes
+                                )
                                 val eventType = store.nextPunchType(provisionedCompanyId, employee.employeeId)
-                                val queued = store.enqueuePunch(
+                                store.enqueuePunch(
                                     provisionedCompanyId, employee.employeeId, eventType,
                                     accepted!!.similarity, now
                                 )
