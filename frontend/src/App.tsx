@@ -1523,6 +1523,7 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
       sessionStorage.setItem('attendease_admin_username',result.username)
       sessionStorage.setItem('attendease_admin_role',result.role)
       sessionStorage.setItem('attendease_company_name',result.company_name || '')
+      sessionStorage.setItem('attendease_company_id',String(result.company_id || ''))
       if (result.force_password_reset) sessionStorage.setItem('attendease_force_password_reset','true')
       else sessionStorage.removeItem('attendease_force_password_reset')
       onLogin(result.access_token)
