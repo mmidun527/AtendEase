@@ -1349,3 +1349,11 @@ button,a,input,select,textarea{touch-action:manipulation}
 @media (display-mode: standalone){
   .terminal-app-shell .main-content{padding-top:env(safe-area-inset-top)}
 }
+
+
+/* Terminal accounts launch directly into a dedicated full-viewport attendance screen. */
+.terminal-app-shell{min-height:100dvh;width:100%;overflow:hidden;background:#f4f7fa}
+.terminal-app-shell .main-content{width:100%;max-width:none;min-height:100dvh;margin:0;padding:0}
+.terminal-app-shell .terminal-page{width:100%;max-width:none;min-height:100dvh}
+.terminal-app-shell .terminal-fullscreen-mode{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;margin:0;z-index:1000}
+.terminal-signout-toggle{min-height:44px;padding:10px 12px;white-space:nowrap}
