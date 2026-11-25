@@ -35,7 +35,7 @@ from .auth_service import get_current_admin, require_admin, verify_password, iss
 from .department_service import ensure_initial_assignment, change_employee_department, india_business_date
 from .schemas import (
     HealthResponse, DepartmentCreate, DepartmentRead, DepartmentUpdate, DepartmentDeactivate, EmployeeDepartmentAssignmentRequest,
-    EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate, AutoPunchPayload, PendingPunchResolutionPayload
+    EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate, AutoPunchPayload, PendingPunchResolutionPayload, OfflinePunchSyncPayload
 )
 
 APP_VERSION = "0.16.0"
@@ -2431,6 +2431,77 @@ def terminal_offline_bundle(db: Session = Depends(get_db), user=Depends(get_curr
             "manual_scan_button_enabled": cfg.manual_scan_button_enabled,
         },
     }
+
+
+
+
+class OfflinePunchBatchPayload(BaseModel):
+    events: list[OfflinePunchSyncPayload] = Field(min_length=1, max_length=100)
+
+
+@app.post("/api/terminal/offline-punches/sync")
+def sync_offline_terminal_punches(payload: OfflinePunchBatchPayload, db: Session = Depends(get_db), user=Depends(get_current_admin)):
+    """Idempotently replay offline punches in device timestamp order."""
+    from .session_service import get_or_reconcile_session, last_valid_punch
+    if user.role not in ("terminal", "admin"):
+        raise HTTPException(status_code=403, detail="Terminal or administrator role required.")
+    now = now_ist_naive()
+    results = []
+    for item in sorted(payload.events, key=lambda event: event.captured_at):
+        event_uuid = str(uuid.UUID(item.event_id))
+        captured = item.captured_at
+        if captured.tzinfo is not None:
+            captured = captured.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+        if captured > now + timedelta(minutes=5) or captured < now - timedelta(hours=48):
+            results.append({"event_id": event_uuid, "status": "rejected", "reason": "Timestamp outside permitted sync window."})
+            continue
+        prior = db.query(models.OfflinePunchReceipt).filter_by(event_uuid=event_uuid).first()
+        if prior:
+            results.append({"event_id": event_uuid, "status": prior.result_status, "punch_event_id": prior.punch_event_id, "duplicate": True})
+            continue
+        employee = db.query(models.Employee).filter(models.Employee.id == item.employee_id, models.Employee.is_active.is_(True)).with_for_update().first()
+        if employee is None or item.confidence < SIMILARITY_THRESHOLD:
+            results.append({"event_id": event_uuid, "status": "rejected", "reason": "Employee unavailable or confidence below threshold."})
+            continue
+        settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+        current = get_or_reconcile_session(db, employee, settings, captured)
+        if current and current.status == "stale_pending_review":
+            db.add(models.OfflinePunchReceipt(event_uuid=event_uuid, employee_id=employee.id, captured_at=captured, result_status="review_required"))
+            db.commit()
+            results.append({"event_id": event_uuid, "status": "review_required", "reason": "Existing session requires administrator review."})
+            continue
+        last = last_valid_punch(db, employee.id)
+        if last:
+            elapsed = (captured - last.occurred_at).total_seconds()
+            cooldown = max(2, int(settings.punch_cooldown_minutes or 0) * 60)
+            if elapsed <= 0 or elapsed < cooldown:
+                db.rollback()
+                results.append({"event_id": event_uuid, "status": "rejected", "reason": "Timestamp order or punch cooldown validation failed."})
+                continue
+        expected = "OUT" if current and current.status == "open" else "IN"
+        if (current and current.status != "open") or item.event_type != expected:
+            db.rollback()
+            results.append({"event_id": event_uuid, "status": "rejected", "reason": f"Invalid session state; expected {expected}."})
+            continue
+        event = models.PunchEvent(employee_id=employee.id, event_type=expected, occurred_at=captured, source="android_offline", confidence=item.confidence)
+        db.add(event)
+        db.flush()
+        if expected == "IN":
+            db.add(models.AttendanceSession(employee_id=employee.id, in_event_id=event.id, started_at=captured, status="open", updated_at=captured))
+        else:
+            current.out_event_id = event.id
+            current.ended_at = captured
+            current.status = "closed"
+            current.updated_at = captured
+        db.add(models.OfflinePunchReceipt(event_uuid=event_uuid, employee_id=employee.id, punch_event_id=event.id, captured_at=captured, result_status="recorded"))
+        try:
+            db.commit()
+            results.append({"event_id": event_uuid, "status": "recorded", "punch_event_id": event.id, "event_type": expected})
+        except IntegrityError:
+            db.rollback()
+            prior = db.query(models.OfflinePunchReceipt).filter_by(event_uuid=event_uuid).first()
+            results.append({"event_id": event_uuid, "status": prior.result_status if prior else "retry", "punch_event_id": prior.punch_event_id if prior else None, "duplicate": prior is not None})
+    return {"company_id": user.company_id, "results": results}
 
 
 @app.post("/api/auth/login")
