@@ -3,9 +3,7 @@ package com.attendease.terminal
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.widget.TextView
-import android.widget.LinearLayout
-import android.widget.FrameLayout
+import android.widget.*
 import android.view.Gravity
 import android.graphics.Color
 import androidx.activity.ComponentActivity
@@ -28,118 +26,151 @@ import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
     private lateinit var cameraExecutor: ExecutorService
-    private lateinit var previewView: PreviewView
     private lateinit var status: TextView
     private lateinit var detail: TextView
+    private lateinit var previewView: PreviewView
+    private val store by lazy { EncryptedTerminalStore(this) }
+    private val config by lazy { TerminalConfig(this) }
     private var faceEngine: LocalFaceEngine? = null
     private val processing = AtomicBoolean(false)
     private var lastMessageAt = 0L
+    private var provisionedCompanyId = 0L
+    private var templates: List<EncryptedTerminalStore.EmployeeTemplate> = emptyList()
 
-    private val permission = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else status.text = "Camera permission is required"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         cameraExecutor = Executors.newSingleThreadExecutor()
+        showLogin()
+    }
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(15, 23, 42))
-            setPadding(24, 32, 24, 24)
+    private fun baseLayout(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundColor(Color.rgb(15, 23, 42))
+        setPadding(28, 36, 28, 28)
+    }
+
+    private fun label(value: String, size: Float = 14f): TextView = TextView(this).apply {
+        text = value; textSize = size; setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER
+        setPadding(6, 10, 6, 10)
+    }
+
+    private fun showLogin() {
+        val root = baseLayout()
+        root.addView(label("AtendEase", 30f))
+        root.addView(label("ANDROID ATTENDANCE TERMINAL", 12f))
+        val url = EditText(this).apply {
+            hint = "Backend URL (https://...)"
+            setSingleLine()
+            setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
+            setText(config.baseUrl.takeUnless { it.contains("YOUR-RENDER") } ?: "")
         }
-        val heading = TextView(this).apply {
-            text = "AtendEase"
-            textSize = 28f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
+        val username = EditText(this).apply {
+            hint = "Terminal username"; setSingleLine()
+            setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
         }
-        val subtitle = TextView(this).apply {
-            text = "ON-DEVICE FACE TERMINAL"
-            textSize = 12f
-            setTextColor(Color.rgb(148, 163, 184))
-            gravity = Gravity.CENTER
-            setPadding(0, 6, 0, 20)
+        val password = EditText(this).apply {
+            hint = "Password"; setSingleLine()
+            inputType = 0x00000081
+            setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
         }
+        status = label("Sign in using the Terminal account created in AtendEase.")
+        detail = label("Internet is required for first-time setup. Attendance remains disabled in this setup phase.", 12f)
+        val login = Button(this).apply { text = "Sign in & download company data" }
+        root.addView(url); root.addView(username); root.addView(password)
+        root.addView(login); root.addView(status); root.addView(detail)
+        setContentView(root)
+        login.setOnClickListener {
+            val base = url.text.toString().trim().trimEnd('/')
+            val user = username.text.toString().trim()
+            val pass = password.text.toString()
+            if (!base.startsWith("https://") || user.isBlank() || pass.isBlank()) {
+                status.text = "Enter a valid HTTPS backend URL, username and password."
+                return@setOnClickListener
+            }
+            login.isEnabled = false
+            status.text = "Signing in…"
+            config.baseUrl = base
+            Executors.newSingleThreadExecutor().execute {
+                try {
+                    val api = TerminalApi(base)
+                    val session = api.login(user, pass)
+                    check(session.role == "terminal" || session.role == "admin") {
+                        "Use a Terminal account or an administrator account."
+                    }
+                    val bundle = api.downloadBundle(session.token)
+                    check(bundle.companyId == session.companyId) { "Company mismatch. Provisioning stopped." }
+                    check(bundle.employees.isNotEmpty()) { "No enrolled employee face templates are available for this company." }
+                    config.token = session.token
+                    config.companyId = session.companyId
+                    config.companyName = session.companyName
+                    store.saveDirectory(bundle.companyId, bundle.employees, bundle.modelVersion)
+                    runOnUiThread {
+                        login.isEnabled = true
+                        templates = bundle.employees
+                        provisionedCompanyId = bundle.companyId
+                        showTerminal("Connected to ${bundle.companyName}", "${bundle.employees.size} employee face templates downloaded and encrypted on this phone. Model: ${bundle.modelVersion}")
+                    }
+                } catch (error: Exception) {
+                    runOnUiThread {
+                        login.isEnabled = true
+                        status.text = "Setup failed"
+                        detail.text = error.localizedMessage ?: "Could not connect to AtendEase."
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showTerminal(message: String, info: String) {
+        val root = baseLayout()
+        root.addView(label("AtendEase", 28f))
+        root.addView(label(config.companyName, 18f))
         previewView = PreviewView(this).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
-        val cameraFrame = FrameLayout(this).apply {
-            addView(previewView, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            ))
+        root.addView(previewView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        status = label(message, 16f)
+        detail = label(info, 12f)
+        root.addView(status); root.addView(detail)
+        val signOut = Button(this).apply { text = "Sign out" }
+        root.addView(signOut)
+        signOut.setOnClickListener {
+            config.token = null
+            templates = emptyList()
+            showLogin()
         }
-        status = TextView(this).apply {
-            text = "Starting camera…"
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setPadding(8, 20, 8, 12)
-        }
-        detail = TextView(this).apply {
-            text = "Loading local face models…"
-            textSize = 12f
-            setTextColor(Color.rgb(148, 163, 184))
-            gravity = Gravity.CENTER
-            setPadding(8, 4, 8, 12)
-        }
-        val foot = TextView(this).apply {
-            text = "Attendance recording remains disabled until a verified company directory is provisioned."
-            textSize = 12f
-            setTextColor(Color.rgb(251, 191, 36))
-            gravity = Gravity.CENTER
-            setPadding(8, 12, 8, 8)
-        }
-        root.addView(heading)
-        root.addView(subtitle)
-        root.addView(cameraFrame, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
-        root.addView(status)
-        root.addView(detail)
-        root.addView(foot)
         setContentView(root)
-
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
-            PackageManager.PERMISSION_GRANTED) startCamera()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else permission.launch(Manifest.permission.CAMERA)
     }
 
     private fun startCamera() {
-        status.text = "Loading local YuNet/SFace models…"
+        status.text = "Loading on-device face recognition…"
         cameraExecutor.execute {
             try {
                 faceEngine = LocalFaceEngine(applicationContext)
-                runOnUiThread { detail.text = "Models loaded • recognition runs on this device" }
+                runOnUiThread { detail.text = "Local models ready • encrypted company directory loaded" }
             } catch (error: Exception) {
-                runOnUiThread {
-                    status.text = "Face models unavailable"
-                    detail.text = error.localizedMessage ?: "Could not initialize OpenCV"
-                }
+                runOnUiThread { status.text = "Face models unavailable"; detail.text = error.localizedMessage ?: "OpenCV initialization failed" }
             }
         }
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
             val provider = providerFuture.get()
-            val preview = Preview.Builder().build().also {
-                it.surfaceProvider = previewView.surfaceProvider
-            }
-            val analysis = ImageAnalysis.Builder()
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .build()
+            val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+            val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
             analysis.setAnalyzer(cameraExecutor) { image -> analyzeFrame(image) }
             try {
                 provider.unbindAll()
-                provider.bindToLifecycle(
-                    this, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis
-                )
-                status.text = "Camera connected • initializing recognition"
-            } catch (error: Exception) {
-                status.text = "Camera could not start: ${error.localizedMessage}"
-            }
+                provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis)
+                status.text = "Camera connected • ready for local matching"
+            } catch (error: Exception) { status.text = "Camera could not start: ${error.localizedMessage}" }
         }, ContextCompat.getMainExecutor(this))
     }
 
@@ -150,22 +181,26 @@ class MainActivity : ComponentActivity() {
             val bgr = imageProxyToBgr(proxy)
             try {
                 val vector = engine.embedding(bgr)
+                val match = engine.bestMatch(vector, templates.map { it.employeeId to it.embedding })
                 val now = System.currentTimeMillis()
                 if (now - lastMessageAt > 1200) {
                     lastMessageAt = now
+                    val employee = match?.takeIf { it.matched }?.let { hit -> templates.firstOrNull { it.employeeId == hit.employeeId } }
                     runOnUiThread {
-                        status.text = "Face detected • local feature extracted"
-                        detail.text = "SFace vector ready (${vector.size} values) • waiting for company employee data"
+                        if (employee != null) {
+                            status.text = "Recognized: ${employee.fullName}"
+                            detail.text = "Employee ID ${employee.employeeCode} • similarity ${"%.3f".format(match!!.score)} • local only"
+                        } else {
+                            status.text = "Face detected • no employee match"
+                            detail.text = "Keep your face centered and look at the camera"
+                        }
                     }
                 }
             } catch (error: IllegalArgumentException) {
                 val now = System.currentTimeMillis()
                 if (now - lastMessageAt > 1200) {
                     lastMessageAt = now
-                    runOnUiThread {
-                        status.text = error.message ?: "Position your face in the camera"
-                        detail.text = "Recognition is processed locally on this phone"
-                    }
+                    runOnUiThread { status.text = error.message ?: "Position your face in the camera" }
                 }
             } catch (error: Exception) {
                 val now = System.currentTimeMillis()
@@ -174,27 +209,19 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread { detail.text = "Recognition error: ${error.localizedMessage}" }
                 }
             } finally { bgr.release() }
-        } finally {
-            proxy.close()
-            processing.set(false)
-        }
+        } finally { proxy.close(); processing.set(false) }
     }
 
     private fun imageProxyToBgr(image: ImageProxy): Mat {
         require(image.format == android.graphics.ImageFormat.YUV_420_888) { "Unsupported camera image format" }
-        val width = image.width
-        val height = image.height
-        val y = image.planes[0]
-        val u = image.planes[1]
-        val v = image.planes[2]
+        val width = image.width; val height = image.height
+        val y = image.planes[0]; val u = image.planes[1]; val v = image.planes[2]
         val nv21 = ByteArray(width * height * 3 / 2)
         copyPlane(y.buffer, y.rowStride, y.pixelStride, width, height, nv21, 0)
         var offset = width * height
-        for (row in 0 until height / 2) {
-            for (col in 0 until width / 2) {
-                nv21[offset++] = v.buffer.get(row * v.rowStride + col * v.pixelStride)
-                nv21[offset++] = u.buffer.get(row * u.rowStride + col * u.pixelStride)
-            }
+        for (row in 0 until height / 2) for (col in 0 until width / 2) {
+            nv21[offset++] = v.buffer.get(v.buffer.position() + row * v.rowStride + col * v.pixelStride)
+            nv21[offset++] = u.buffer.get(u.buffer.position() + row * u.rowStride + col * u.pixelStride)
         }
         val yuv = Mat(height + height / 2, width, CvType.CV_8UC1)
         yuv.put(0, 0, nv21)
@@ -218,7 +245,7 @@ class MainActivity : ComponentActivity() {
         width: Int, height: Int, output: ByteArray, outputOffset: Int) {
         var out = outputOffset
         for (row in 0 until height) for (col in 0 until width) {
-            output[out++] = buffer.get(row * rowStride + col * pixelStride)
+            output[out++] = buffer.get(buffer.position() + row * rowStride + col * pixelStride)
         }
     }
 
