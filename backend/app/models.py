@@ -287,7 +287,22 @@ class AttendanceSettings(TenantMixin, Base):
     manual_scan_button_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
-_TENANT_MODELS = [Department, Employee, EmployeeDepartmentAssignment, ShiftRule, FaceTemplate, FaceEnrollmentImage, PunchEvent, AttendanceSession, PendingAttendancePunch, DailyAttendance, AdminUser, AuditLog, FaceRecognitionGrant, AttendanceCalendarDay, AttendanceSettings]
+class OfflinePunchReceipt(TenantMixin, Base):
+    """Idempotency receipt for an Android terminal offline punch event."""
+    __tablename__ = "offline_punch_receipts"
+    __table_args__ = (
+        UniqueConstraint("company_id", "event_uuid", name="uq_offline_receipt_company_event"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_uuid: Mapped[str] = mapped_column(String(36), nullable=False)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
+    punch_event_id: Mapped[int | None] = mapped_column(ForeignKey("punch_events.id"), nullable=True)
+    result_status: Mapped[str] = mapped_column(String(30), default="recorded", nullable=False)
+    captured_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+_TENANT_MODELS = [Department, Employee, EmployeeDepartmentAssignment, ShiftRule, FaceTemplate, FaceEnrollmentImage, PunchEvent, AttendanceSession, PendingAttendancePunch, DailyAttendance, AdminUser, AuditLog, FaceRecognitionGrant, AttendanceCalendarDay, AttendanceSettings, OfflinePunchReceipt]
 
 @event.listens_for(OrmSession, "do_orm_execute")
 def _apply_company_scope(execute_state):
@@ -392,17 +407,3 @@ class PlatformUserEvent(Base):
     details: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
-
-class OfflinePunchReceipt(TenantMixin, Base):
-    """Idempotency receipt for an Android terminal offline punch event."""
-    __tablename__ = "offline_punch_receipts"
-    __table_args__ = (
-        UniqueConstraint("company_id", "event_uuid", name="uq_offline_receipt_company_event"),
-    )
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    event_uuid: Mapped[str] = mapped_column(String(36), nullable=False)
-    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), nullable=False, index=True)
-    punch_event_id: Mapped[int | None] = mapped_column(ForeignKey("punch_events.id"), nullable=True)
-    result_status: Mapped[str] = mapped_column(String(30), default="recorded", nullable=False)
-    captured_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    received_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
