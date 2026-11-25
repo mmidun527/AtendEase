@@ -104,6 +104,8 @@ class MainActivity : ComponentActivity() {
                     }
                     val bundle = api.downloadBundle(session.token)
                     check(bundle.companyId == session.companyId) { "Company mismatch. Provisioning stopped." }
+                    check(bundle.modelVersion == LocalFaceEngine.MODEL_VERSION) { "Face model version mismatch. Update the Android app before provisioning." }
+                    check(bundle.employees.all { it.embedding.size == 128 }) { "Invalid face template data received from server." }
                     check(bundle.employees.isNotEmpty()) { "No enrolled employee face templates are available for this company." }
                     config.token = session.token
                     config.companyId = session.companyId
