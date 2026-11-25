@@ -14,9 +14,10 @@ class TerminalSyncWorker(context: Context, params: WorkerParameters) : Coroutine
             val store = EncryptedTerminalStore(applicationContext)
             val batch = store.pendingPunches().filter { it.companyId == config.companyId }.take(100)
             if (batch.isEmpty()) return@withContext Result.success()
-            val completed = TerminalApi(config.baseUrl).syncOfflinePunches(token, batch)
+            val (completed, rejected) = TerminalApi(config.baseUrl).syncOfflinePunches(token, batch)
             store.markSynced(completed)
-            if (completed.size == batch.size) Result.success() else Result.retry()
+            store.markRejected(rejected)
+            if (completed.size + rejected.size == batch.size) Result.success() else Result.retry()
         } catch (_: Exception) {
             Result.retry()
         }
