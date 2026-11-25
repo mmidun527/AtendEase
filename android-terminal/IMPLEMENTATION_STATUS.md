@@ -1,25 +1,31 @@
 # Android terminal implementation status
 
 ## Implemented in this branch
-- Native Android app with CameraX front-camera preview and local YuNet/SFace inference.
-- Existing AtendEase login and company-scoped offline-bundle download.
-- HTTPS-only backend URL validation and encrypted terminal token/settings storage.
-- Encrypted local employee face-template directory using Android Keystore AES-GCM.
-- Company ID, model version and 128-value embedding validation before provisioning.
-- Local cosine matching using the company's configured similarity threshold.
-- Consecutive-frame and time-window stability gate using company settings.
-- Re-arm protection: the same employee must leave the camera frame for the configured re-arm period before another recognition is accepted.
+- Native Android CameraX terminal with local YuNet/SFace face recognition.
+- Existing AtendEase login and tenant-scoped employee directory/template provisioning.
+- Encrypted Android Keystore-backed employee directory, terminal credentials and offline punch queue.
+- Company/model validation and server-provisioned employee session state (next IN/OUT, stale-review state and last punch time).
+- Configurable local face threshold, consecutive-frame stability and re-arm protection.
+- Local attendance event queue with UUID idempotency keys, face confidence and device capture timestamps.
+- Local punch sequencing based on the provisioned session state and queued events.
+- Local enforcement of configured punch cooldown.
+- Network-constrained WorkManager job for automatic background synchronization.
+- Backend `POST /api/terminal/offline-punches/sync` with tenant scoping, UUID idempotency receipts, chronological replay, employee/face-confidence/timestamp validation, session sequence validation, cooldown enforcement and stale-session review handling.
+- Server daily attendance recalculation after successful replay.
 
-## Current behaviour
-The Android app can provision an employee directory and show a stable local identity match. It does not yet create IN/OUT punches. This is intentional: the app must first receive the backend's current session state and reproduce the existing attendance rules without inventing an alternating IN/OUT sequence.
+## Important behaviour and limitations
+- An employee whose session is already marked stale/review-required cannot be punched automatically.
+- Events outside the 48-hour replay window, events with invalid sequence/timing, or events below the server similarity threshold are rejected and retained locally for diagnostics; the local terminal blocks another punch for that employee until the directory is reprovisioned / issue is resolved.
+- Events captured during a stale session are marked for administrator review and are not inserted as confirmed punch events.
+- Server uses the existing session and attendance services; it does not blindly alternate IN/OUT.
+- Terminal currently authenticates with an existing AtendEase terminal/admin user token. Device-specific registration and revocation are still outstanding.
+- No physical Android test, Gradle build result, API integration test, or Python/Android model parity test has been verified in this environment.
 
-## Remaining before offline attendance can be used
-1. Provision each employee's current attendance session / last valid punch and relevant policy state.
-2. Implement local punch decisions matching the existing backend session, cooldown, attendance-day boundary, stale-session, shift and night-shift behaviour.
-3. Persist offline events transactionally with UUID idempotency keys and original device timestamps.
-4. Add authenticated idempotent sync ingestion on the backend, duplicate handling and conflict responses.
-5. Add WorkManager retry sync and server acknowledgements.
-6. Automated tests, Python-vs-Android parity tests and physical Android testing.
+## Required before production use
+1. Run backend tests and deploy the additive receipt table migration safely.
+2. Verify Android Gradle build and test on the actual Android terminal phone.
+3. Validate local recognition, airplane-mode punches, reconnect replay, duplicate retries, clock drift, cooldown and stale-session review with test employees.
+4. Add device registration/revocation and operational monitoring.
+5. Review rejected/review-required queue items in the admin dashboard.
 
-## Rollout safety
-Do not use this engineering preview for payroll or real attendance yet. The existing PWA remains the production terminal until local attendance policy parity, sync, and real-device testing are complete.
+Keep the existing PWA as the production attendance terminal until these validations pass. Do not rely on this Android preview for payroll yet.
