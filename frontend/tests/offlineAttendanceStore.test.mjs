@@ -29,3 +29,33 @@ test('rejects invalid device timestamps', () => {
     companyId: 1, employeeId: 2, type: 'OUT', occurredAt: 'not-a-date',
   }), /timestamp/)
 })
+
+import { matchOfflineEmbedding } from '../src/offlineAttendanceStore.js'
+
+test('matches the highest cosine-similarity employee using the server threshold', () => {
+  const directory = {
+    similarityThreshold: 0.45,
+    employees: [{ id: 12, employeeCode: 'E12', fullName: 'Employee 12' }],
+    templates: [{ employeeId: 12, embedding: Array.from({ length: 128 }, (_, i) => i === 0 ? 1 : 0) }],
+  }
+  const result = matchOfflineEmbedding(Array.from({ length: 128 }, (_, i) => i === 0 ? 1 : 0), directory)
+  assert.equal(result.matched, true)
+  assert.equal(result.employee.id, 12)
+  assert.equal(result.similarity, 1)
+})
+
+test('does not match a vector below the configured threshold', () => {
+  const directory = {
+    similarityThreshold: 0.9,
+    employees: [{ id: 12, employeeCode: 'E12', fullName: 'Employee 12' }],
+    templates: [{ employeeId: 12, embedding: Array.from({ length: 128 }, (_, i) => i === 0 ? 1 : 0) }],
+  }
+  const probe = Array.from({ length: 128 }, (_, i) => i === 1 ? 1 : 0)
+  const result = matchOfflineEmbedding(probe, directory)
+  assert.equal(result.matched, false)
+  assert.equal(result.employee, null)
+})
+
+test('rejects invalid embedding vectors', () => {
+  assert.throws(() => matchOfflineEmbedding([1, 2], { templates: [], employees: [] }), /128-value/)
+})
