@@ -208,8 +208,20 @@ class MainActivity : ComponentActivity() {
                     val employee = accepted?.let { hit -> templates.firstOrNull { it.employeeId == hit.employeeId } }
                     runOnUiThread {
                         if (employee != null) {
-                            status.text = "Verified: ${employee.fullName}"
-                            detail.text = "Employee ID ${employee.employeeCode} • similarity ${"%.3f".format(accepted!!.similarity)} • stable local match"
+                            try {
+                                check(config.companyId == provisionedCompanyId && provisionedCompanyId > 0L) { "Terminal company is not provisioned." }
+                                val eventType = store.nextPunchType(provisionedCompanyId, employee.employeeId)
+                                val queued = store.enqueuePunch(
+                                    provisionedCompanyId, employee.employeeId, eventType,
+                                    accepted!!.similarity, now
+                                )
+                                TerminalSyncScheduler.enqueue(applicationContext)
+                                status.text = "${employee.fullName} • ${eventType} saved"
+                                detail.text = "Employee ID ${employee.employeeCode} • securely queued • syncing when online"
+                            } catch (error: Exception) {
+                                status.text = "Attendance not recorded"
+                                detail.text = error.localizedMessage ?: "Could not safely determine the next attendance action."
+                            }
                         } else if (match?.matched == true) {
                             status.text = "Face match candidate • verifying stability"
                             detail.text = "Hold position for ${config.stabilitySeconds}s"
