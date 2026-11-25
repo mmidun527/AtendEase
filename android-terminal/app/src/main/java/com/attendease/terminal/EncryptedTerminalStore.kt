@@ -94,7 +94,10 @@ class EncryptedTerminalStore(context: Context) {
     fun nextPunchType(companyId: Long, employeeId: Long): String {
         val queued = readQueue().filter { it.companyId == companyId && it.employeeId == employeeId }
             .maxByOrNull { it.deviceCapturedAt }
-        if (queued != null) return if (queued.eventType == "IN") "OUT" else "IN"
+        if (queued != null) {
+            check(queued.syncState != "rejected") { "This employee's last offline punch needs administrator review. Do not record another punch yet." }
+            return if (queued.eventType == "IN") "OUT" else "IN"
+        }
         val directory = readDirectory()?.takeIf { it.first == companyId }?.second
             ?: throw IllegalStateException("Company employee directory is not provisioned.")
         val employee = directory.firstOrNull { it.employeeId == employeeId }
