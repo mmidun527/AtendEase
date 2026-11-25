@@ -5,7 +5,7 @@
   "description": "AtendEase workforce attendance and face terminal",
   "start_url": "/",
   "scope": "/",
-  "display": "standalone",
+  "display": "fullscreen",
   "orientation": "portrait",
   "background_color": "#f4f7fb",
   "theme_color": "#17395b",
