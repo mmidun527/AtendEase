@@ -1,30 +1,39 @@
 package com.attendease.terminal
 
 /**
- * Requires the same employee to remain the best match over consecutive frames
- * and for the configured stability duration. A miss or identity change resets
- * the candidate. This class never records attendance.
+ * Accepts a match only after consecutive consistent frames and a stability
+ * window. A previously accepted person must leave the frame for the re-arm
+ * duration before that same person can be accepted again.
  */
 class StableFaceGate(
     private val requiredFrames: Int,
-    private val stabilityMillis: Long
+    private val stabilityMillis: Long,
+    private val rearmMillis: Long
 ) {
     data class Accepted(val employeeId: Long, val similarity: Float)
 
     private var candidateId: Long? = null
     private var candidateFrames = 0
     private var candidateSince = 0L
-    private var lastAcceptedId: Long? = null
-    private var lastAcceptedAt = 0L
+    private var blockedEmployeeId: Long? = null
+    private var absentSince = 0L
 
     init {
-        require(requiredFrames >= 1)
-        require(stabilityMillis >= 0)
+        require(requiredFrames >= 1 && stabilityMillis >= 0 && rearmMillis >= 0)
     }
 
     @Synchronized
     fun observe(match: LocalFaceEngine.Match?, now: Long): Accepted? {
         if (match == null || !match.matched) {
+            resetCandidate()
+            if (absentSince == 0L) absentSince = now
+            if (blockedEmployeeId != null && now - absentSince >= rearmMillis) {
+                blockedEmployeeId = null
+            }
+            return null
+        }
+        absentSince = 0L
+        if (blockedEmployeeId == match.employeeId) {
             resetCandidate()
             return null
         }
@@ -36,13 +45,7 @@ class StableFaceGate(
         }
         candidateFrames += 1
         if (candidateFrames < requiredFrames || now - candidateSince < stabilityMillis) return null
-
-        // Do not repeatedly announce the same continuously-present face.
-        if (lastAcceptedId == match.employeeId && now - lastAcceptedAt < stabilityMillis.coerceAtLeast(1)) {
-            return null
-        }
-        lastAcceptedId = match.employeeId
-        lastAcceptedAt = now
+        blockedEmployeeId = match.employeeId
         resetCandidate()
         return Accepted(match.employeeId, match.score)
     }
@@ -50,8 +53,8 @@ class StableFaceGate(
     @Synchronized
     fun reset() {
         resetCandidate()
-        lastAcceptedId = null
-        lastAcceptedAt = 0L
+        blockedEmployeeId = null
+        absentSince = 0L
     }
 
     private fun resetCandidate() {
