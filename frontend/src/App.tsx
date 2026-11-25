@@ -762,7 +762,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
   </section>
 }
 
-function FaceTerminal() {
+function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => void; autoFullscreen?: boolean } = {}) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream|null>(null)
   const terminalRootRef = useRef<HTMLElement|null>(null)
@@ -785,7 +785,7 @@ function FaceTerminal() {
   const [manualScanButtonEnabled,setManualScanButtonEnabled] = useState(true)
   const [scanInProgress,setScanInProgress] = useState(false)
   const [scanArmed,setScanArmed] = useState(true)
-  const [fullscreenMode,setFullscreenMode] = useState(false)
+  const [fullscreenMode,setFullscreenMode] = useState(autoFullscreen)
   const [pwaInstalled,setPwaInstalled] = useState(()=>isPwaInstalled())
   const [installAvailable,setInstallAvailable] = useState(()=>Boolean(getInstallPrompt()))
   const [showInstallHelp,setShowInstallHelp] = useState(false)
@@ -1390,6 +1390,7 @@ function FaceTerminal() {
         {!pwaInstalled&&<button className="secondary-btn terminal-install-toggle" onClick={()=>void installPwaApp()} aria-label="Install AtendEase on this device">
           <Download size={15}/>{installAvailable?'Install app':'Install guide'}
         </button>}
+        {onLogout&&<button className="secondary-btn terminal-signout-toggle" onClick={onLogout}>Sign out</button>}
         <button className="secondary-btn terminal-fullscreen-toggle" onClick={toggleFullscreen}>
           {fullscreenMode?<Minimize2 size={16}/>:<Maximize2 size={16}/>}
           {fullscreenMode?'Exit full screen':'Full screen'}
@@ -3108,7 +3109,7 @@ function App() {
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
   if (sessionStorage.getItem('attendease_force_password_reset') === 'true') return <PasswordChangeRequired onComplete={()=>{sessionStorage.clear();setSessionToken('')}} />
-  if (role === 'terminal') return <div className="app-shell terminal-app-shell"><main className="main-content"><header className="topbar"><div>AttendEase / Face terminal</div><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken('')}}>Sign out</button></header><FaceTerminal/><footer>AttendEase · Employee Attendance Management</footer></main></div>
+  if (role === 'terminal') return <div className="app-shell terminal-app-shell"><main className="main-content"><FaceTerminal autoFullscreen onLogout={()=>{sessionStorage.clear();setSessionToken('')}} /></main></div>
 
   async function downloadEmployeeFile(format:'csv'|'xlsx') {
     try {
