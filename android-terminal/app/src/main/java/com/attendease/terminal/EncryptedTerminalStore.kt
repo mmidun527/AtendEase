@@ -137,6 +137,14 @@ class EncryptedTerminalStore(context: Context) {
         })
     }
 
+    @Synchronized
+    fun markRejected(eventIds: Set<String>) {
+        if (eventIds.isEmpty()) return
+        writeQueue(readQueue().map {
+            if (eventIds.contains(it.eventId)) it.copy(syncState = "rejected") else it
+        })
+    }
+
     private fun readQueue(): List<PendingPunch> {
         val raw = getEncrypted("punch_queue") ?: return emptyList()
         val array = JSONArray(raw)
