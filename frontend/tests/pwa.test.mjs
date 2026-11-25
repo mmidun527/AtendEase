@@ -39,10 +39,13 @@ test('service worker runtime cache is restricted to bundled code, styles and fon
   assert.doesNotMatch(serviceWorker, /url\.pathname\.startsWith\('\/uploads\/'\)/)
 })
 
-test('offline navigation shows an unavailable message instead of stale attendance data', () => {
-  assert.match(serviceWorker, /fetch\(request\)\.catch\(async \(\) =>/)
+test('offline navigation falls back to the cached application shell without caching attendance data', () => {
+  assert.match(serviceWorker, /fetch\(request\)\.then\(async response =>/)
+  assert.match(serviceWorker, /cache\.put\('\/index\.html', response\.clone\(\)\)/)
+  assert.match(serviceWorker, /caches\.match\('\/index\.html'\)/)
   assert.match(serviceWorker, /caches\.match\('\/offline\.html'\)/)
   assert.match(serviceWorker, /AtendEase is unavailable offline/)
+  assert.match(serviceWorker, /if \(url\.pathname\.startsWith\('\/api\/'\)\) return/)
 })
 
 test('PWA icon PNGs use the required Android dimensions', async () => {
