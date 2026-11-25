@@ -41,4 +41,5 @@ dependencies {
     implementation("androidx.camera:camera-view:1.4.1")
     implementation("org.opencv:opencv:4.10.0")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
 }
