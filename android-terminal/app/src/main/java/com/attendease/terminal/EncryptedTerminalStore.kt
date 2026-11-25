@@ -146,7 +146,8 @@ class EncryptedTerminalStore(context: Context) {
                 item.getString("event_id"), item.getLong("company_id"),
                 item.getLong("employee_id"), item.getString("event_type"),
                 item.getLong("device_captured_at"), item.getLong("created_at"),
-                item.getString("sync_state")
+                item.getString("sync_state"),
+                item.optDouble("confidence", 0.0).toFloat()
             )
         }
     }
