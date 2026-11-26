@@ -1428,3 +1428,33 @@ body:has(.terminal-app-shell:fullscreen) #root,
   overflow:hidden!important;
   overscroll-behavior:none!important;
 }
+
+
+/* Fullscreen mobile result box: size to content and available viewport height. */
+@media (max-width:760px){
+  .terminal-app-shell .terminal-fullscreen-mode{display:flex;flex-direction:column;min-height:0;height:100dvh;overflow:hidden!important}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-layout{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:8px;flex:1 1 auto;min-height:0;overflow:hidden!important}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-camera{min-height:0;min-width:0;overflow:hidden}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-result-panel{box-sizing:border-box;width:100%;min-width:0;min-height:0;max-height:clamp(148px,34dvh,250px);padding:clamp(9px,1.8dvh,14px);overflow:hidden!important;display:flex;flex-direction:column;gap:5px}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-result-panel>.terminal-section-heading{flex:0 0 auto;margin:0 0 4px}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-idle-state{flex:1 1 auto;min-height:0;padding:clamp(5px,1.5dvh,14px);gap:clamp(5px,1dvh,10px)}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-idle-icon{width:clamp(38px,7dvh,62px);height:clamp(38px,7dvh,62px);flex:0 0 auto;margin-bottom:0}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-idle-icon svg{width:clamp(22px,3.5dvh,34px);height:clamp(22px,3.5dvh,34px)}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-idle-state strong{font-size:clamp(11px,1.8dvh,15px)}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-idle-state p{font-size:clamp(9px,1.35dvh,11px);line-height:1.35;margin:3px 0 0}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-result-card{flex:1 1 auto;min-height:0;padding:clamp(5px,1.5dvh,14px);gap:clamp(4px,1dvh,9px)}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-result-icon{width:clamp(38px,7dvh,62px);height:clamp(38px,7dvh,62px);margin-bottom:0}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-result-icon svg{width:clamp(22px,3.5dvh,34px);height:clamp(22px,3.5dvh,34px)}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-result-card h2{font-size:clamp(12px,1.9dvh,16px);margin:0}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-result-card>p{font-size:clamp(9px,1.35dvh,11px);line-height:1.35;margin:2px 0}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-scan-button{flex:0 0 auto;width:100%;min-height:clamp(38px,6dvh,50px);margin:4px 0 0;padding:7px 10px;font-size:clamp(11px,1.7dvh,14px)}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-recent-punch{flex:0 0 auto;margin-top:4px;padding:7px 9px}
+  .terminal-app-shell .terminal-fullscreen-mode .system-foot{display:none}
+}
+@media (max-width:760px) and (max-height:620px){
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-result-panel{max-height:clamp(128px,31dvh,190px);padding:7px 9px}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-result-panel>.terminal-section-heading{margin-bottom:1px}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-idle-state p{display:none}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-idle-icon,.terminal-app-shell .terminal-fullscreen-mode .terminal-result-icon{width:34px;height:34px}
+  .terminal-app-shell .terminal-fullscreen-mode .terminal-scan-button{min-height:36px;margin-top:2px}
+}
