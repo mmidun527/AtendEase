@@ -3029,6 +3029,12 @@ def correct_attendance_event(
             linked.resolved_at = now
             linked.resolution_reason = "Session link retired after admin punch-type correction."
             linked.updated_at = now
+            # Release the unique punch-event references so session reconciliation
+            # can safely rebuild the state from the corrected canonical punch log.
+            if linked.in_event_id == event.id:
+                linked.in_event_id = -linked.id
+            if linked.out_event_id == event.id:
+                linked.out_event_id = None
     event.event_type = payload.event_type
     event.occurred_at = new_time
     event.source = "admin_correction"
@@ -3090,6 +3096,10 @@ def delete_attendance_event(event_id: int, reason: str, db: Session = Depends(ge
         linked.resolved_at = now
         linked.resolution_reason = "Session link retired after admin deleted a punch."
         linked.updated_at = now
+        # A deleted OUT may leave its former IN as the latest valid event.
+        # Free both unique references so the session can be reconstructed.
+        linked.in_event_id = -linked.id
+        linked.out_event_id = None
     _audit(db, user.username, "attendance.deleted", "punch_event", str(event.id), clean_reason,
            {"before": before, "deleted_at": now.isoformat(sep=" ")})
     db.commit()
