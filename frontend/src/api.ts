@@ -922,6 +922,12 @@ export const adminApi = {
       }
     ),
 
+  deleteEvent: (id: number, reason: string) =>
+    request<{ message: string }>(
+      `/api/admin/attendance/events/${id}?reason=${encodeURIComponent(reason)}`,
+      { method: 'DELETE' }
+    ),
+
   correctionHistory: (id: number) =>
     request<{ history: {
       actor: string
