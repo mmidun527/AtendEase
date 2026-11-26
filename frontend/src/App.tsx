@@ -49,6 +49,11 @@ function MonthlyReportsPage() {
   const [directoryError, setDirectoryError] = useState('')
   const [directoryLoaded, setDirectoryLoaded] = useState(false)
   const [punchEmployee, setPunchEmployee] = useState('all')
+  const [editingMonthlyPunch, setEditingMonthlyPunch] = useState<MonthlyReport['punch_log'][number] | null>(null)
+  const [monthlyPunchType, setMonthlyPunchType] = useState<'IN' | 'OUT'>('IN')
+  const [monthlyPunchTime, setMonthlyPunchTime] = useState('')
+  const [monthlyPunchReason, setMonthlyPunchReason] = useState('')
+  const [savingMonthlyPunch, setSavingMonthlyPunch] = useState(false)
   const [year, monthNumber] = month.split('-').map(Number)
 
   const departmentId = departmentFilter === 'all'
@@ -114,6 +119,40 @@ function MonthlyReportsPage() {
     } finally {
       setExporting(false)
     }
+  }
+
+  function openMonthlyPunchEditor(event: MonthlyReport['punch_log'][number]) {
+    setEditingMonthlyPunch(event); setMonthlyPunchType(event.event_type)
+    setMonthlyPunchTime(event.occurred_at.replace(' ', 'T').slice(0, 16))
+    setMonthlyPunchReason(''); setError('')
+  }
+  async function saveMonthlyPunchCorrection(e: FormEvent) {
+    e.preventDefault()
+    if (!editingMonthlyPunch) return
+    if (!monthlyPunchTime || monthlyPunchReason.trim().length < 5) {
+      setError('Enter a valid punch time and a correction reason of at least 5 characters.'); return
+    }
+    if (!window.confirm('Save this punch correction? Monthly attendance, overtime and Excel calculations will use the corrected punch.')) return
+    setSavingMonthlyPunch(true); setError('')
+    try {
+      await adminApi.correctEvent(editingMonthlyPunch.id, {event_type:monthlyPunchType, occurred_at:monthlyPunchTime+':00', reason:monthlyPunchReason.trim()})
+      setEditingMonthlyPunch(null)
+      setNotice('Punch updated. Monthly attendance and Excel calculations have been refreshed.')
+      await load()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not update punch') }
+    finally { setSavingMonthlyPunch(false) }
+  }
+  async function deleteMonthlyPunch(event: MonthlyReport['punch_log'][number]) {
+    const reason = window.prompt('Enter the reason for deleting this punch (minimum 5 characters):')
+    if (reason === null) return
+    if (reason.trim().length < 5) { setError('A deletion reason of at least 5 characters is required.'); return }
+    if (!window.confirm('Delete this punch from attendance calculations? It will remain visible as VOIDED for audit purposes.')) return
+    setError('')
+    try {
+      await adminApi.deleteEvent(event.id, reason.trim())
+      setNotice('Punch deleted. Monthly attendance and Excel exports now exclude it.')
+      await load()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not delete punch') }
   }
 
   const worked = formatDurationMinutes
@@ -396,15 +435,25 @@ function MonthlyReportsPage() {
         <div className="report-filters"><select className="date-input" value={punchEmployee} onChange={event => setPunchEmployee(event.target.value)}><option value="all">All employees</option>{punchEmployees.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}</select></div>
         {punchGroupEntries.map(([group, events]) => <div className="punch-employee-group" key={group}>
           <div className="punch-group-heading"><strong>{group}</strong><span>{events.length} events</span></div>
-          <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date</th><th>Time</th><th>Employee ID</th><th>Employee Name</th><th>Event</th><th>Match Score (%)</th><th>Source</th><th>Record Status</th></tr></thead><tbody>
+          <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date</th><th>Time</th><th>Employee ID</th><th>Employee Name</th><th>Event</th><th>Match Score (%)</th><th>Source</th><th>Record Status</th><th>Actions</th></tr></thead><tbody>
             {events.slice().sort((a, b) => a.occurred_at.localeCompare(b.occurred_at)).map(event => <tr key={event.id}>
               <td>{event.occurred_at.slice(0, 10)}</td><td>{event.occurred_at.slice(11, 19)}</td><td>{event.employee_code}</td><td>{event.full_name}</td>
               <td><span className={'punch-pill ' + event.event_type.toLowerCase()}>{event.event_type}</span></td>
               <td>{event.confidence === null ? '—' : (event.confidence * 100).toFixed(1)}</td><td>{event.source}</td><td>{event.is_voided ? 'VOIDED' : 'Valid'}</td>
+              <td>{!event.is_voided ? <div className="monthly-punch-actions"><button className="secondary-btn" onClick={() => openMonthlyPunchEditor(event)}><Pencil size={13}/> Edit</button><button className="secondary-btn danger-btn" onClick={() => void deleteMonthlyPunch(event)}><Trash2 size={13}/> Delete</button></div> : '—'}</td>
             </tr>)}
           </tbody></table></div>
         </div>)}
         {!punchGroupEntries.length && <div className="empty-cell">No punch events for this reporting period.</div>}
+      </div>}
+      {editingMonthlyPunch && <div className="monthly-punch-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !savingMonthlyPunch) setEditingMonthlyPunch(null) }}>
+        <form className="panel monthly-punch-modal" onSubmit={saveMonthlyPunchCorrection}>
+          <div className="panel-heading"><div><h2>Edit punch record</h2><p>{editingMonthlyPunch.employee_code} · {editingMonthlyPunch.full_name}</p></div><button type="button" className="icon-btn" onClick={() => setEditingMonthlyPunch(null)} aria-label="Close"><X size={18}/></button></div>
+          <label>Punch type<select className="date-input" value={monthlyPunchType} onChange={event => setMonthlyPunchType(event.target.value as 'IN' | 'OUT')}><option value="IN">IN</option><option value="OUT">OUT</option></select></label>
+          <label>Date and time<input className="date-input" type="datetime-local" value={monthlyPunchTime} onChange={event => setMonthlyPunchTime(event.target.value)} required/></label>
+          <label>Reason for correction<textarea className="date-input" value={monthlyPunchReason} onChange={event => setMonthlyPunchReason(event.target.value)} minLength={5} maxLength={1000} required placeholder="Explain why this punch is being corrected."/></label>
+          <div className="monthly-punch-modal-actions"><button type="button" className="secondary-btn" onClick={() => setEditingMonthlyPunch(null)} disabled={savingMonthlyPunch}>Cancel</button><button type="submit" className="primary-btn" disabled={savingMonthlyPunch}>{savingMonthlyPunch ? 'Saving…' : 'Save correction'}</button></div>
+        </form>
       </div>}
       <p className="attendance-disclaimer">Reports use the canonical employee-day calculation and company calendar. Attendance figures are shown through the completed reporting date; scheduled future days are not counted as absences.</p>
     </>}
