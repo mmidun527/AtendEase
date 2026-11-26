@@ -1533,6 +1533,14 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
       sessionStorage.setItem('attendease_admin_role',result.role)
       sessionStorage.setItem('attendease_company_name',result.company_name || '')
       sessionStorage.setItem('attendease_company_id',String(result.company_id || ''))
+      if(result.role==='terminal'){
+        for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id']) {
+          const value=sessionStorage.getItem(key)
+          if(value!==null) localStorage.setItem(key,value)
+        }
+      } else {
+        for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id','attendease_force_password_reset']) localStorage.removeItem(key)
+      }
       if (result.force_password_reset) sessionStorage.setItem('attendease_force_password_reset','true')
       else sessionStorage.removeItem('attendease_force_password_reset')
       onLogin(result.access_token)
@@ -3044,6 +3052,19 @@ function PasswordChangeRequired({onComplete}:{onComplete:()=>void}) {
 }
 
 function App() {
+  // Restore only terminal sessions across browser restarts; admin sessions remain tab-scoped.
+  if (!sessionStorage.getItem('attendease_admin_token')) {
+    const rememberedRole=localStorage.getItem('attendease_admin_role')
+    const rememberedToken=localStorage.getItem('attendease_admin_token')
+    if (rememberedRole==='terminal' && rememberedToken) {
+      for (const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id']) {
+        const value=localStorage.getItem(key)
+        if(value!==null) sessionStorage.setItem(key,value)
+      }
+      const reset=localStorage.getItem('attendease_force_password_reset')
+      if(reset!==null) sessionStorage.setItem('attendease_force_password_reset',reset)
+    }
+  }
   const [sessionToken,setSessionToken] = useState(sessionStorage.getItem('attendease_admin_token') || '')
   const [page, setPage] = useState<Page>('Overview')
   const role = sessionStorage.getItem('attendease_admin_role') || 'admin'
@@ -3120,7 +3141,7 @@ function App() {
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
   if (sessionStorage.getItem('attendease_force_password_reset') === 'true') return <PasswordChangeRequired onComplete={()=>{sessionStorage.clear();setSessionToken('')}} />
-  if (role === 'terminal') return <div className="app-shell terminal-app-shell"><main className="main-content"><FaceTerminal autoFullscreen onLogout={()=>{sessionStorage.clear();setSessionToken('')}} /></main></div>
+  if (role === 'terminal') return <div className="app-shell terminal-app-shell"><main className="main-content"><FaceTerminal autoFullscreen onLogout={()=>{sessionStorage.clear();for(const key of Object.keys(localStorage))if(key.startsWith('attendease_'))localStorage.removeItem(key);setSessionToken('')}} /></main></div>
 
   async function downloadEmployeeFile(format:'csv'|'xlsx') {
     try {
