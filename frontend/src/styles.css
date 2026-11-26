@@ -1357,3 +1357,46 @@ button,a,input,select,textarea{touch-action:manipulation}
 .terminal-app-shell .terminal-page{width:100%;max-width:none;min-height:100dvh}
 .terminal-app-shell .terminal-fullscreen-mode{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;margin:0;z-index:1000}
 .terminal-signout-toggle{min-height:44px;padding:10px 12px;white-space:nowrap}
+
+
+/* Terminal accounts use a bright, high-contrast light theme. */
+.terminal-app-shell,
+.terminal-app-shell .terminal-page,
+.terminal-app-shell .terminal-fullscreen-mode{background:#f4f7fa!important;color:#24364b!important;color-scheme:light}
+.terminal-app-shell .terminal-header,
+.terminal-app-shell .terminal-intro,
+.terminal-app-shell .terminal-company-bar,
+.terminal-app-shell .terminal-camera,
+.terminal-app-shell .terminal-result-panel{color:#24364b;background:#fff}
+.terminal-app-shell .terminal-brand strong,
+.terminal-app-shell .terminal-intro h1,
+.terminal-app-shell .terminal-section-heading h2,
+.terminal-app-shell .terminal-idle-state strong,
+.terminal-app-shell .terminal-result-card h2,
+.terminal-app-shell .terminal-employee-identity strong{color:#20364d!important}
+.terminal-app-shell .terminal-brand span,
+.terminal-app-shell .terminal-intro p,
+.terminal-app-shell .terminal-section-heading p,
+.terminal-app-shell .terminal-idle-state p,
+.terminal-app-shell .terminal-result-card>p,
+.terminal-app-shell .terminal-employee-identity span,
+.terminal-app-shell .system-foot{color:#5f7084!important}
+.terminal-app-shell .terminal-company-bar{background:#fff!important;border-color:#dce5ed!important}
+.terminal-app-shell .terminal-camera,
+.terminal-app-shell .terminal-result-panel{background:#fff!important;border:1px solid #dce5ed!important;box-shadow:0 8px 24px rgba(31,55,79,.07)!important}
+.terminal-app-shell .terminal-state{background:#f1f6fa!important;border-color:#dce5ed!important;color:#344b62!important}
+.terminal-app-shell .terminal-state strong{color:#24425f!important}
+.terminal-app-shell .terminal-state>span:last-child{color:#52677d!important}
+.terminal-app-shell .terminal-idle-state{background:#fff!important}
+.terminal-app-shell .terminal-idle-icon{background:#e8f2ff!important;color:#2868b2!important}
+.terminal-app-shell .terminal-recent-punch{background:#f7fafc!important;border-color:#dce5ed!important}
+.terminal-app-shell .terminal-recent-punch>div:first-child span{color:#63758a!important}
+.terminal-app-shell .terminal-recent-punch>strong{color:#263f58!important}
+.terminal-app-shell .terminal-recent-meta span{color:#64768a!important}
+.terminal-app-shell .terminal-video{background:#15283a}
+.terminal-app-shell .terminal-camera-guide span{background:rgba(12,32,56,.82);color:#fff}
+.terminal-app-shell .terminal-camera-cover{background:linear-gradient(145deg,#edf4fa,#dfe9f2)!important;color:#24364b!important}
+.terminal-app-shell .terminal-camera-cover strong{color:#20364d!important}
+.terminal-app-shell .terminal-camera-cover span{color:#52677d!important}
+.terminal-app-shell .terminal-fullscreen-toggle,
+.terminal-app-shell .terminal-signout-toggle{color:#29445f!important;background:#fff!important;border-color:#cbd8e4!important}
