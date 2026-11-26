@@ -1491,3 +1491,13 @@ body:has(.terminal-app-shell:fullscreen) #root,
   .terminal-app-shell .terminal-fullscreen-mode .terminal-idle-icon,.terminal-app-shell .terminal-fullscreen-mode .terminal-result-icon{width:34px;height:34px;min-width:34px;min-height:34px}
   .terminal-app-shell .terminal-fullscreen-mode .terminal-scan-button{min-height:38px}
 }
+
+/* Monthly report punch-log administration */
+.monthly-punch-actions{display:flex;gap:6px;align-items:center;white-space:nowrap}
+.monthly-punch-actions .secondary-btn{padding:6px 9px;font-size:12px}
+.monthly-punch-modal-backdrop{position:fixed;inset:0;z-index:1200;background:rgba(15,23,42,.56);display:flex;align-items:center;justify-content:center;padding:18px}
+.monthly-punch-modal{width:min(480px,100%);max-height:calc(100dvh - 36px);overflow:auto;display:flex;flex-direction:column;gap:14px;padding:22px;box-shadow:0 24px 80px rgba(0,0,0,.24)}
+.monthly-punch-modal label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600}
+.monthly-punch-modal textarea{min-height:84px;resize:vertical;padding:10px}
+.monthly-punch-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.danger-btn{color:#b42318!important;border-color:#f1b7b2!important}
