@@ -3002,7 +3002,9 @@ def correct_attendance_event(
     event_id: int, payload: AttendanceCorrectionPayload,
     db: Session = Depends(get_db), user=Depends(require_admin)
 ):
-    event = db.get(models.PunchEvent, event_id)
+    event = db.query(models.PunchEvent).join(
+        models.Employee, models.Employee.id == models.PunchEvent.employee_id
+    ).filter(models.PunchEvent.id == event_id, models.Employee.company_id == user.company_id).first()
     if event is None:
         raise HTTPException(status_code=404, detail="Punch event not found.")
     if event.is_voided:
@@ -3020,10 +3022,13 @@ def correct_attendance_event(
         (models.AttendanceSession.out_event_id == event.id)
     ).all()
     if linked_sessions and payload.event_type != event.event_type:
-        raise HTTPException(
-            status_code=409,
-            detail="This punch is linked to a managed attendance session. Use Session Review to resolve or void the session rather than changing its IN/OUT type."
-        )
+        now = now_ist_naive()
+        for linked in linked_sessions:
+            linked.status = "void"
+            linked.resolved_by = user.username
+            linked.resolved_at = now
+            linked.resolution_reason = "Session link retired after admin punch-type correction."
+            linked.updated_at = now
     event.event_type = payload.event_type
     event.occurred_at = new_time
     event.source = "admin_correction"
@@ -3052,13 +3057,55 @@ def correct_attendance_event(
     return {"message": "Punch corrected and audit entry recorded.", "event_id": event.id}
 
 
+@app.delete("/api/admin/attendance/events/{event_id}")
+def delete_attendance_event(event_id: int, reason: str, db: Session = Depends(get_db), user=Depends(require_admin)):
+    event = db.query(models.PunchEvent).join(
+        models.Employee, models.Employee.id == models.PunchEvent.employee_id
+    ).filter(models.PunchEvent.id == event_id, models.Employee.company_id == user.company_id).first()
+    if event is None:
+        raise HTTPException(status_code=404, detail="Punch event not found.")
+    if event.is_voided:
+        raise HTTPException(status_code=409, detail="This punch is already deleted.")
+    clean_reason = reason.strip()
+    if len(clean_reason) < 5:
+        raise HTTPException(status_code=422, detail="A meaningful deletion reason is required.")
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == event.employee_id, models.Employee.company_id == user.company_id
+    ).first()
+    if employee is None:
+        raise HTTPException(status_code=404, detail="Employee not found.")
+    old_work_date = attendance_work_date(db, event.occurred_at)
+    before = {"event_type": event.event_type, "occurred_at": event.occurred_at.isoformat(sep=" ")}
+    now = now_ist_naive()
+    event.is_voided = True
+    event.voided_at = now
+    event.voided_by = user.username
+    event.void_reason = clean_reason
+    linked_sessions = db.query(models.AttendanceSession).filter(
+        (models.AttendanceSession.in_event_id == event.id) | (models.AttendanceSession.out_event_id == event.id)
+    ).all()
+    for linked in linked_sessions:
+        linked.status = "void"
+        linked.resolved_by = user.username
+        linked.resolved_at = now
+        linked.resolution_reason = "Session link retired after admin deleted a punch."
+        linked.updated_at = now
+    _audit(db, user.username, "attendance.deleted", "punch_event", str(event.id), clean_reason,
+           {"before": before, "deleted_at": now.isoformat(sep=" ")})
+    db.commit()
+    refresh_daily_record(db, employee, old_work_date)
+    return {"message": "Punch deleted from attendance calculations and retained in audit history.", "event_id": event.id}
+
+
 @app.get("/api/admin/attendance/events/{event_id}/corrections")
 def attendance_event_correction_history(
     event_id: int,
     db: Session = Depends(get_db),
     user=Depends(require_admin),
 ):
-    event = db.query(models.PunchEvent).filter(models.PunchEvent.id == event_id).first()
+    event = db.query(models.PunchEvent).join(
+        models.Employee, models.Employee.id == models.PunchEvent.employee_id
+    ).filter(models.PunchEvent.id == event_id, models.Employee.company_id == user.company_id).first()
     if event is None:
         raise HTTPException(status_code=404, detail="Punch event not found.")
     history = db.query(models.AuditLog).filter(
