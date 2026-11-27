@@ -54,6 +54,12 @@ function MonthlyReportsPage() {
   const [monthlyPunchTime, setMonthlyPunchTime] = useState('')
   const [monthlyPunchReason, setMonthlyPunchReason] = useState('')
   const [savingMonthlyPunch, setSavingMonthlyPunch] = useState(false)
+  const [showCreateMonthlyPunch, setShowCreateMonthlyPunch] = useState(false)
+  const [newPunchEmployee, setNewPunchEmployee] = useState('')
+  const [newPunchType, setNewPunchType] = useState<'IN' | 'OUT'>('IN')
+  const [newPunchTime, setNewPunchTime] = useState('')
+  const [newPunchReason, setNewPunchReason] = useState('')
+  const [creatingMonthlyPunch, setCreatingMonthlyPunch] = useState(false)
   const [year, monthNumber] = month.split('-').map(Number)
 
   const departmentId = departmentFilter === 'all'
@@ -118,6 +124,42 @@ function MonthlyReportsPage() {
       setError(e instanceof Error ? e.message : 'Could not export report')
     } finally {
       setExporting(false)
+    }
+  }
+
+  function openCreateMonthlyPunch() {
+    const activeEmployees = allEmployees.filter(employee => employee.is_active)
+    setNewPunchEmployee(employeeFilter !== 'all' ? employeeFilter : activeEmployees[0] ? String(activeEmployees[0].id) : '')
+    setNewPunchType('IN')
+    setNewPunchTime(new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Kolkata' }).replace(' ', 'T').slice(0, 16))
+    setNewPunchReason('')
+    setError('')
+    setShowCreateMonthlyPunch(true)
+  }
+
+  async function createMonthlyPunch(e: FormEvent) {
+    e.preventDefault()
+    if (!newPunchEmployee || !newPunchTime || newPunchReason.trim().length < 5) {
+      setError('Select an employee, enter a date/time and provide a reason of at least 5 characters.')
+      return
+    }
+    if (!window.confirm('Create this manual punch? All monthly attendance and Excel calculations will include it.')) return
+    setCreatingMonthlyPunch(true)
+    setError('')
+    try {
+      await adminApi.createManualEvent({
+        employee_id: Number(newPunchEmployee),
+        event_type: newPunchType,
+        occurred_at: newPunchTime + ':00',
+        reason: newPunchReason.trim(),
+      })
+      setShowCreateMonthlyPunch(false)
+      setNotice('Manual punch created. Monthly attendance, working hours and Excel calculations have been refreshed.')
+      await load()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not create punch')
+    } finally {
+      setCreatingMonthlyPunch(false)
     }
   }
 
@@ -431,7 +473,7 @@ function MonthlyReportsPage() {
       </div>}
 
       {tab === 'punches' && <div className="panel attendance-panel report-section">
-        <div className="panel-heading"><div><h2>Punch event log</h2><p>All selected-month punch events, grouped by employee, including voided events for traceability.</p></div><span className="event-count">{report.punch_log.length} events</span></div>
+        <div className="panel-heading"><div><h2>Punch event log</h2><p>All selected-month punch events, grouped by employee, including manually created and voided events.</p></div><div className="monthly-punch-heading-actions"><span className="event-count">{report.punch_log.length} events</span><button className="primary-btn" onClick={openCreateMonthlyPunch}><Plus size={15}/> Add punch</button></div></div>
         <div className="report-filters"><select className="date-input" value={punchEmployee} onChange={event => setPunchEmployee(event.target.value)}><option value="all">All employees</option>{punchEmployees.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}</select></div>
         {punchGroupEntries.map(([group, events]) => <div className="punch-employee-group" key={group}>
           <div className="punch-group-heading"><strong>{group}</strong><span>{events.length} events</span></div>
@@ -445,6 +487,16 @@ function MonthlyReportsPage() {
           </tbody></table></div>
         </div>)}
         {!punchGroupEntries.length && <div className="empty-cell">No punch events for this reporting period.</div>}
+      </div>}
+      {showCreateMonthlyPunch && <div className="monthly-punch-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !creatingMonthlyPunch) setShowCreateMonthlyPunch(false) }}>
+        <form className="panel monthly-punch-modal" onSubmit={createMonthlyPunch}>
+          <div className="panel-heading"><div><h2>Add manual punch</h2><p>Create an IN or OUT event for an employee at the selected date and time.</p></div><button type="button" className="icon-btn" onClick={() => setShowCreateMonthlyPunch(false)} aria-label="Close"><X size={18}/></button></div>
+          <label>Employee<select className="date-input" value={newPunchEmployee} onChange={event => setNewPunchEmployee(event.target.value)} required><option value="">Select employee</option>{allEmployees.filter(employee => employee.is_active).sort((a,b) => a.employee_code.localeCompare(b.employee_code)).map(employee => <option key={employee.id} value={employee.id}>{employee.employee_code} · {employee.full_name}</option>)}</select></label>
+          <label>Punch event<select className="date-input" value={newPunchType} onChange={event => setNewPunchType(event.target.value as 'IN' | 'OUT')}><option value="IN">IN</option><option value="OUT">OUT</option></select></label>
+          <label>Date and time<input className="date-input" type="datetime-local" value={newPunchTime} onChange={event => setNewPunchTime(event.target.value)} required/></label>
+          <label>Reason<textarea className="date-input" value={newPunchReason} onChange={event => setNewPunchReason(event.target.value)} minLength={5} maxLength={1000} required placeholder="Why is this punch being added?"/></label>
+          <div className="monthly-punch-modal-actions"><button type="button" className="secondary-btn" onClick={() => setShowCreateMonthlyPunch(false)} disabled={creatingMonthlyPunch}>Cancel</button><button type="submit" className="primary-btn" disabled={creatingMonthlyPunch || !allEmployees.some(employee => employee.is_active)}>{creatingMonthlyPunch ? 'Creating…' : 'Create punch'}</button></div>
+        </form>
       </div>}
       {editingMonthlyPunch && <div className="monthly-punch-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !savingMonthlyPunch) setEditingMonthlyPunch(null) }}>
         <form className="panel monthly-punch-modal" onSubmit={saveMonthlyPunchCorrection}>
