@@ -1501,3 +1501,6 @@ body:has(.terminal-app-shell:fullscreen) #root,
 .monthly-punch-modal textarea{min-height:84px;resize:vertical;padding:10px}
 .monthly-punch-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
 .danger-btn{color:#b42318!important;border-color:#f1b7b2!important}
+
+.monthly-punch-heading-actions{display:flex;align-items:center;gap:10px}
+@media(max-width:640px){.monthly-punch-heading-actions{align-items:flex-end;flex-direction:column}}
