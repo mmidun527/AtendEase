@@ -1778,3 +1778,167 @@ body:has(.terminal-app-shell:fullscreen) #root,
   .monthly-mobile-metrics{gap:8px}
   .monthly-report-mobile-card,.monthly-daily-mobile-card{padding:10px}
 }
+
+
+/* Phase 34 — Fix monthly report viewport overflow on phones.
+   Keep the app shell and its content column shrinkable; do not simulate
+   responsiveness by scaling/zooming the entire page. */
+@media(max-width:760px){
+  .app-shell:has(.monthly-report-page){
+    display:flex;
+    width:100%;
+    max-width:100%;
+    min-width:0;
+    overflow-x:hidden;
+  }
+  .app-shell:has(.monthly-report-page)>.sidebar{
+    flex:0 0 60px;
+    width:60px;
+    min-width:60px;
+  }
+  .app-shell:has(.monthly-report-page)>.main-content{
+    flex:1 1 0;
+    width:0;
+    min-width:0;
+    max-width:none;
+    margin:0;
+    padding:0 12px 22px;
+    overflow-x:hidden;
+  }
+  .app-shell:has(.monthly-report-page)>.main-content>*,
+  .monthly-report-page,
+  .monthly-report-page>*,
+  .monthly-report-page .panel,
+  .monthly-report-page .panel-heading,
+  .monthly-report-page .report-section,
+  .monthly-report-page .report-comparison-grid,
+  .monthly-report-page .report-chart-panel{
+    min-width:0;
+    max-width:100%;
+  }
+  .monthly-report-page{
+    width:100%;
+    overflow-x:clip;
+  }
+  .monthly-report-page>.page-heading,
+  .monthly-report-page>.page-heading>div{
+    width:100%;
+    min-width:0;
+    max-width:100%;
+  }
+  .monthly-report-page>.page-heading p{
+    white-space:normal;
+    overflow-wrap:anywhere;
+  }
+  .monthly-report-page .monthly-report-filters{
+    width:100%;
+    grid-template-columns:minmax(0,1fr);
+  }
+  .monthly-report-page .monthly-report-filters>*,
+  .monthly-report-page .monthly-report-filters label,
+  .monthly-report-page .monthly-report-filters select,
+  .monthly-report-page .monthly-report-filters button{
+    width:100%;
+    min-width:0;
+    max-width:100%;
+  }
+  .monthly-report-page .advanced-report-stats,
+  .monthly-report-page .attendance-stats.report-stats.advanced-report-stats{
+    display:grid;
+    width:100%;
+    max-width:100%;
+    grid-template-columns:repeat(2,minmax(0,1fr))!important;
+    gap:8px;
+  }
+  .monthly-report-page .advanced-report-stats>*{
+    min-width:0;
+    width:100%;
+    max-width:100%;
+  }
+  .monthly-report-page .advanced-report-tabs{
+    width:100%;
+    max-width:100%;
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    overflow:visible;
+  }
+  .monthly-report-page .advanced-report-tabs button{
+    min-width:0;
+    width:100%;
+    max-width:100%;
+    white-space:normal;
+    overflow-wrap:anywhere;
+  }
+  .monthly-report-page .report-comparison-grid,
+  .monthly-report-page .report-comparison-card,
+  .monthly-report-page .report-chart-panel,
+  .monthly-report-page .report-trend-chart,
+  .monthly-report-page .report-department-bars,
+  .monthly-report-page .report-presence-comparison{
+    width:100%;
+    max-width:100%;
+    min-width:0;
+  }
+  .monthly-report-page .report-trend-chart{
+    overflow-x:auto;
+    overscroll-behavior-x:contain;
+  }
+  .monthly-report-page .report-section>.table-wrap,
+  .monthly-report-page .punch-employee-group>.table-wrap{
+    display:none!important;
+  }
+  .monthly-report-page .monthly-report-mobile-list,
+  .monthly-report-page .monthly-daily-mobile-list{
+    width:100%;
+    max-width:100%;
+    min-width:0;
+    grid-template-columns:minmax(0,1fr);
+  }
+  .monthly-report-page .monthly-report-mobile-card,
+  .monthly-report-page .monthly-daily-mobile-card{
+    width:100%;
+    max-width:100%;
+    min-width:0;
+    overflow-wrap:anywhere;
+  }
+  .monthly-report-page .monthly-mobile-metrics{
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  .monthly-report-page .employee-report-summary{
+    width:100%;
+    max-width:100%;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  .monthly-report-page .employee-report-summary>div{
+    min-width:0;
+    overflow-wrap:anywhere;
+  }
+  .monthly-report-page .monthly-punch-heading-actions,
+  .monthly-report-page .monthly-punch-actions{
+    min-width:0;
+    max-width:100%;
+    flex-wrap:wrap;
+  }
+  .monthly-report-page .monthly-punch-actions button{
+    min-width:0;
+  }
+  .monthly-report-page .report-policy-note,
+  .monthly-report-page .report-policy-note>div{
+    min-width:0;
+    max-width:100%;
+  }
+  .monthly-report-page .report-policy-note p{
+    overflow-wrap:anywhere;
+  }
+}
+@media(max-width:380px){
+  .app-shell:has(.monthly-report-page)>.main-content{padding-right:9px;padding-left:9px}
+  .monthly-report-page .advanced-report-stats,
+  .monthly-report-page .attendance-stats.report-stats.advanced-report-stats{
+    grid-template-columns:repeat(2,minmax(0,1fr))!important;
+    gap:6px;
+  }
+  .monthly-report-page .advanced-report-stats .attendance-stat{padding:9px}
+  .monthly-report-page .advanced-report-stats .attendance-stat strong{font-size:17px}
+  .monthly-report-page .monthly-mobile-metrics{gap:8px}
+}
