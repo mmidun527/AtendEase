@@ -2100,7 +2100,7 @@ function SessionReviewPage() {
   }
 
   const staleWithoutPending=staleRows.filter(row=>!pendingRows.some(p=>p.session_id===row.id))
-  return <section className="page-stack">
+  return <section className="page-stack session-review-page">
     <div className="page-heading"><div><div className="eyebrow">ATTENDANCE EXCEPTIONS</div><h1>Pending punch review</h1><p>Approve late punches using the actual recorded scan time. Choose how the captured time should be applied to the attendance sessions.</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
     {error&&<div className="notice error-notice"><AlertCircle size={16}/><span>{error}</span></div>}
     {notice&&<div className="notice success-notice"><CheckCircle2 size={16}/><span>{notice}</span></div>}
@@ -2110,7 +2110,7 @@ function SessionReviewPage() {
     </div>
     <div className="panel attendance-panel">
       <div className="panel-heading"><div><h2>New punches awaiting approval</h2><p>Each captured scan stores its original timestamp. It is not added to attendance totals until you approve it.</p></div><span className="event-count">{pendingRows.length} pending</span></div>
-      <div className="table-wrap"><table className="attendance-table review-table"><thead><tr><th>Employee</th><th>Original IN</th><th>Scan captured at</th><th>Open session age</th><th>Actions</th></tr></thead><tbody>
+      <div className="table-wrap"><table className="attendance-table review-table pending-review-table"><thead><tr><th>Employee</th><th>Original IN</th><th>Scan captured at</th><th>Open session age</th><th>Actions</th></tr></thead><tbody>
         {pendingRows.map(row=><tr key={row.id}>
           <td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td>
           <td>{row.session_started_at}</td><td><strong>{row.captured_at}</strong><small>Recognition: {(row.confidence*100).toFixed(1)}%</small></td>
@@ -2125,7 +2125,7 @@ function SessionReviewPage() {
     </div>
     <div className="panel attendance-panel">
       <div className="panel-heading"><div><h2>Stale sessions without a pending scan</h2><p>These sessions crossed the review threshold but do not yet have a new captured punch to classify.</p></div><span className="event-count">{staleWithoutPending.length} sessions</span></div>
-      <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Employee</th><th>Original IN</th><th>Open for</th><th>Recent activity</th><th>Actions</th></tr></thead><tbody>
+      <div className="table-wrap"><table className="attendance-table stale-review-table"><thead><tr><th>Employee</th><th>Original IN</th><th>Open for</th><th>Recent activity</th><th>Actions</th></tr></thead><tbody>
         {staleWithoutPending.map(row=><tr key={row.id}>
           <td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td><td>{row.started_at}</td><td><span className="attendance-status absent">{row.age_hours.toFixed(1)} hours</span></td>
           <td>{row.recent_activity.length?row.recent_activity.map(x=><small key={x.id}>{x.event_type} · {x.occurred_at} · {x.source}</small>):'No later punch events'}</td>
