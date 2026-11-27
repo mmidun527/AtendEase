@@ -2247,6 +2247,12 @@ class AttendanceCorrectionPayload(BaseModel):
     occurred_at: _datetime
     reason: str = Field(min_length=5, max_length=1000)
 
+class ManualAttendancePunchPayload(BaseModel):
+    employee_id: int
+    event_type: str = Field(pattern=r"^(IN|OUT)$")
+    occurred_at: _datetime
+    reason: str = Field(min_length=5, max_length=1000)
+
 
 class CalendarDayPayload(BaseModel):
     calendar_date: date
@@ -2995,6 +3001,56 @@ def resolve_stale_attendance_session(
     if session.ended_at is not None:
         refresh_daily_record(db, employee, attendance_work_date(db, session.ended_at))
     return {"message": "Attendance session reviewed and resolved.", "session_id": session.id, "status": session.status}
+
+
+@app.post("/api/admin/attendance/events", status_code=201)
+def create_manual_attendance_event(
+    payload: ManualAttendancePunchPayload,
+    db: Session = Depends(get_db),
+    user=Depends(require_admin),
+):
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == payload.employee_id,
+        models.Employee.company_id == user.company_id,
+        models.Employee.is_active.is_(True),
+    ).first()
+    if employee is None:
+        raise HTTPException(status_code=404, detail="Active employee not found.")
+    stamp = payload.occurred_at
+    if stamp.tzinfo is not None:
+        stamp = stamp.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+    reason = payload.reason.strip()
+    if len(reason) < 5:
+        raise HTTPException(status_code=422, detail="A meaningful reason is required.")
+    event = models.PunchEvent(
+        employee_id=employee.id,
+        event_type=payload.event_type,
+        occurred_at=stamp,
+        source="admin_manual",
+        confidence=None,
+    )
+    db.add(event)
+    db.flush()
+    _audit(
+        db, user.username, "attendance.created", "punch_event", str(event.id),
+        reason,
+        {"employee_id": employee.id, "event_type": event.event_type,
+         "occurred_at": stamp.isoformat(sep=" "), "source": "admin_manual"},
+    )
+    db.commit()
+    db.refresh(event)
+    settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
+    from .session_service import get_or_reconcile_session
+    get_or_reconcile_session(db, employee, settings, now_ist_naive())
+    db.commit()
+    refresh_daily_record(db, employee, attendance_work_date(db, stamp))
+    return {
+        "id": event.id, "employee_id": employee.id,
+        "employee_code": employee.employee_code, "full_name": employee.full_name,
+        "event_type": event.event_type,
+        "occurred_at": event.occurred_at.isoformat(sep=" ", timespec="seconds"),
+        "source": event.source,
+    }
 
 
 @app.patch("/api/admin/attendance/events/{event_id}")
