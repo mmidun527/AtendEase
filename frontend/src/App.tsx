@@ -766,6 +766,44 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
             {data&&visibleRows.length===0&&<tbody><tr><td colSpan={11} className="empty-cell">No employees match the selected filters.</td></tr></tbody>}
           </table>
         </div>
+        <div className="attendance-mobile-list">
+          {visibleRows.map(row=><article className={'attendance-mobile-card '+(row.status==='short_hours'?'short-hours-row':'')} key={'mobile-'+row.employee_id}>
+            <div className="attendance-mobile-card-head">
+              <div className="attendance-mobile-identity"><button className="attendance-employee-link" onClick={()=>onViewEmployee(row.employee_id)}>{row.full_name}</button><small>{row.employee_code} · {row.department||'Unassigned'}</small></div>
+              <span className={'attendance-status '+row.status}>{statusLabel(row.status)}</span>
+            </div>
+            <div className="attendance-mobile-metrics">
+              <div><small>First IN</small><strong>{row.first_in?.slice(11,16)||'—'}</strong></div>
+              <div><small>Last OUT</small><strong>{row.last_out?.slice(11,16)||(row.open_session?'Working':'—')}</strong></div>
+              <div><small>Worked</small><strong>{hhmm(row.total_minutes)}</strong></div>
+              <div><small>Required</small><strong>{hhmm(row.required_minutes)}</strong></div>
+              <div><small>Extra / short</small><strong className={row.extra_minutes<0?'short-hours-value':''}>{row.open_session?'00:00':signedMinutes(row.extra_minutes)}</strong></div>
+              <div><small>Overtime</small><strong>{hhmm(Math.round(row.ot_hours*60))}</strong></div>
+            </div>
+            <button className="attendance-mobile-details-btn" onClick={()=>setExpandedEmployee(expandedEmployee===row.employee_id?null:row.employee_id)}>{expandedEmployee===row.employee_id?'Hide details':'View details'}</button>
+            {expandedEmployee===row.employee_id&&<div className="attendance-mobile-expanded">
+              <section><h3>Working sessions</h3>
+                {!row.sessions.length&&<p className="attendance-muted">No valid attendance sessions for this date.</p>}
+                {row.sessions.map((session,index)=><div className="attendance-session-card" key={'mobile-session-'+row.employee_id+'-'+index}>
+                  <div><strong>Session {index+1}</strong><small>{session.out_at?'Completed session':'Open session · OUT punch pending'}</small></div>
+                  <span>{session.in_at.slice(11,16)} → {session.out_at?.slice(11,16)||'Not punched OUT'}</span><b>{session.out_at?hhmm(session.minutes):'In progress'}</b>
+                </div>)}
+              </section>
+              <section><h3>Day calculation</h3><div className="attendance-detail-facts">
+                <div><small>Working / required</small><strong>{hhmm(row.total_minutes)} / {hhmm(row.required_minutes)}</strong></div>
+                <div><small>Extra / shortage</small><strong className={row.extra_minutes<0?'short-hours-value':''}>{row.open_session?'00:00':signedMinutes(row.extra_minutes)}</strong></div>
+                <div><small>Overtime</small><strong>{hhmm(Math.round(row.ot_hours*60))}</strong></div>
+                <div><small>Calendar</small><strong>{row.calendar_title||statusLabel(row.calendar_day_type)}</strong></div>
+              </div></section>
+              <section className="attendance-related-events"><h3>Related punch events</h3>
+                {dailyEvents.filter(event=>event.employee_id===row.employee_id).map(event=><div key={'mobile-event-'+event.id}><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span><strong>{event.occurred_at.slice(11,19)}</strong><small>{event.source}{event.is_voided?' · Voided':''}</small></div>)}
+                {!dailyEvents.some(event=>event.employee_id===row.employee_id)&&<p className="attendance-muted">No punch events recorded for this date.</p>}
+              </section>
+            </div>}
+          </article>)}
+          {!data&&<div className="attendance-mobile-empty">{loading?'Loading attendance…':'Attendance data is not available.'}</div>}
+          {data&&visibleRows.length===0&&<div className="attendance-mobile-empty">No employees match the selected filters.</div>}
+        </div>
         <div className="attendance-table-footnote">Working time is displayed as HH:MM. An open session does not generate negative extra minutes until an OUT punch is recorded. Short hours display signed negative minutes.</div>
       </div>
     </>}
@@ -807,6 +845,18 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
         {punchLoading&&<tbody><tr><td colSpan={8} className="empty-cell">Loading punch records…</td></tr></tbody>}
         {!punchLoading&&punchEvents.length===0&&<tbody><tr><td colSpan={8} className="empty-cell">No punch events match these filters.</td></tr></tbody>}
       </table></div>
+      <div className="punch-mobile-list">
+        {punchEvents.map(event=><article className={'punch-mobile-card '+(event.is_voided?'voided-event-row':'')} key={'mobile-punch-'+event.id}>
+          <div className="punch-mobile-card-top"><div><strong>{event.full_name}</strong><small>{event.employee_code} · {event.department||'Unassigned'}</small></div><span className={'punch-record-status '+(event.is_voided?'voided':'valid')}>{event.is_voided?'Voided':'Valid'}</span></div>
+          <div className="punch-mobile-card-meta"><div><small>Date & time</small><strong>{event.occurred_at.slice(0,10)} · {event.occurred_at.slice(11,19)}</strong></div><div><small>Event</small><strong><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span></strong></div><div><small>Source</small><strong>{event.source.replace(/_/g,' ')}</strong></div><div><small>Match score</small><strong>{event.confidence===null?'—':(event.confidence*100).toFixed(1)+'%'}</strong></div></div>
+          <div className="punch-mobile-actions">{!event.is_voided&&<button className="text-action" onClick={()=>openCorrection(event)}>Correct time</button>}{event.source==='admin_correction'&&<button className="text-action" onClick={()=>showCorrectionHistory(event.id)}>{historyEventId===event.id?'Hide audit history':'Audit history'}</button>}</div>
+          {historyEventId===event.id&&<div className="punch-audit-panel"><div><strong>Correction audit history</strong><button className="text-action" onClick={()=>setHistoryEventId(null)}>Close</button></div>
+            {historyLoading?<p>Loading audit history…</p>:!correctionHistory.length?<p>No correction audit entries were found.</p>:correctionHistory.map((entry,index)=><article key={index}><span>Corrected by {entry.actor} · {entry.created_at}</span><p><b>Original:</b> {entry.before.occurred_at||'—'} <b>Corrected:</b> {entry.after.occurred_at||'—'}</p><small>Reason: {entry.reason||'Not recorded'}</small></article>)}
+          </div>}
+        </article>)}
+        {punchLoading&&<div className="attendance-mobile-empty">Loading punch records…</div>}
+        {!punchLoading&&punchEvents.length===0&&<div className="attendance-mobile-empty">No punch events match these filters.</div>}
+      </div>
       <p className="attendance-table-footnote">Punch events are retained. Voided events are read-only, and administrator corrections require a reason and are recorded with the original value, corrected value, actor and timestamp.</p>
     </div>}
 
@@ -841,6 +891,18 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
           </section>
         </div>
         <section className="panel analytics-employee-panel"><div className="attendance-panel-heading"><div><h2>Employee attendance summary</h2><p>Present days, absences, short hours and overtime within the selected range</p></div><span className="event-count">{analytics.employees.length} employees</span></div>
+          <div className="analytics-employee-mobile-list">
+            {analytics.employees.map(employee=><article className="analytics-employee-mobile-card" key={'analytics-mobile-'+employee.employee_id}>
+              <div><strong>{employee.full_name}</strong><small>{employee.employee_code} · {employee.department||'Unassigned'}</small></div>
+              <span>{employee.attendance_percentage.toFixed(1)}% attendance</span>
+              <div className="analytics-employee-mobile-metrics">
+                <div><small>Scheduled</small><strong>{employee.scheduled_days}</strong></div><div><small>Present</small><strong>{employee.present_days}</strong></div>
+                <div><small>Absent</small><strong>{employee.absent_days}</strong></div><div><small>Short hours</small><strong>{employee.short_hours_days}</strong></div>
+                <div><small>Worked</small><strong>{hhmm(employee.worked_minutes)}</strong></div><div><small>Overtime</small><strong>{hhmm(Math.round(employee.overtime_hours*60))}</strong></div>
+              </div>
+            </article>)}
+            {!analytics.employees.length&&<div className="attendance-mobile-empty">No employee attendance data is available for this period.</div>}
+          </div>
           <div className="table-wrap"><table className="attendance-table"><thead><tr><th>EMPLOYEE</th><th>DEPARTMENT</th><th>SCHEDULED</th><th>PRESENT</th><th>ABSENT</th><th>SHORT HOURS</th><th>WORKED</th><th>OVERTIME</th><th>ATTENDANCE</th></tr></thead>
             <tbody>{analytics.employees.map(employee=><tr key={employee.employee_id}><td><strong>{employee.full_name}</strong><small>{employee.employee_code}</small></td><td>{employee.department}</td><td>{employee.scheduled_days}</td><td>{employee.present_days}</td><td>{employee.absent_days}</td><td>{employee.short_hours_days}</td><td>{hhmm(employee.worked_minutes)}</td><td>{hhmm(Math.round(employee.overtime_hours*60))}</td><td>{employee.attendance_percentage.toFixed(1)}%</td></tr>)}
             {!analytics.employees.length&&<tr><td colSpan={9} className="empty-cell">No employee attendance data is available for this period.</td></tr>}</tbody>
