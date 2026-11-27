@@ -1685,3 +1685,183 @@ body:has(.terminal-app-shell:fullscreen) #root,
   .attendance-date-navigation button{font-size:8px}
   .attendance-mobile-card,.punch-mobile-card,.analytics-employee-mobile-card{padding:10px}
 }
+
+
+/* Phase 35 — Monthly Reports: true mobile layout (no browser zoom required).
+   Tables become labeled record cards on phones; charts and controls reflow
+   into the available app content column. */
+@media(max-width:700px){
+  .app-shell:has(.monthly-report-page){width:100%;max-width:100%;min-width:0;overflow-x:hidden}
+  .app-shell:has(.monthly-report-page)>.sidebar{width:58px;min-width:58px;flex:0 0 58px;padding:18px 8px}
+  .app-shell:has(.monthly-report-page)>.main-content{
+    flex:1 1 0;width:calc(100% - 58px);min-width:0;max-width:none;margin:0;
+    padding:0 10px 20px;overflow-x:hidden
+  }
+  .app-shell:has(.monthly-report-page)>.main-content>*,
+  .monthly-report-page,.monthly-report-page>*,
+  .monthly-report-page .panel,.monthly-report-page .panel-heading,
+  .monthly-report-page .report-section,.monthly-report-page .report-comparison-grid,
+  .monthly-report-page .report-chart-panel{min-width:0;max-width:100%}
+  .monthly-report-page{width:100%;overflow-x:clip;gap:12px}
+  .monthly-report-page .page-heading{display:flex;flex-direction:column;align-items:stretch;gap:12px;padding:22px 0 12px;width:100%}
+  .monthly-report-page .page-heading>div:first-child{min-width:0;width:100%}
+  .monthly-report-page .page-heading h1{font-size:23px;line-height:1.2;overflow-wrap:anywhere}
+  .monthly-report-page .page-heading p{font-size:10px;line-height:1.5;white-space:normal;overflow-wrap:anywhere}
+  .monthly-report-page .report-controls{display:grid;grid-template-columns:minmax(0,1fr);width:100%;gap:8px}
+  .monthly-report-page .report-controls>*{width:100%;min-width:0;max-width:100%;min-height:40px}
+  .monthly-report-page .monthly-report-filters{
+    display:grid;grid-template-columns:minmax(0,1fr);align-items:stretch;gap:9px;
+    width:100%;min-width:0;padding:12px
+  }
+  .monthly-report-page .monthly-report-filters label{display:flex;width:100%;min-width:0;max-width:100%;font-size:10px}
+  .monthly-report-page .monthly-report-filters select,
+  .monthly-report-page .monthly-report-filters .date-input,
+  .monthly-report-page .monthly-report-filters button{width:100%;min-width:0;max-width:100%;height:40px}
+  .monthly-report-page .advanced-report-stats,
+  .monthly-report-page .attendance-stats.report-stats.advanced-report-stats{
+    display:grid;width:100%;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px;margin:4px 0
+  }
+  .monthly-report-page .advanced-report-stats .attendance-stat{min-width:0;width:100%;padding:11px}
+  .monthly-report-page .advanced-report-stats .attendance-stat span{font-size:9px;line-height:1.35;overflow-wrap:anywhere}
+  .monthly-report-page .advanced-report-stats .attendance-stat strong{font-size:19px;line-height:1.2;overflow-wrap:anywhere}
+  .monthly-report-page .advanced-report-stats .attendance-stat small{font-size:8px;line-height:1.4;overflow-wrap:anywhere}
+  .monthly-report-page .advanced-report-tabs{
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;
+    width:100%;min-width:0;max-width:100%;padding:0 0 10px;
+    overflow:visible;white-space:normal;border-bottom:1px solid var(--ae-line)
+  }
+  .monthly-report-page .advanced-report-tabs button{
+    display:flex;align-items:center;justify-content:center;gap:5px;
+    flex:initial;width:100%;min-width:0;max-width:100%;min-height:42px;
+    padding:8px 5px;font-size:10px;line-height:1.25;white-space:normal;
+    text-align:center;overflow-wrap:anywhere
+  }
+  .monthly-report-page .advanced-report-tabs button:last-child{grid-column:1/-1}
+  .monthly-report-page .advanced-report-tabs button span{flex:0 0 auto}
+  .monthly-report-page .report-comparison-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;width:100%}
+  .monthly-report-page .report-comparison-card,
+  .monthly-report-page .report-chart-panel{width:100%;min-width:0;padding:12px}
+  .monthly-report-page .report-comparison-card .panel-heading,
+  .monthly-report-page .report-chart-panel .panel-heading,
+  .monthly-report-page .report-section>.panel-heading{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;margin-bottom:12px}
+  .monthly-report-page .panel-heading h2{font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+  .monthly-report-page .panel-heading p{font-size:9px;line-height:1.5;overflow-wrap:anywhere}
+  .monthly-report-page .report-comparison-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .monthly-report-page .report-comparison-metrics>div{min-width:0;padding:9px}
+  .monthly-report-page .report-comparison-metrics strong{font-size:15px;overflow-wrap:anywhere}
+  .monthly-report-page .report-comparison-metrics small{font-size:8px;overflow-wrap:anywhere}
+  .monthly-report-page .report-distribution-row{grid-template-columns:minmax(72px,94px) minmax(25px,1fr) 20px;gap:6px;font-size:8px}
+  .monthly-report-page .report-trend-chart{width:100%;max-width:100%;height:150px;gap:4px;overflow-x:auto;overscroll-behavior-x:contain}
+  .monthly-report-page .report-trend-column{min-width:12px;flex:1 0 12px}
+  .monthly-report-page .report-trend-bar-track{height:112px;max-width:16px}
+  .monthly-report-page .report-department-bar{grid-template-columns:minmax(0,1fr) minmax(35px,.8fr) 43px;gap:6px;width:100%}
+  .monthly-report-page .report-department-bar span{font-size:9px}
+  .monthly-report-page .report-department-bar strong{font-size:9px}
+  .monthly-report-page .report-presence-comparison>div:last-child{gap:9px;flex-wrap:wrap}
+  .monthly-report-page .report-presence-comparison>div:last-child span{font-size:9px}
+  .monthly-report-page .employee-report-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:10px 0}
+  .monthly-report-page .employee-report-summary>div{min-width:0;padding:9px}
+  .monthly-report-page .employee-report-summary span{font-size:8px;overflow-wrap:anywhere}
+  .monthly-report-page .employee-report-summary strong{font-size:13px;overflow-wrap:anywhere}
+  .monthly-report-page .report-filters{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;width:100%;min-width:0}
+  .monthly-report-page .report-filters>*{width:100%;min-width:0;max-width:100%;height:40px}
+  .monthly-report-page .report-search{min-width:0}
+  .monthly-report-page .monthly-punch-heading-actions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;width:100%;min-width:0}
+  .monthly-report-page .monthly-punch-heading-actions .primary-btn{min-height:38px}
+  .monthly-report-page .report-section{width:100%;padding:12px!important;overflow:hidden}
+  .monthly-report-page .report-section>.table-wrap,
+  .monthly-report-page .punch-employee-group>.table-wrap{width:100%;overflow:visible;border:0;background:transparent}
+  .monthly-report-page .report-section table,
+  .monthly-report-page .punch-employee-group table{
+    display:block;width:100%;min-width:0;border:0;background:transparent
+  }
+  .monthly-report-page .report-section thead,
+  .monthly-report-page .punch-employee-group thead{display:none}
+  .monthly-report-page .report-section tbody,
+  .monthly-report-page .punch-employee-group tbody{display:block;width:100%}
+  .monthly-report-page .report-section tr,
+  .monthly-report-page .punch-employee-group tr{
+    display:block;width:100%;margin:0 0 9px;padding:9px 10px;
+    border:1px solid #e5ebf1;border-radius:11px;background:#fff;
+    box-shadow:0 2px 8px rgba(32,58,87,.035)
+  }
+  .monthly-report-page .report-section td,
+  .monthly-report-page .punch-employee-group td{
+    display:flex;align-items:flex-start;justify-content:space-between;gap:10px;
+    width:100%;min-width:0;padding:7px 0;border-bottom:1px solid #eff2f5;
+    white-space:normal;text-align:right;font-size:10px;overflow-wrap:anywhere
+  }
+  .monthly-report-page .report-section td:last-child,
+  .monthly-report-page .punch-employee-group td:last-child{border-bottom:0}
+  .monthly-report-page .report-section td::before,
+  .monthly-report-page .punch-employee-group td::before{
+    flex:0 0 43%;max-width:43%;color:#8290a0;font-size:9px;font-weight:700;
+    text-align:left;content:"Details"
+  }
+  .monthly-report-page .report-section td.empty-cell,
+  .monthly-report-page .punch-employee-group td.empty-cell{
+    display:block;text-align:center!important;padding:18px 5px!important
+  }
+  .monthly-report-page .report-section td.empty-cell::before,
+  .monthly-report-page .punch-employee-group td.empty-cell::before{display:none}
+  .monthly-report-page .monthly-department-table td:nth-child(1)::before{content:"Department"}
+  .monthly-report-page .monthly-department-table td:nth-child(2)::before{content:"Employees"}
+  .monthly-report-page .monthly-department-table td:nth-child(3)::before{content:"Attended"}
+  .monthly-report-page .monthly-department-table td:nth-child(4)::before{content:"Present days"}
+  .monthly-report-page .monthly-department-table td:nth-child(5)::before{content:"Absent days"}
+  .monthly-report-page .monthly-department-table td:nth-child(6)::before{content:"Scheduled days"}
+  .monthly-report-page .monthly-department-table td:nth-child(7)::before{content:"Attendance"}
+  .monthly-report-page .monthly-department-table td:nth-child(8)::before{content:"Overtime"}
+  .monthly-report-page .monthly-department-table td:nth-child(9)::before{content:"Short-hours days"}
+  .monthly-report-page .monthly-department-table td:nth-child(10)::before{content:"Avg. worked"}
+  .monthly-report-page .monthly-department-table td:nth-child(11)::before{content:"Action"}
+  .monthly-report-page .monthly-employee-table td:nth-child(1)::before{content:"Employee ID"}
+  .monthly-report-page .monthly-employee-table td:nth-child(2)::before{content:"Employee"}
+  .monthly-report-page .monthly-employee-table td:nth-child(3)::before{content:"Department"}
+  .monthly-report-page .monthly-employee-table td:nth-child(4)::before{content:"Scheduled"}
+  .monthly-report-page .monthly-employee-table td:nth-child(5)::before{content:"Present"}
+  .monthly-report-page .monthly-employee-table td:nth-child(6)::before{content:"Absent"}
+  .monthly-report-page .monthly-employee-table td:nth-child(7)::before{content:"Attendance"}
+  .monthly-report-page .monthly-employee-table td:nth-child(8)::before{content:"Working hours"}
+  .monthly-report-page .monthly-employee-table td:nth-child(9)::before{content:"Overtime"}
+  .monthly-report-page .monthly-employee-table td:nth-child(10)::before{content:"Short hours"}
+  .monthly-report-page .monthly-employee-table td:nth-child(11)::before{content:"Action"}
+  .monthly-report-page .monthly-individual-table td:nth-child(1)::before{content:"Date"}
+  .monthly-report-page .monthly-individual-table td:nth-child(2)::before{content:"Day"}
+  .monthly-report-page .monthly-individual-table td:nth-child(3)::before{content:"Status"}
+  .monthly-report-page .monthly-individual-table td:nth-child(4)::before{content:"IN time"}
+  .monthly-report-page .monthly-individual-table td:nth-child(5)::before{content:"OUT time"}
+  .monthly-report-page .monthly-individual-table td:nth-child(6)::before{content:"Sessions"}
+  .monthly-report-page .monthly-individual-table td:nth-child(7)::before{content:"Working hours"}
+  .monthly-report-page .monthly-individual-table td:nth-child(8)::before{content:"Required hours"}
+  .monthly-report-page .monthly-individual-table td:nth-child(9)::before{content:"Extra / short"}
+  .monthly-report-page .monthly-punch-table td:nth-child(1)::before{content:"Date"}
+  .monthly-report-page .monthly-punch-table td:nth-child(2)::before{content:"Time"}
+  .monthly-report-page .monthly-punch-table td:nth-child(3)::before{content:"Employee ID"}
+  .monthly-report-page .monthly-punch-table td:nth-child(4)::before{content:"Employee"}
+  .monthly-report-page .monthly-punch-table td:nth-child(5)::before{content:"Event"}
+  .monthly-report-page .monthly-punch-table td:nth-child(6)::before{content:"Match score"}
+  .monthly-report-page .monthly-punch-table td:nth-child(7)::before{content:"Source"}
+  .monthly-report-page .monthly-punch-table td:nth-child(8)::before{content:"Record status"}
+  .monthly-report-page .monthly-punch-table td:nth-child(9)::before{content:"Actions"}
+  .monthly-report-page .report-section td .monthly-punch-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px;min-width:0}
+  .monthly-report-page .monthly-punch-actions button{min-width:0;padding:7px 8px;font-size:9px}
+  .monthly-report-page .punch-group-heading{margin:12px 0 7px;padding:9px 10px;font-size:10px}
+  .monthly-report-page .report-policy-note{align-items:flex-start;padding:10px}
+  .monthly-report-page .report-policy-note p{font-size:9px;line-height:1.5;overflow-wrap:anywhere}
+  .monthly-report-page .attendance-disclaimer{font-size:9px;line-height:1.5;overflow-wrap:anywhere}
+  .monthly-report-page .monthly-punch-modal{width:min(100%,440px);max-height:88dvh;overflow:auto;padding:14px}
+  .monthly-report-page .monthly-punch-modal label{display:block;min-width:0;font-size:10px}
+  .monthly-report-page .monthly-punch-modal .date-input{width:100%;min-width:0;max-width:100%}
+  .monthly-report-page .monthly-punch-modal-actions{display:flex;gap:7px;flex-wrap:wrap}
+}
+@media(max-width:380px){
+  .app-shell:has(.monthly-report-page)>.main-content{padding-right:8px;padding-left:8px}
+  .monthly-report-page .page-heading h1{font-size:21px}
+  .monthly-report-page .advanced-report-stats .attendance-stat{padding:9px}
+  .monthly-report-page .advanced-report-stats .attendance-stat strong{font-size:17px}
+  .monthly-report-page .advanced-report-tabs button{font-size:9px;padding:7px 3px}
+  .monthly-report-page .report-comparison-metrics{gap:6px}
+  .monthly-report-page .report-section td::before,
+  .monthly-report-page .punch-employee-group td::before{flex-basis:40%;max-width:40%}
+}

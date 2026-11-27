@@ -410,7 +410,7 @@ function MonthlyReportsPage() {
 
       {tab === 'departments' && <div className="panel attendance-panel report-section">
         <div className="panel-heading"><div><h2>Department-wise monthly summary</h2><p>Department performance uses the same attendance, calendar and overtime rules as employee reports.</p></div><span className="event-count">{report.departments.length} departments</span></div>
-        <div className="table-wrap"><table className="attendance-table monthly-table">
+        <div className="table-wrap"><table className="attendance-table monthly-table monthly-department-table">
           <thead><tr><th>Department</th><th>Employees</th><th>Attended</th><th>Present Days</th><th>Absent Days</th><th>Scheduled Days</th><th>Attendance</th><th>Overtime</th><th>Short-Hours Days</th><th>Average Worked / Employee</th><th>Action</th></tr></thead>
           <tbody>
             {report.departments.map(item => {
@@ -446,7 +446,7 @@ function MonthlyReportsPage() {
           <div className="panel-heading report-subheading"><div><h2>Daily attendance breakdown</h2><p>{report.month_name} {report.year} · scheduled dates and off-days with recorded punches</p></div><span className="event-count">{employeeDailyRows.length} days</span></div>
           {renderDailyTable(employeeDailyRows)}
         </> : <>
-          <div className="table-wrap"><table className="attendance-table monthly-table">
+          <div className="table-wrap"><table className="attendance-table monthly-table monthly-employee-table">
             <thead><tr><th>Employee ID</th><th>Employee Name</th><th>Department</th><th>Scheduled</th><th>Present</th><th>Absent</th><th>Attendance</th><th>Working Hours</th><th>Overtime</th><th>Short Hours</th><th>Action</th></tr></thead>
             <tbody>
               {report.summary.map(row => <tr key={row.employee_id}>
@@ -477,7 +477,7 @@ function MonthlyReportsPage() {
         <div className="report-filters"><select className="date-input" value={punchEmployee} onChange={event => setPunchEmployee(event.target.value)}><option value="all">All employees</option>{punchEmployees.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}</select></div>
         {punchGroupEntries.map(([group, events]) => <div className="punch-employee-group" key={group}>
           <div className="punch-group-heading"><strong>{group}</strong><span>{events.length} events</span></div>
-          <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date</th><th>Time</th><th>Employee ID</th><th>Employee Name</th><th>Event</th><th>Match Score (%)</th><th>Source</th><th>Record Status</th><th>Actions</th></tr></thead><tbody>
+          <div className="table-wrap"><table className="attendance-table monthly-punch-table"><thead><tr><th>Date</th><th>Time</th><th>Employee ID</th><th>Employee Name</th><th>Event</th><th>Match Score (%)</th><th>Source</th><th>Record Status</th><th>Actions</th></tr></thead><tbody>
             {events.slice().sort((a, b) => a.occurred_at.localeCompare(b.occurred_at)).map(event => <tr key={event.id}>
               <td>{event.occurred_at.slice(0, 10)}</td><td>{event.occurred_at.slice(11, 19)}</td><td>{event.employee_code}</td><td>{event.full_name}</td>
               <td><span className={'punch-pill ' + event.event_type.toLowerCase()}>{event.event_type}</span></td>
