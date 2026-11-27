@@ -1585,3 +1585,103 @@ body:has(.terminal-app-shell:fullscreen) #root,
   .employee-mobile-card{padding:11px}
   .employee-profile-facts,.employee-profile-kpis{grid-template-columns:1fr 1fr}
 }
+
+
+/* Phase 32 — Attendance workspace mobile-first cards, aligned with Overview and Employees. */
+.attendance-management-page,.attendance-management-page .panel{min-width:0;max-width:100%}
+.attendance-mobile-list,.punch-mobile-list,.analytics-employee-mobile-list{display:none}
+.attendance-mobile-card,.punch-mobile-card,.analytics-employee-mobile-card{min-width:0;background:#fff;border:1px solid #e5ebf1;border-radius:12px;padding:13px;box-shadow:0 2px 8px rgba(32,58,87,.035)}
+.attendance-mobile-card-head,.punch-mobile-card-top,.analytics-employee-mobile-card>div:first-child{display:flex;align-items:flex-start;justify-content:space-between;gap:9px;min-width:0}
+.attendance-mobile-identity{display:flex;flex-direction:column;gap:4px;min-width:0}
+.attendance-mobile-identity .attendance-employee-link{font-size:13px;overflow-wrap:anywhere}
+.attendance-mobile-identity small,.punch-mobile-card-top small,.analytics-employee-mobile-card small{font-size:10px;color:#8291a3;line-height:1.4;overflow-wrap:anywhere}
+.attendance-mobile-card-head .attendance-status{flex:0 0 auto;max-width:48%;white-space:normal;text-align:center}
+.attendance-mobile-metrics,.punch-mobile-card-meta,.analytics-employee-mobile-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;margin-top:12px;padding-top:11px;border-top:1px solid #edf0f4}
+.attendance-mobile-metrics>div,.punch-mobile-card-meta>div,.analytics-employee-mobile-metrics>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.attendance-mobile-metrics small,.punch-mobile-card-meta small,.analytics-employee-mobile-metrics small{font-size:9px;color:#8996a6}
+.attendance-mobile-metrics strong,.punch-mobile-card-meta strong,.analytics-employee-mobile-metrics strong{font-size:11px;color:#40556e;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.attendance-mobile-details-btn{width:100%;min-height:37px;margin-top:11px;border:1px solid #dce6f0;border-radius:9px;background:#f7faff;color:#2d67ae;font-size:11px;font-weight:750}
+.attendance-mobile-expanded{display:flex;flex-direction:column;gap:13px;margin-top:12px;padding-top:12px;border-top:1px solid #edf0f4}
+.attendance-mobile-expanded h3{font-size:11px;color:#526a84;margin:0 0 8px}
+.attendance-mobile-expanded .attendance-session-card{grid-template-columns:minmax(0,1fr) auto;gap:7px;padding:9px}
+.attendance-mobile-expanded .attendance-session-card>span{grid-column:1/-1;white-space:normal}
+.attendance-mobile-expanded .attendance-session-card>b{grid-column:2}
+.attendance-mobile-expanded .attendance-detail-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+.attendance-mobile-empty{padding:22px 12px;text-align:center;color:#8996a6;font-size:11px;background:#fff;border:1px dashed #dce4ed;border-radius:10px}
+.punch-mobile-card-top>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.punch-mobile-card-top>div strong,.analytics-employee-mobile-card>div:first-child strong{font-size:12px;color:#334b65;overflow-wrap:anywhere}
+.punch-mobile-card-top>.punch-record-status{flex:0 0 auto}
+.punch-mobile-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:11px;padding-top:10px;border-top:1px solid #edf0f4}
+.analytics-employee-mobile-card>div:first-child{align-items:center}
+.analytics-employee-mobile-card>div:first-child>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.analytics-employee-mobile-card>span{display:block;margin-top:7px;font-size:11px;font-weight:800;color:#16835d}
+
+@media(max-width:760px){
+  .attendance-management-page{gap:13px;padding-bottom:12px}
+  .attendance-page-heading{gap:12px}
+  .attendance-page-heading h1{font-size:23px;line-height:1.2}
+  .attendance-page-heading p{font-size:11px;line-height:1.5}
+  .attendance-heading-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .attendance-heading-actions button{width:100%;min-width:0;justify-content:center;padding:9px 7px;font-size:10px}
+  .attendance-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;width:100%;padding:4px;overflow:visible}
+  .attendance-tabs button{min-width:0;min-height:42px;padding:8px 4px;font-size:9px;line-height:1.25;white-space:normal}
+  .attendance-tabs button svg{display:none}
+  .attendance-date-toolbar{gap:11px;padding:12px}
+  .attendance-date-navigation{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .attendance-date-navigation button{min-width:0;min-height:36px;padding:7px 4px;font-size:9px;white-space:normal}
+  .attendance-selected-date{width:100%}
+  .attendance-selected-date strong{font-size:11px}
+  .attendance-date-picker{align-items:center;gap:8px;font-size:10px}
+  .attendance-date-picker input{width:58%;max-width:none;min-width:0}
+  .attendance-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .attendance-kpi-grid article{padding:12px;min-height:88px}
+  .attendance-kpi-grid article>span{font-size:10px;min-height:0}
+  .attendance-kpi-grid article>strong{font-size:21px}
+  .attendance-kpi-grid article>small{font-size:9px;line-height:1.35}
+  .attendance-daily-panel,.attendance-punch-panel,.analytics-employee-panel{padding:13px!important}
+  .attendance-panel-heading{align-items:flex-start;gap:8px;margin-bottom:12px}
+  .attendance-panel-heading h2{font-size:14px}
+  .attendance-panel-heading p{font-size:10px}
+  .attendance-panel-heading>.event-count{max-width:45%;white-space:normal;text-align:right;font-size:9px}
+  .attendance-filter-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .attendance-filter-row .attendance-search{grid-column:1/-1;width:100%;min-width:0;min-height:40px}
+  .attendance-filter-row select{width:100%;min-width:0;max-width:none;height:39px;font-size:10px}
+  .attendance-filter-row button{grid-column:1/-1;width:100%;min-height:38px;justify-content:center}
+  .attendance-table-wrap{display:none!important}
+  .attendance-mobile-list,.punch-mobile-list,.analytics-employee-mobile-list{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;width:100%;min-width:0}
+  .attendance-mobile-card,.punch-mobile-card,.analytics-employee-mobile-card{padding:12px}
+  .attendance-mobile-card-head{align-items:flex-start}
+  .attendance-mobile-metrics,.punch-mobile-card-meta,.analytics-employee-mobile-metrics{gap:9px 10px}
+  .punch-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .punch-filter-grid label{min-width:0;font-size:9px}
+  .punch-filter-grid input,.punch-filter-grid select{width:100%;min-width:0;max-width:none;height:39px;font-size:10px}
+  .punch-search-label{grid-column:1/-1}
+  .punch-reset{grid-column:1/-1;width:100%;min-height:38px}
+  .analytics-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:13px}
+  .analytics-controls>div{grid-column:1/-1;min-width:0}
+  .analytics-controls>label{min-width:0;width:100%;font-size:9px}
+  .analytics-controls input,.analytics-controls select{width:100%;min-width:0;height:39px;font-size:10px}
+  .analytics-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .analytics-kpi-grid article{padding:12px}
+  .analytics-kpi-grid article>span{min-height:0;font-size:9px}
+  .analytics-kpi-grid article>strong{font-size:20px}
+  .analytics-chart-grid{grid-template-columns:minmax(0,1fr);gap:9px}
+  .analytics-chart-panel{padding:13px}
+  .daily-trend-row{grid-template-columns:38px minmax(35px,1fr) 36px;gap:7px}
+  .daily-trend-row>small{grid-column:1/-1;text-align:left;margin-top:0;white-space:normal;line-height:1.4}
+  .department-trend-row{grid-template-columns:minmax(0,1fr) 42px;gap:7px}
+  .department-trend-row>div:first-child{grid-column:1/-1}
+  .department-trend-row>.trend-track{grid-column:1}
+  .department-trend-row>b{grid-column:2;grid-row:2}
+  .analytics-employee-panel>.table-wrap{display:none!important}
+  .analytics-employee-mobile-card>div:first-child{align-items:flex-start;flex-direction:column}
+  .attendance-table-footnote{font-size:9px;line-height:1.55}
+}
+@media(max-width:380px){
+  .attendance-page-heading h1{font-size:21px}
+  .attendance-tabs button{font-size:8px;padding:7px 2px}
+  .attendance-kpi-grid article{padding:10px}
+  .attendance-kpi-grid article>strong{font-size:19px}
+  .attendance-date-navigation button{font-size:8px}
+  .attendance-mobile-card,.punch-mobile-card,.analytics-employee-mobile-card{padding:10px}
+}
