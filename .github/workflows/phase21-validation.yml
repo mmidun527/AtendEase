@@ -1,10 +1,8 @@
 name: Phase 21 advanced monthly reports validation
 
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [phase-21-advanced-monthly-reports]
+  # Retained for manual, phase-specific regression runs.
+  workflow_dispatch:
 
 jobs:
   backend:

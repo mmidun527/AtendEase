@@ -1,10 +1,8 @@
 name: Phase 22 department management validation
 
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [phase-22-department-management]
+  # Retained for manual, phase-specific regression runs.
+  workflow_dispatch:
 
 jobs:
   backend:
