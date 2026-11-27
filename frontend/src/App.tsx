@@ -3413,6 +3413,29 @@ function App() {
               </tr>)}
               {employees.length === 0 && <tr><td colSpan={6} className="empty-cell">{search || employeeDepartmentFilter !== 'all' || employeeStatusFilter !== 'all' || employeeFaceFilter !== 'all' ? 'No employees match these filters.' : 'No employees yet. Add your first employee to get started.'}</td></tr>}
             </tbody></table></div>
+            <div className="employee-mobile-list" aria-label="Employee directory">
+              {employees.map(employee => <article className="employee-mobile-card" key={employee.id}>
+                <div className="employee-mobile-card-top">
+                  <button className="employee-name-link" onClick={()=>setSelectedEmployee(employee)}>
+                    <span className="avatar">{employee.full_name.slice(0,1).toUpperCase()}</span>
+                    <span><strong>{employee.full_name}</strong><small>{employee.employee_code}</small></span>
+                  </button>
+                  <span className={employee.is_active ? 'status-badge active' : 'status-badge inactive'}>{employee.is_active ? 'Active' : 'Inactive'}</span>
+                </div>
+                <div className="employee-mobile-card-details">
+                  <div><span>Department</span><strong>{employee.department_name || 'Unassigned'}</strong></div>
+                  <div><span>Added</span><strong>{formatEmployeeDate(employee.created_at)}</strong></div>
+                  <div className="employee-mobile-face"><span>Face enrollment</span><FaceEnrollmentBadge status={employee.face_enrollment_status}/></div>
+                </div>
+                <div className="employee-mobile-card-actions">
+                  <button className="small-btn" onClick={()=>setSelectedEmployee(employee)}><Eye size={14}/> View</button>
+                  <button className="small-btn" onClick={()=>openEmployeeEdit(employee)}><Pencil size={14}/> Edit</button>
+                  <button className="small-btn" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)}><Camera size={14}/> Face</button>
+                  <button className="text-btn" onClick={() => toggleActive(employee)}>{employee.is_active ? 'Deactivate' : 'Reactivate'}</button>
+                </div>
+              </article>)}
+              {employees.length === 0 && <div className="employee-mobile-empty">{search || employeeDepartmentFilter !== 'all' || employeeStatusFilter !== 'all' || employeeFaceFilter !== 'all' ? 'No employees match these filters.' : 'No employees yet. Add your first employee to get started.'}</div>}
+            </div>
           </div>
         </>}
       </section>}
