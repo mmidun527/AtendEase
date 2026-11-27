@@ -905,6 +905,17 @@ export const adminApi = {
       { method: 'DELETE' }
     ),
 
+  createManualEvent: (payload: {
+    employee_id: number
+    event_type: 'IN' | 'OUT'
+    occurred_at: string
+    reason: string
+  }) => request<TestingPunch>('/api/admin/attendance/events', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+
   correctEvent: (
     id: number,
     payload: {
