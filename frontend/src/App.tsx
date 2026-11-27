@@ -267,8 +267,24 @@ function MonthlyReportsPage() {
   }
 
   function renderDailyTable(rows: MonthlyReport['daily']) {
-    return <div className="table-wrap">
-      <table className="attendance-table monthly-individual-table">
+    return <>
+      <div className="monthly-daily-mobile-list">
+        {rows.map(row=><article className={'monthly-daily-mobile-card '+(row.status==='short_hours'?'short-hours-row':'')} key={'mobile-'+row.employee_id+'-'+row.work_date}>
+          <div className="monthly-mobile-card-heading"><div><strong>{displayDate(row.work_date, true)}</strong><small>{row.work_date}</small></div><span className={'attendance-status '+row.status}>{statusLabel(row.status)}</span></div>
+          <div className="monthly-mobile-metrics">
+            <div><small>First IN</small><strong>{row.first_in?.slice(11,16)||'—'}</strong></div>
+            <div><small>Last OUT</small><strong>{row.last_out?.slice(11,16)||(row.open_session?'In progress':'—')}</strong></div>
+            <div><small>Working</small><strong>{worked(row.total_minutes)}</strong></div>
+            <div><small>Required</small><strong>{worked(row.required_minutes)}</strong></div>
+            <div><small>Extra / short</small><strong className={row.extra_minutes<0?'short-hours-value':''}>{row.open_session?'00:00':signedTime(row.extra_minutes)}</strong></div>
+            <div><small>Sessions</small><strong>{row.sessions.length}</strong></div>
+          </div>
+          <div className="monthly-mobile-session-list">{row.sessions.length?row.sessions.map((session,index)=><span key={index}>{session.in_at.slice(11,16)} – {session.out_at?session.out_at.slice(11,16):'OPEN'}</span>):<span>No recorded sessions</span>}</div>
+        </article>)}
+        {!rows.length&&<div className="attendance-mobile-empty">No scheduled or recorded attendance dates for this selection.</div>}
+      </div>
+      <div className="table-wrap">
+        <table className="attendance-table monthly-individual-table">
         <thead><tr><th>Date</th><th>Day</th><th>Status</th><th>IN Time</th><th>OUT Time</th><th>Sessions</th><th>Working Hours</th><th>Required Hours</th><th>Extra / Short</th></tr></thead>
         <tbody>
           {rows.map(row => <tr key={row.employee_id + '-' + row.work_date} className={row.status === 'short_hours' ? 'short-hours-row' : row.status === 'upcoming' ? 'upcoming-row' : ''}>
@@ -410,6 +426,19 @@ function MonthlyReportsPage() {
 
       {tab === 'departments' && <div className="panel attendance-panel report-section">
         <div className="panel-heading"><div><h2>Department-wise monthly summary</h2><p>Department performance uses the same attendance, calendar and overtime rules as employee reports.</p></div><span className="event-count">{report.departments.length} departments</span></div>
+        <div className="monthly-report-mobile-list monthly-department-mobile-list">
+          {report.departments.map(item=>{const old=report.previous_month.departments.find(row=>row.department_id===item.department_id&&row.department===item.department);return <article className="monthly-report-mobile-card" key={'mobile-dept-'+String(item.department_id)}>
+            <div className="monthly-mobile-card-heading"><strong>{item.department}</strong><span className="monthly-mobile-highlight">{percentage(item.attendance_percentage)}</span></div>
+            <div className="monthly-mobile-metrics">
+              <div><small>Employees</small><strong>{item.total_employees}</strong></div><div><small>Attended</small><strong>{item.employees_attended}</strong></div>
+              <div><small>Present days</small><strong>{item.present_days}</strong></div><div><small>Absent days</small><strong>{item.absent_days}</strong></div>
+              <div><small>Scheduled</small><strong>{item.scheduled_workdays}</strong></div><div><small>Overtime</small><strong>{worked(item.total_overtime_minutes)}</strong></div>
+              <div><small>Short-hours days</small><strong>{item.short_hours_occurrences}</strong></div><div><small>Avg. worked / employee</small><strong>{worked(item.average_worked_minutes)}</strong></div>
+            </div>
+            <div className="monthly-mobile-card-footer"><small>{old?change(item.attendance_percentage,old.attendance_percentage,' pp')+' vs prior month':'No prior month data'}</small><button className="table-link-button" onClick={()=>selectDepartment(item.department_id)}>View report</button></div>
+          </article>})}
+          {!report.departments.length&&<div className="attendance-mobile-empty">No department records for this month.</div>}
+        </div>
         <div className="table-wrap"><table className="attendance-table monthly-table">
           <thead><tr><th>Department</th><th>Employees</th><th>Attended</th><th>Present Days</th><th>Absent Days</th><th>Scheduled Days</th><th>Attendance</th><th>Overtime</th><th>Short-Hours Days</th><th>Average Worked / Employee</th><th>Action</th></tr></thead>
           <tbody>
@@ -446,6 +475,18 @@ function MonthlyReportsPage() {
           <div className="panel-heading report-subheading"><div><h2>Daily attendance breakdown</h2><p>{report.month_name} {report.year} · scheduled dates and off-days with recorded punches</p></div><span className="event-count">{employeeDailyRows.length} days</span></div>
           {renderDailyTable(employeeDailyRows)}
         </> : <>
+          <div className="monthly-report-mobile-list monthly-employee-mobile-list">
+            {report.summary.map(row=><article className="monthly-report-mobile-card" key={'mobile-employee-'+row.employee_id}>
+              <div className="monthly-mobile-card-heading"><div><strong>{row.full_name}</strong><small>{row.employee_code} · {row.department||'Unassigned'}{!row.is_active?' · Inactive':''}</small></div><span className="monthly-mobile-highlight">{percentage(row.attendance_percentage)}</span></div>
+              <div className="monthly-mobile-metrics">
+                <div><small>Scheduled</small><strong>{row.scheduled_workdays}</strong></div><div><small>Present</small><strong>{row.present_scheduled_days}</strong></div>
+                <div><small>Absent</small><strong>{row.absent_days}</strong></div><div><small>Working hours</small><strong>{worked(row.total_worked_minutes)}</strong></div>
+                <div><small>Overtime</small><strong>{worked(row.total_ot_minutes)}</strong></div><div><small>Short-hours days</small><strong>{row.short_hours_days}</strong></div>
+              </div>
+              <div className="monthly-mobile-card-footer"><span></span><button className="table-link-button" onClick={()=>setEmployeeFilter(String(row.employee_id))}>View report</button></div>
+            </article>)}
+            {!report.summary.length&&<div className="attendance-mobile-empty">No employee reports for this selection.</div>}
+          </div>
           <div className="table-wrap"><table className="attendance-table monthly-table">
             <thead><tr><th>Employee ID</th><th>Employee Name</th><th>Department</th><th>Scheduled</th><th>Present</th><th>Absent</th><th>Attendance</th><th>Working Hours</th><th>Overtime</th><th>Short Hours</th><th>Action</th></tr></thead>
             <tbody>
@@ -477,6 +518,16 @@ function MonthlyReportsPage() {
         <div className="report-filters"><select className="date-input" value={punchEmployee} onChange={event => setPunchEmployee(event.target.value)}><option value="all">All employees</option>{punchEmployees.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}</select></div>
         {punchGroupEntries.map(([group, events]) => <div className="punch-employee-group" key={group}>
           <div className="punch-group-heading"><strong>{group}</strong><span>{events.length} events</span></div>
+          <div className="monthly-report-mobile-list monthly-punch-mobile-list">
+            {events.slice().sort((a,b)=>a.occurred_at.localeCompare(b.occurred_at)).map(event=><article className="monthly-report-mobile-card monthly-punch-mobile-card" key={'mobile-monthly-punch-'+event.id}>
+              <div className="monthly-mobile-card-heading"><div><strong>{event.full_name}</strong><small>{event.employee_code} · {event.occurred_at.slice(0,10)}</small></div><span className={'punch-record-status '+(event.is_voided?'voided':'valid')}>{event.is_voided?'Voided':'Valid'}</span></div>
+              <div className="monthly-mobile-metrics">
+                <div><small>Time</small><strong>{event.occurred_at.slice(11,19)}</strong></div><div><small>Event</small><strong><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span></strong></div>
+                <div><small>Match score</small><strong>{event.confidence===null?'—':(event.confidence*100).toFixed(1)+'%'}</strong></div><div><small>Source</small><strong>{event.source.replace(/_/g,' ')}</strong></div>
+              </div>
+              {!event.is_voided&&<div className="monthly-mobile-card-footer"><span></span><div className="monthly-punch-actions"><button className="secondary-btn" onClick={()=>openMonthlyPunchEditor(event)}><Pencil size={13}/> Edit</button><button className="secondary-btn danger-btn" onClick={()=>void deleteMonthlyPunch(event)}><Trash2 size={13}/> Delete</button></div></div>}
+            </article>)}
+          </div>
           <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date</th><th>Time</th><th>Employee ID</th><th>Employee Name</th><th>Event</th><th>Match Score (%)</th><th>Source</th><th>Record Status</th><th>Actions</th></tr></thead><tbody>
             {events.slice().sort((a, b) => a.occurred_at.localeCompare(b.occurred_at)).map(event => <tr key={event.id}>
               <td>{event.occurred_at.slice(0, 10)}</td><td>{event.occurred_at.slice(11, 19)}</td><td>{event.employee_code}</td><td>{event.full_name}</td>
