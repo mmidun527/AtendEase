@@ -1865,3 +1865,102 @@ body:has(.terminal-app-shell:fullscreen) #root,
   .monthly-report-page .report-section td::before,
   .monthly-report-page .punch-employee-group td::before{flex-basis:40%;max-width:40%}
 }
+
+
+/* Phase 36 — Session Review mobile layout */
+@media(max-width:700px){
+  .app-shell:has(.session-review-page){width:100%;max-width:100%;min-width:0;overflow-x:hidden}
+  .app-shell:has(.session-review-page)>.sidebar{width:58px;min-width:58px;flex:0 0 58px;padding:18px 8px}
+  .app-shell:has(.session-review-page)>.main-content{
+    flex:1 1 0;width:calc(100% - 58px);min-width:0;max-width:none;margin:0;
+    padding:0 10px 20px;overflow-x:hidden
+  }
+  .session-review-page{width:100%;min-width:0;max-width:100%;overflow-x:clip;gap:12px}
+  .session-review-page>.page-heading{
+    display:flex;flex-direction:column;align-items:stretch;gap:12px;width:100%;min-width:0;padding:22px 0 12px
+  }
+  .session-review-page>.page-heading>div:first-child{width:100%;min-width:0}
+  .session-review-page>.page-heading h1{font-size:22px;line-height:1.2;overflow-wrap:anywhere}
+  .session-review-page>.page-heading p{font-size:10px;line-height:1.55;overflow-wrap:anywhere}
+  .session-review-page>.page-heading>.secondary-btn{width:100%;min-height:40px}
+  .session-review-page>.stats-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%;min-width:0}
+  .session-review-page>.stats-grid>*{min-width:0;padding:11px}
+  .session-review-page .stat-card>strong{font-size:20px;overflow-wrap:anywhere}
+  .session-review-page .attendance-panel{width:100%;min-width:0;padding:12px;overflow:hidden}
+  .session-review-page .panel-heading{display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px;margin-bottom:12px;min-width:0}
+  .session-review-page .panel-heading>div{min-width:0;flex:1 1 180px}
+  .session-review-page .panel-heading h2{font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+  .session-review-page .panel-heading p{font-size:9px;line-height:1.5;overflow-wrap:anywhere}
+  .session-review-page .event-count{font-size:9px;white-space:normal}
+  .session-review-page .table-wrap{width:100%;min-width:0;overflow:visible;border:0;background:transparent}
+  .session-review-page .review-table,
+  .session-review-page .stale-review-table{display:block;width:100%;min-width:0;border:0;background:transparent}
+  .session-review-page .review-table thead,
+  .session-review-page .stale-review-table thead{display:none}
+  .session-review-page .review-table tbody,
+  .session-review-page .stale-review-table tbody{display:block;width:100%}
+  .session-review-page .review-table tr,
+  .session-review-page .stale-review-table tr{
+    display:block;width:100%;min-width:0;margin:0 0 10px;padding:9px 10px;
+    border:1px solid #e5ebf1;border-radius:11px;background:#fff;
+    box-shadow:0 2px 8px rgba(32,58,87,.035)
+  }
+  .session-review-page .review-table td,
+  .session-review-page .stale-review-table td{
+    display:flex;align-items:flex-start;justify-content:space-between;gap:10px;
+    width:100%;min-width:0;padding:8px 0;border-bottom:1px solid #eff2f5;
+    white-space:normal;text-align:right;font-size:10px;overflow-wrap:anywhere
+  }
+  .session-review-page .review-table td:last-child,
+  .session-review-page .stale-review-table td:last-child{border-bottom:0}
+  .session-review-page .review-table td::before,
+  .session-review-page .stale-review-table td::before{
+    flex:0 0 38%;max-width:38%;color:#8290a0;font-size:9px;font-weight:700;
+    text-align:left;content:"Details"
+  }
+  .session-review-page .pending-review-table td:nth-child(1)::before{content:"Employee"}
+  .session-review-page .pending-review-table td:nth-child(2)::before{content:"Original IN"}
+  .session-review-page .pending-review-table td:nth-child(3)::before{content:"Scan captured"}
+  .session-review-page .pending-review-table td:nth-child(4)::before{content:"Open session age"}
+  .session-review-page .pending-review-table td:nth-child(5)::before{content:"Actions"}
+  .session-review-page .stale-review-table td:nth-child(1)::before{content:"Employee"}
+  .session-review-page .stale-review-table td:nth-child(2)::before{content:"Original IN"}
+  .session-review-page .stale-review-table td:nth-child(3)::before{content:"Open for"}
+  .session-review-page .stale-review-table td:nth-child(4)::before{content:"Recent activity"}
+  .session-review-page .stale-review-table td:nth-child(5)::before{content:"Actions"}
+  .session-review-page .review-table td.empty-cell,
+  .session-review-page .stale-review-table td.empty-cell{
+    display:block;text-align:center!important;padding:18px 5px!important
+  }
+  .session-review-page .review-table td.empty-cell::before,
+  .session-review-page .stale-review-table td.empty-cell::before{display:none}
+  .session-review-page .review-actions{
+    display:flex;flex:1 1 0;flex-direction:column;align-items:stretch;
+    justify-content:flex-end;gap:7px;min-width:0
+  }
+  .session-review-page .review-actions button{
+    width:100%;min-width:0;min-height:38px;padding:8px 9px;
+    white-space:normal;text-align:center;font-size:9px;line-height:1.35
+  }
+  .session-review-page .stale-review-table td:nth-child(4){display:block;text-align:left}
+  .session-review-page .stale-review-table td:nth-child(4)::before{display:block;max-width:none;margin-bottom:6px}
+  .session-review-page .stale-review-table td:nth-child(4) small{
+    display:block;margin:4px 0;color:#68798d;font-size:9px;line-height:1.5;overflow-wrap:anywhere
+  }
+  .session-review-page .attendance-disclaimer{font-size:9px;line-height:1.55;overflow-wrap:anywhere}
+  .session-review-page .dialog-form{min-width:0}
+  .session-review-page .dialog-form label{min-width:0}
+  .session-review-page .dialog-form input,
+  .session-review-page .dialog-form textarea{width:100%;max-width:100%;min-width:0}
+  .session-review-page .dialog-info{min-width:0;overflow-wrap:anywhere}
+  .session-review-page .dialog-info strong{overflow-wrap:anywhere}
+  .session-review-page .form-actions{display:flex;flex-wrap:wrap;gap:8px}
+  .session-review-page .form-actions button{flex:1 1 120px;min-height:40px}
+}
+@media(max-width:380px){
+  .app-shell:has(.session-review-page)>.main-content{padding-left:8px;padding-right:8px}
+  .session-review-page .attendance-panel{padding:10px}
+  .session-review-page .review-table td::before,
+  .session-review-page .stale-review-table td::before{flex-basis:35%;max-width:35%}
+  .session-review-page .review-actions button{font-size:8px;padding:8px 6px}
+}
