@@ -1774,13 +1774,45 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [employeeDeleteConfirmCode,setEmployeeDeleteConfirmCode]=useState('')
   const [employeeDeleteReason,setEmployeeDeleteReason]=useState('Permanent deletion requested by Developer to release this employee code for reuse.')
   const [savingEmployeeDelete,setSavingEmployeeDelete]=useState(false)
-  const tabs:('Overview'|'Companies'|'Plans'|'Audit'|'System'|'Testing')[]=['Overview','Companies','Plans','Audit','System','Testing']
+  const [terminalRows,setTerminalRows]=useState<import('./api').TerminalSessionRow[]>([])
+  const [terminalSearch,setTerminalSearch]=useState('')
+  const [terminalCompanyFilter,setTerminalCompanyFilter]=useState('')
+  const [terminalLoading,setTerminalLoading]=useState(false)
+  const [terminalRenewingId,setTerminalRenewingId]=useState('')
+  const [terminalRenewingAll,setTerminalRenewingAll]=useState(false)
+  const tabs:('Overview'|'Companies'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Testing')[]=['Overview','Companies','Terminal sessions','Plans','Audit','System','Testing']
   async function loadAll(){
     setLoading(true);setError('')
     try{const [o,p,a,s]=await Promise.all([developerApi.overview(),developerApi.plans(),developerApi.audit(),developerApi.system()]);setData(o);setPlans(p);setAudit(a);setSystem(s)}
     catch(e){setError(e instanceof Error?e.message:'Could not load platform data')}finally{setLoading(false)}
   }
   useEffect(()=>{loadAll()},[])
+  async function loadTerminalRows(){
+    setTerminalLoading(true);setError('')
+    try{
+      const result=await developerApi.terminalSessions({
+        company_id:terminalCompanyFilter?Number(terminalCompanyFilter):undefined,
+        search:terminalSearch.trim()||undefined,
+      })
+      setTerminalRows(result.sessions)
+    }catch(e){setError(e instanceof Error?e.message:'Could not load platform terminal sessions')}
+    finally{setTerminalLoading(false)}
+  }
+  async function renewOneTerminal(sessionId:string){
+    setTerminalRenewingId(sessionId);setError('');setNotice('')
+    try{const result=await developerApi.renewTerminalSession(sessionId);setNotice(result.message);await loadTerminalRows()}
+    catch(e){setError(e instanceof Error?e.message:'Could not renew terminal session')}
+    finally{setTerminalRenewingId('')}
+  }
+  async function renewPlatformTerminals(){
+    const companyId=terminalCompanyFilter?Number(terminalCompanyFilter):undefined
+    const scope=companyId?'the selected company':'all active companies'
+    if(!window.confirm('Renew all non-revoked terminal sessions in '+scope+' for 30 days?'))return
+    setTerminalRenewingAll(true);setError('');setNotice('')
+    try{const result=await developerApi.renewAllTerminalSessions(companyId);setNotice(result.message);await loadTerminalRows()}
+    catch(e){setError(e instanceof Error?e.message:'Could not renew terminal sessions')}
+    finally{setTerminalRenewingAll(false)}
+  }
   const companies=(data?.companies||[]).filter(c=>(c.company_name+' '+c.company_id).toLowerCase().includes(search.toLowerCase()))
 
   async function loadCompanyEmployees(companyId=Number(employeeCompanyId),page=1,query=employeeDirectorySearch){
@@ -1979,6 +2011,29 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
       </form></div><div className="dev-panel"><h2>Subscription plans</h2><div className="dev-table"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Annual</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>{plans.map(p=><tr key={p.id}><td><strong>{p.name}</strong></td><td>₹{p.monthly_price.toLocaleString('en-IN')}</td><td>₹{p.annual_price.toLocaleString('en-IN')}</td><td>{p.max_employees}</td><td>{p.max_admins}</td><td>{p.storage_limit_mb} MB</td><td><span className={`dev-pill ${p.is_active?'':'off'}`}>{p.is_active?'Active':'Disabled'}</span></td><td><button className="secondary-btn" onClick={()=>togglePlan(p)}>{p.is_active?'Disable':'Enable'}</button></td></tr>)}</tbody></table></div></div></>}
       {tab==='Audit'&&<div className="dev-panel"><h2>Developer audit log</h2><p className="dev-muted">Authentication outcomes and developer changes to company and plan configuration.</p><div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>{audit.map(x=><tr key={x.id}><td>{new Date(x.created_at).toLocaleString()}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td><small>{x.details||'—'}</small></td></tr>)}</tbody></table></div>{!audit.length&&<p className="dev-muted">No developer audit events yet.</p>}</div>}
       {tab==='Testing'&&<div className="dev-panel"><h2>Developer attendance testing</h2><p className="dev-muted">Choose a company workspace to create and remove isolated test punches. These operations are developer-authorized and scoped to the selected company.</p><label>Company workspace<select className="date-input" value={testingCompanyId} onChange={e=>setTestingCompanyId(e.target.value)}><option value="">Select company</option>{(data?.companies||[]).map(company=><option key={company.company_id} value={company.company_id}>{company.company_name} · ID {company.company_id}</option>)}</select></label>{testingCompanyId?<TestingPage employees={[]} developerCompanyId={Number(testingCompanyId)}/>:<p className="dev-muted">Select a company to load its active employees and testing punches.</p>}</div>}
+      {tab==='Terminal sessions'&&<div className="dev-panel">
+        <h2>Platform terminal session management</h2>
+        <p className="dev-muted">View terminal login sessions across companies. Renewing extends the server-side access window for 30 days without requiring the terminal device to log in again. Revoked sessions cannot be restored.</p>
+        <div className="dev-employee-cleanup-toolbar">
+          <label>Company workspace
+            <select className="date-input" value={terminalCompanyFilter} onChange={e=>setTerminalCompanyFilter(e.target.value)}>
+              <option value="">All active companies</option>
+              {(data?.companies||[]).map(company=><option key={company.company_id} value={company.company_id}>{company.company_name} · ID {company.company_id}</option>)}
+            </select>
+          </label>
+          <input className="date-input" value={terminalSearch} onChange={e=>setTerminalSearch(e.target.value)} placeholder="Search terminal username or company"/>
+          <button className="secondary-btn" onClick={()=>void loadTerminalRows()} disabled={terminalLoading}><RefreshCw size={14}/>Search</button>
+          <button className="primary-btn" onClick={()=>void renewPlatformTerminals()} disabled={terminalRenewingAll}>{terminalRenewingAll?'Renewing…':terminalCompanyFilter?'Authenticate company terminals · 30 days':'Authenticate all terminals · 30 days'}</button>
+        </div>
+        <div className="dev-kpis">
+          {[{label:'Listed sessions',value:terminalRows.length},{label:'Active',value:terminalRows.filter(x=>x.status==='Active').length},{label:'Expired',value:terminalRows.filter(x=>x.status==='Expired').length},{label:'Revoked',value:terminalRows.filter(x=>x.status==='Revoked').length}].map(x=><div className="dev-kpi" key={x.label}><span>{x.label}</span><strong>{x.value}</strong></div>)}
+        </div>
+        <div className="dev-table"><table><thead><tr><th>Company / Terminal</th><th>Status</th><th>Last activity</th><th>Valid until</th><th>IP address</th><th>Action</th></tr></thead><tbody>
+          {terminalRows.map(row=><tr key={row.session_id}><td><strong>{row.company_name}</strong><small>{row.username} · Company ID {row.company_id}</small></td><td><span className={'dev-pill '+(row.status==='Active'?'':'off')}>{row.status}</span></td><td>{row.last_activity_at?new Date(row.last_activity_at).toLocaleString():'—'}</td><td>{row.expires_at?new Date(row.expires_at).toLocaleString():'—'}</td><td>{row.ip_address||'—'}</td><td><button className="small-btn" disabled={terminalRenewingId===row.session_id||row.status==='Revoked'||!row.user_active||!row.company_active} onClick={()=>void renewOneTerminal(row.session_id)}>{terminalRenewingId===row.session_id?'Renewing…':'Renew 30 days'}</button></td></tr>)}
+          {!terminalRows.length&&<tr><td colSpan={6} className="empty-cell">{terminalLoading?'Loading terminal sessions…':'No terminal login sessions match this filter.'}</td></tr>}
+        </tbody></table></div>
+        <p className="dev-muted">Security: renewal is restricted to non-revoked sessions for active terminal accounts in active companies. All renewal actions are recorded in the developer audit log. For a revoked session, sign in on the terminal device again.</p>
+      </div>}
       {tab==='System'&&<div className="dev-grid"><div className="dev-panel"><h2>Service health</h2>{[['API',system?.api],['Database',system?.database],['Version',system?.app_version],['Database engine',system?.database_dialect],['Python',system?.python_version],['Private storage path',system?.private_storage_path_exists?'Available':'Missing'],['YuNet model',system?.face_models?.yunet?'Available':'Missing'],['SFace model',system?.face_models?.sface?'Available':'Missing']].map(([k,v])=><div className="system-line" key={String(k)}><span>{k}</span><strong>{v??'—'}</strong></div>)}</div><div className="dev-panel"><h2>Disk usage</h2><p className="dev-muted">Filesystem metrics for private data volume or app directory.</p><strong>{system?.disk?.free_bytes?bytes(system.disk.free_bytes)+' free':'—'}</strong><div className="dev-pre">{system?.disk?JSON.stringify(system.disk,null,2):'No disk data available'}</div></div></div>}
       <div className="dev-footer">AttendEase · Developer console · Phase 16</div>
     </main>
