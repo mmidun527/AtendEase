@@ -1787,6 +1787,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
     catch(e){setError(e instanceof Error?e.message:'Could not load platform data')}finally{setLoading(false)}
   }
   useEffect(()=>{loadAll()},[])
+  useEffect(()=>{if(tab==='Terminal sessions')void loadTerminalRows()},[tab])
   async function loadTerminalRows(){
     setTerminalLoading(true);setError('')
     try{
@@ -1812,6 +1813,13 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
     try{const result=await developerApi.renewAllTerminalSessions(companyId);setNotice(result.message);await loadTerminalRows()}
     catch(e){setError(e instanceof Error?e.message:'Could not renew terminal sessions')}
     finally{setTerminalRenewingAll(false)}
+  }
+  async function revokePlatformTerminal(sessionId:string){
+    if(!window.confirm('Revoke this terminal session immediately? Its device will need to sign in again.'))return
+    setTerminalRenewingId(sessionId);setError('');setNotice('')
+    try{const result=await developerApi.revokeTerminalSession(sessionId);setNotice(result.message);await loadTerminalRows()}
+    catch(e){setError(e instanceof Error?e.message:'Could not revoke terminal session')}
+    finally{setTerminalRenewingId('')}
   }
   const companies=(data?.companies||[]).filter(c=>(c.company_name+' '+c.company_id).toLowerCase().includes(search.toLowerCase()))
 
@@ -2029,7 +2037,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
           {[{label:'Listed sessions',value:terminalRows.length},{label:'Active',value:terminalRows.filter(x=>x.status==='Active').length},{label:'Expired',value:terminalRows.filter(x=>x.status==='Expired').length},{label:'Revoked',value:terminalRows.filter(x=>x.status==='Revoked').length}].map(x=><div className="dev-kpi" key={x.label}><span>{x.label}</span><strong>{x.value}</strong></div>)}
         </div>
         <div className="dev-table"><table><thead><tr><th>Company / Terminal</th><th>Status</th><th>Last activity</th><th>Valid until</th><th>IP address</th><th>Action</th></tr></thead><tbody>
-          {terminalRows.map(row=><tr key={row.session_id}><td><strong>{row.company_name}</strong><small>{row.username} · Company ID {row.company_id}</small></td><td><span className={'dev-pill '+(row.status==='Active'?'':'off')}>{row.status}</span></td><td>{row.last_activity_at?new Date(row.last_activity_at).toLocaleString():'—'}</td><td>{row.expires_at?new Date(row.expires_at).toLocaleString():'—'}</td><td>{row.ip_address||'—'}</td><td><button className="small-btn" disabled={terminalRenewingId===row.session_id||row.status==='Revoked'||!row.user_active||!row.company_active} onClick={()=>void renewOneTerminal(row.session_id)}>{terminalRenewingId===row.session_id?'Renewing…':'Renew 30 days'}</button></td></tr>)}
+          {terminalRows.map(row=><tr key={row.session_id}><td><strong>{row.company_name}</strong><small>{row.username} · Company ID {row.company_id}</small></td><td><span className={'dev-pill '+(row.status==='Active'?'':'off')}>{row.status}</span></td><td>{row.last_activity_at?new Date(row.last_activity_at).toLocaleString():'—'}</td><td>{row.expires_at?new Date(row.expires_at).toLocaleString():'—'}</td><td>{row.ip_address||'—'}</td><td><div className="dev-actions"><button className="small-btn" disabled={terminalRenewingId===row.session_id||row.status==='Revoked'||!row.user_active||!row.company_active} onClick={()=>void renewOneTerminal(row.session_id)}>Renew 30 days</button><button className="secondary-btn" disabled={terminalRenewingId===row.session_id||row.status==='Revoked'} onClick={()=>void revokePlatformTerminal(row.session_id)}>Revoke</button></div></td></tr>)}
           {!terminalRows.length&&<tr><td colSpan={6} className="empty-cell">{terminalLoading?'Loading terminal sessions…':'No terminal login sessions match this filter.'}</td></tr>}
         </tbody></table></div>
         <p className="dev-muted">Security: renewal is restricted to non-revoked sessions for active terminal accounts in active companies. All renewal actions are recorded in the developer audit log. For a revoked session, sign in on the terminal device again.</p>
@@ -2425,6 +2433,14 @@ function AdminSettingsPage() {
     finally{setRenewingAllTerminals(false)}
   }
 
+  async function revokeTerminalSession(sessionId:string){
+    if(!window.confirm('Revoke this terminal session immediately? The device will need to sign in again.'))return
+    setRenewingTerminalId(sessionId);setError('');setNotice('')
+    try{const result=await adminApi.revokeTerminalSession(sessionId);setNotice(result.message);await loadTerminalSessions()}
+    catch(e){setError(e instanceof Error?e.message:'Could not revoke terminal session')}
+    finally{setRenewingTerminalId('')}
+  }
+
   async function createAccount(e: FormEvent) {
     e.preventDefault()
     setAccountNotice('')
@@ -2694,7 +2710,7 @@ function AdminSettingsPage() {
             <div className="settings-card-heading"><span className="settings-card-heading-icon"><ScanFace size={17}/></span><div><h3>Company terminals</h3><p>Only terminal accounts in this company are shown. Renewal extends the selected non-revoked session for 30 days.</p></div><span className="settings-event-count">{terminalSessions.length} sessions</span></div>
             <div className="settings-account-actions"><span>Renew all active and expired, non-revoked terminal sessions in this company.</span><button type="button" className="primary-btn" onClick={()=>void renewAllTerminalSessions()} disabled={renewingAllTerminals}>{renewingAllTerminals?'Renewing…':'Authenticate all terminals · 30 days'}</button></div>
             <div className="table-wrap"><table className="attendance-table settings-audit-table"><thead><tr><th>Terminal account</th><th>Status</th><th>Last activity</th><th>Valid until</th><th>Device / IP</th><th>Action</th></tr></thead><tbody>
-              {terminalSessions.map(row=><tr key={row.session_id}><td><strong>{row.username}</strong><small>Created {row.created_at?new Date(row.created_at).toLocaleString():'—'}</small></td><td><span className={'dev-pill '+(row.status==='Active'?'': 'off')}>{row.status}</span></td><td>{row.last_activity_at?new Date(row.last_activity_at).toLocaleString():'—'}</td><td>{row.expires_at?new Date(row.expires_at).toLocaleString():'—'}</td><td>{row.ip_address||'Not recorded'}</td><td><button type="button" className="small-btn" disabled={renewingTerminalId===row.session_id||row.status==='Revoked'||!row.is_active} onClick={()=>void renewTerminalSession(row.session_id)}>{renewingTerminalId===row.session_id?'Renewing…':'Renew 30 days'}</button></td></tr>)}
+              {terminalSessions.map(row=><tr key={row.session_id}><td><strong>{row.username}</strong><small>Created {row.created_at?new Date(row.created_at).toLocaleString():'—'}</small></td><td><span className={'dev-pill '+(row.status==='Active'?'': 'off')}>{row.status}</span></td><td>{row.last_activity_at?new Date(row.last_activity_at).toLocaleString():'—'}</td><td>{row.expires_at?new Date(row.expires_at).toLocaleString():'—'}</td><td>{row.ip_address||'Not recorded'}</td><td><div className="dev-actions"><button type="button" className="small-btn" disabled={renewingTerminalId===row.session_id||row.status==='Revoked'||!row.is_active} onClick={()=>void renewTerminalSession(row.session_id)}>Renew 30 days</button><button type="button" className="secondary-btn" disabled={renewingTerminalId===row.session_id||row.status==='Revoked'} onClick={()=>void revokeTerminalSession(row.session_id)}>Revoke</button></div></td></tr>)}
               {!terminalSessions.length&&<tr><td colSpan={6} className="empty-cell">{terminalSessionsLoading?'Loading terminal sessions…':'No terminal login sessions found. A terminal appears here after its first successful login.'}</td></tr>}
             </tbody></table></div>
             <div className="settings-info-note"><ShieldCheck size={15}/><span>Expired sessions can be renewed without re-entering terminal credentials, provided the session has not been revoked and the terminal account remains active. Revoked sessions require a fresh login.</span></div>
