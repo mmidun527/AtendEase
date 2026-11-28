@@ -797,6 +797,7 @@ export type TestingPunch = {
 export const adminApi = {
   terminalSessions: () => request<{sessions:TerminalSessionRow[]}>('/api/admin/terminal-sessions'),
   renewTerminalSession: (sessionId:string) => request<{message:string;expires_at:string}>(`/api/admin/terminal-sessions/${encodeURIComponent(sessionId)}/renew`,{method:'POST'}),
+  revokeTerminalSession: (sessionId:string) => request<{message:string}>(`/api/admin/terminal-sessions/${encodeURIComponent(sessionId)}/revoke`,{method:'POST'}),
   renewAllTerminalSessions: () => request<{message:string;renewed_count:number;expires_at:string}>('/api/admin/terminal-sessions/renew-all',{method:'POST'}),
 
   testingPunches: (year: number, month: number) =>
@@ -1118,6 +1119,7 @@ export type DeveloperEmployeeDeleteResult = {
 export const developerApi = {
   terminalSessions:(params:{company_id?:number;search?:string}={})=>developerRequest<{sessions:TerminalSessionRow[]}>('/api/developer/terminal-sessions?'+new URLSearchParams(Object.entries(params).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)] as [string,string])).toString()),
   renewTerminalSession:(sessionId:string)=>developerRequest<{message:string;expires_at:string}>(`/api/developer/terminal-sessions/${encodeURIComponent(sessionId)}/renew`,{method:'POST'}),
+  revokeTerminalSession:(sessionId:string)=>developerRequest<{message:string}>(`/api/developer/terminal-sessions/${encodeURIComponent(sessionId)}/revoke`,{method:'POST'}),
   renewAllTerminalSessions:(companyId?:number)=>developerRequest<{message:string;renewed_count:number;expires_at:string}>('/api/developer/terminal-sessions/renew-all'+(companyId?('?company_id='+companyId):''),{method:'POST'}),
 
   saasOverview:(period:string='30d')=>developerRequest<DeveloperSaasOverview>(`/api/developer/saas-overview?period=${encodeURIComponent(period)}`),
