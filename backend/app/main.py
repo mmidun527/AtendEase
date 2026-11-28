@@ -2656,6 +2656,30 @@ def admin_renew_terminal_session(session_id: str, db: Session = Depends(get_db),
     return {"message": f"Terminal session for {user.username} renewed for 30 days.", "expires_at": session.expires_at.isoformat()}
 
 
+@app.post("/api/admin/terminal-sessions/{session_id}/revoke")
+def admin_revoke_terminal_session(session_id: str, db: Session = Depends(get_db), admin=Depends(require_admin)):
+    row = db.query(models.UserSession, models.AdminUser).join(
+        models.AdminUser, models.AdminUser.id == models.UserSession.user_id
+    ).filter(
+        models.UserSession.session_id == session_id,
+        models.UserSession.company_id == admin.company_id,
+        models.AdminUser.company_id == admin.company_id,
+        models.AdminUser.role == "terminal",
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Terminal session not found in this company.")
+    session, user = row
+    if session.revoked_at is not None:
+        return {"message": "Terminal session is already revoked."}
+    session.revoked_at = datetime.utcnow()
+    session.revoked_by = admin.username
+    session.revocation_reason = "Revoked by company administrator."
+    _audit(db, admin.username, "terminal_session.revoked", "user_session", session.session_id,
+        session.revocation_reason, {"username": user.username})
+    db.commit()
+    return {"message": f"Terminal session for {user.username} revoked."}
+
+
 @app.post("/api/admin/terminal-sessions/renew-all")
 def admin_renew_all_terminal_sessions(db: Session = Depends(get_db), admin=Depends(require_admin)):
     now = datetime.utcnow()
@@ -3440,6 +3464,33 @@ def developer_renew_terminal_session(session_id: str, developer=Depends(_require
              "expires_at": session.expires_at.isoformat()})
         db.commit()
         return {"message": f"Terminal session for {user.username} renewed for 30 days.", "expires_at": session.expires_at.isoformat()}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.post("/api/developer/terminal-sessions/{session_id}/revoke")
+def developer_revoke_terminal_session(session_id: str, developer=Depends(_require_developer), db: Session = Depends(get_db)):
+    previous = _developer_unscoped(db)
+    try:
+        row = db.query(models.UserSession, models.AdminUser, models.Company).join(
+            models.AdminUser, models.AdminUser.id == models.UserSession.user_id
+        ).join(models.Company, models.Company.id == models.AdminUser.company_id).filter(
+            models.UserSession.session_id == session_id,
+            models.AdminUser.role == "terminal",
+            models.UserSession.company_id == models.AdminUser.company_id,
+        ).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Terminal session not found.")
+        session, user, company = row
+        if session.revoked_at is not None:
+            return {"message": "Terminal session is already revoked."}
+        session.revoked_at = datetime.utcnow()
+        session.revoked_by = developer["sub"]
+        session.revocation_reason = "Revoked by platform developer."
+        _dev_audit(db, developer["sub"], "terminal_session.revoked", "user_session", session.session_id,
+            {"username": user.username, "company_id": company.id, "company_name": company.name})
+        db.commit()
+        return {"message": f"Terminal session for {user.username} revoked."}
     finally:
         _restore_scope(db, previous)
 
