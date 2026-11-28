@@ -795,6 +795,11 @@ export type TestingPunch = {
 }
 
 export const adminApi = {
+  terminalSessions: () => request<{sessions:TerminalSessionRow[]}>('/api/admin/terminal-sessions'),
+  renewTerminalSession: (sessionId:string) => request<{message:string;expires_at:string}>(`/api/admin/terminal-sessions/${encodeURIComponent(sessionId)}/renew`,{method:'POST'}),
+  revokeTerminalSession: (sessionId:string) => request<{message:string}>(`/api/admin/terminal-sessions/${encodeURIComponent(sessionId)}/revoke`,{method:'POST'}),
+  renewAllTerminalSessions: () => request<{message:string;renewed_count:number;expires_at:string}>('/api/admin/terminal-sessions/renew-all',{method:'POST'}),
+
   testingPunches: (year: number, month: number) =>
     request<TestingPunch[]>(
       `/api/admin/testing/punches?year=${year}&month=${month}`
@@ -968,6 +973,13 @@ export type AttendanceSettings = {
   manual_scan_button_enabled: boolean
 }
 
+export type TerminalSessionRow = {
+  session_id:string; user_id:number; username:string; company_id:number; company_name?:string;
+  company_active?:boolean; user_active?:boolean; is_active?:boolean;
+  created_at:string|null; last_activity_at:string|null; expires_at:string|null;
+  ip_address:string|null; status:'Active'|'Expired'|'Revoked';
+}
+
 export type TerminalConfig = {
   face_stability_seconds:number
   recognition_consistent_frames:number
@@ -1105,6 +1117,11 @@ export type DeveloperEmployeeDeleteResult = {
 }
 
 export const developerApi = {
+  terminalSessions:(params:{company_id?:number;search?:string}={})=>developerRequest<{sessions:TerminalSessionRow[]}>('/api/developer/terminal-sessions?'+new URLSearchParams(Object.entries(params).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)] as [string,string])).toString()),
+  renewTerminalSession:(sessionId:string)=>developerRequest<{message:string;expires_at:string}>(`/api/developer/terminal-sessions/${encodeURIComponent(sessionId)}/renew`,{method:'POST'}),
+  revokeTerminalSession:(sessionId:string)=>developerRequest<{message:string}>(`/api/developer/terminal-sessions/${encodeURIComponent(sessionId)}/revoke`,{method:'POST'}),
+  renewAllTerminalSessions:(companyId?:number)=>developerRequest<{message:string;renewed_count:number;expires_at:string}>('/api/developer/terminal-sessions/renew-all'+(companyId?('?company_id='+companyId):''),{method:'POST'}),
+
   saasOverview:(period:string='30d')=>developerRequest<DeveloperSaasOverview>(`/api/developer/saas-overview?period=${encodeURIComponent(period)}`),
   companyList:(params:{search?:string;status?:string;sort?:string;created_after?:string;created_before?:string;min_employees?:number;max_employees?:number;page?:number;page_size?:number})=>developerRequest<DeveloperCompanyListResponse>('/api/developer/companies/list?'+new URLSearchParams(Object.entries(params).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)] as [string,string])).toString()),
   createCompany:(payload:{company_name:string;admin_username:string;admin_password:string})=>developerRequest<{company_id:number;name:string;admin_username:string}>(`/api/developer/companies/create`,{method:'POST',body:JSON.stringify(payload)}),
