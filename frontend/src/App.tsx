@@ -1740,7 +1740,7 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
 }
 
 function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
-  const [tab,setTab]=useState<'Overview'|'Companies'|'Plans'|'Audit'|'System'|'Testing'>('Overview')
+  const [tab,setTab]=useState<'Overview'|'Companies'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Testing'>('Overview')
   const [testingCompanyId,setTestingCompanyId]=useState('')
   const [data,setData]=useState<DeveloperOverviewData|null>(null)
   const [plans,setPlans]=useState<SubscriptionPlan[]>([])
