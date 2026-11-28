@@ -934,7 +934,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
   const companyName = sessionStorage.getItem('attendease_company_name') || 'Company workspace'
   const [cameraError,setCameraError] = useState('')
   const [cameraStatus,setCameraStatus] = useState<'starting'|'ready'|'permission'|'unavailable'>('starting')
-  const [backendStatus,setBackendStatus] = useState<'checking'|'connected'|'offline'>('checking')
+  const [backendStatus,setBackendStatus] = useState<'checking'|'connected'|'offline'|'auth'>('checking')
   const backendOnlineRef = useRef(false)
   const [cameraRetryKey,setCameraRetryKey] = useState(0)
   const [serviceState,setServiceState] = useState<'starting'|'ready'|'recognizing'|'locked'|'offline'>('starting')
@@ -1002,10 +1002,18 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
         if(!active)return
         backendOnlineRef.current=true
         setBackendStatus('connected')
-      }catch{
+      }catch(error){
         if(!active)return
         backendOnlineRef.current=false
-        setBackendStatus('offline')
+        const detail=error instanceof Error?error.message:''
+        const authenticationExpired=/401|login token|login required|expired|revoked/i.test(detail)
+        if(authenticationExpired){
+          setBackendStatus('auth')
+          setMessage('The saved terminal login has expired. Sign in again to restore attendance.')
+        }else{
+          setBackendStatus('offline')
+          setMessage('The attendance service is unavailable. Waiting to reconnect.')
+        }
       }
     }
     void checkBackend()
@@ -1526,7 +1534,8 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
     return ()=>document.removeEventListener('fullscreenchange',onFullscreenChange)
   },[])
 
-  const stateLabel = backendStatus==='offline' ? 'BACKEND OFFLINE'
+  const stateLabel = backendStatus==='auth' ? 'TERMINAL LOGIN EXPIRED'
+    : backendStatus==='offline' ? 'BACKEND OFFLINE'
     : cameraStatus==='permission' ? 'CAMERA PERMISSION NEEDED'
     : cameraStatus==='unavailable' ? 'CAMERA UNAVAILABLE'
     : serviceState==='recognizing' ? 'VERIFYING EMPLOYEE'
@@ -1536,11 +1545,12 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
     : cameraStatus==='permission' ? 'Permission needed'
     : cameraStatus==='unavailable' ? 'Camera unavailable' : 'Starting camera'
   const backendLabel = backendStatus==='connected' ? 'Backend connected'
+    : backendStatus==='auth' ? 'Login expired'
     : backendStatus==='offline' ? 'Backend offline' : 'Checking backend'
   const dateLabel = currentTime.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Kolkata'})
   const timeLabel = currentTime.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Kolkata'})
   const isCameraReady = cameraStatus==='ready'
-  const terminalUnavailable = !isCameraReady || backendStatus==='offline'
+  const terminalUnavailable = !isCameraReady || backendStatus!=='connected'
 
   return <section ref={terminalRootRef} className={fullscreenMode?'terminal-page terminal-fullscreen-mode':'terminal-page'}>
     <header className="terminal-header">
@@ -1614,6 +1624,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
             </button>
           </div>}
         {backendStatus==='offline'&&<div className="terminal-offline-note"><WifiOff size={15}/> Attendance is paused until the backend reconnects. No automatic punch retry is being sent.</div>}
+        {backendStatus==='auth'&&<div className="terminal-offline-note"><ShieldCheck size={15}/> The saved terminal login has expired. Please sign in again. {onLogout&&<button className="secondary-btn" onClick={onLogout}>Sign in again</button>}</div>}
         <p className="attendance-disclaimer">Keep this page open in the foreground and keep the phone powered. Android may suspend camera access when the screen sleeps or the browser is sent to the background.</p>
       </div>
 
@@ -1633,8 +1644,8 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
             </div>
           : <div className="terminal-idle-state">
               <div className="terminal-idle-icon"><ScanFace size={42}/></div>
-              <strong>{backendStatus==='offline'?'Attendance service offline':!isCameraReady?'Camera is not ready':recognitionStep==='multiple'?'Please scan one person at a time':recognitionStep==='unknown'?'Employee not recognized':recognitionStep==='recognizing'?'Verifying your identity':recognitionStep==='face_detected'?'Face detected':'Ready when you are'}</strong>
-              <p>{backendStatus==='offline'?'Please wait for the attendance service to reconnect.':!isCameraReady?'Use the camera recovery option to restore the preview.':recognitionStep==='multiple'?'Only one employee should stand in front of the camera.':recognitionStep==='unknown'?'Please try again with your face clearly visible. Contact an administrator if recognition keeps failing.':recognitionStep==='recognizing'?'Keep your face visible while the terminal verifies your identity.':recognitionStep==='face_detected'?'Keep looking straight at the camera.':'Step in front of the camera to begin your attendance scan.'}</p>
+              <strong>{backendStatus==='auth'?'Terminal login expired':backendStatus==='offline'?'Attendance service offline':!isCameraReady?'Camera is not ready':recognitionStep==='multiple'?'Please scan one person at a time':recognitionStep==='unknown'?'Employee not recognized':recognitionStep==='recognizing'?'Verifying your identity':recognitionStep==='face_detected'?'Face detected':'Ready when you are'}</strong>
+              <p>{backendStatus==='auth'?'The saved terminal session is no longer valid. Sign in again to continue.':backendStatus==='offline'?'Please wait for the attendance service to reconnect.':!isCameraReady?'Use the camera recovery option to restore the preview.':recognitionStep==='multiple'?'Only one employee should stand in front of the camera.':recognitionStep==='unknown'?'Please try again with your face clearly visible. Contact an administrator if recognition keeps failing.':recognitionStep==='recognizing'?'Keep your face visible while the terminal verifies your identity.':recognitionStep==='face_detected'?'Keep looking straight at the camera.':'Step in front of the camera to begin your attendance scan.'}</p>
             </div>}
 
         {manualScanButtonEnabled&&<button className="primary-btn terminal-scan-button" disabled={!scanArmed||scanInProgress||terminalUnavailable} onClick={startManualScan}>
