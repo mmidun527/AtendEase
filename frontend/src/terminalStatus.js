@@ -56,6 +56,15 @@ export function describePunchFailure(error) {
       connectionLost: false,
     }
   }
+  if (value.includes('401') || value.includes('login token is invalid') || value.includes('login token') || value.includes('login required') || value.includes('expired or revoked')) {
+    return {
+      kind: 'auth',
+      title: 'Terminal login expired',
+      message: 'The saved terminal login is no longer valid. Sign in again to continue. No attendance punch was confirmed.',
+      connectionLost: false,
+      authenticationRequired: true,
+    }
+  }
   if (value.includes('failed to fetch') || value.includes('networkerror') || value.includes('network request failed') || value.includes('load failed') || value.includes('timeout')) {
     return {
       kind: 'connection',
