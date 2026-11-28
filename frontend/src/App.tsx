@@ -2181,7 +2181,7 @@ function SessionReviewPage() {
 }
 
 function AdminSettingsPage() {
-  type SettingsSection = 'overview' | 'attendance' | 'calendar' | 'accounts' | 'activity'
+  type SettingsSection = 'overview' | 'attendance' | 'calendar' | 'accounts' | 'terminals' | 'activity'
   const today = new Date()
   const [section, setSection] = useState<SettingsSection>('overview')
   const [month, setMonth] = useState(String(today.getFullYear()) + '-' + String(today.getMonth() + 1).padStart(2, '0'))
@@ -2206,6 +2206,10 @@ function AdminSettingsPage() {
   const [savingCalendar, setSavingCalendar] = useState(false)
   const [creatingAccount, setCreatingAccount] = useState(false)
   const [removingCalendar, setRemovingCalendar] = useState(false)
+  const [terminalSessions, setTerminalSessions] = useState<import('./api').TerminalSessionRow[]>([])
+  const [terminalSessionsLoading, setTerminalSessionsLoading] = useState(false)
+  const [renewingTerminalId, setRenewingTerminalId] = useState('')
+  const [renewingAllTerminals, setRenewingAllTerminals] = useState(false)
   const [year, monthNum] = month.split('-').map(Number)
 
   const companyName = sessionStorage.getItem('attendease_company_name') || 'Company workspace'
@@ -2219,6 +2223,7 @@ function AdminSettingsPage() {
     { id: 'attendance' as SettingsSection, label: 'Shifts & attendance', description: 'Working hours and rules', icon: Clock3 },
     { id: 'calendar' as SettingsSection, label: 'Working calendar', description: 'Holidays and closed days', icon: CalendarDays },
     { id: 'accounts' as SettingsSection, label: 'Accounts', description: 'Admin and terminal access', icon: Users },
+    { id: 'terminals' as SettingsSection, label: 'Terminal sessions', description: 'Renew attendance terminal access', icon: ScanFace },
     { id: 'activity' as SettingsSection, label: 'Activity history', description: 'Administrator audit log', icon: History },
   ]
 
@@ -2259,6 +2264,7 @@ function AdminSettingsPage() {
   useEffect(() => {
     void load()
   }, [month])
+  useEffect(()=>{if(section==='terminals')void loadTerminalSessions()},[section])
 
   useEffect(() => {
     if (!hasUnsavedChanges) return
@@ -2332,6 +2338,36 @@ function AdminSettingsPage() {
     setRules({ ...savedRules })
     setRuleNotice('Unsaved changes were discarded.')
     setError('')
+  }
+
+  async function loadTerminalSessions(){
+    setTerminalSessionsLoading(true)
+    try{
+      const result=await adminApi.terminalSessions()
+      setTerminalSessions(result.sessions)
+    }catch(e){setError(e instanceof Error?e.message:'Could not load terminal sessions')}
+    finally{setTerminalSessionsLoading(false)}
+  }
+
+  async function renewTerminalSession(sessionId:string){
+    setRenewingTerminalId(sessionId);setError('');setNotice('')
+    try{
+      const result=await adminApi.renewTerminalSession(sessionId)
+      setNotice(result.message)
+      await loadTerminalSessions()
+    }catch(e){setError(e instanceof Error?e.message:'Could not renew terminal session')}
+    finally{setRenewingTerminalId('')}
+  }
+
+  async function renewAllTerminalSessions(){
+    if(!window.confirm('Renew every non-revoked terminal session in this company for another 30 days?'))return
+    setRenewingAllTerminals(true);setError('');setNotice('')
+    try{
+      const result=await adminApi.renewAllTerminalSessions()
+      setNotice(result.message)
+      await loadTerminalSessions()
+    }catch(e){setError(e instanceof Error?e.message:'Could not renew terminal sessions')}
+    finally{setRenewingAllTerminals(false)}
   }
 
   async function createAccount(e: FormEvent) {
@@ -2592,6 +2628,22 @@ function AdminSettingsPage() {
             {accountNotice && <div className="settings-alert settings-alert-success" role="status"><CheckCircle2 size={16} /><span>{accountNotice}</span><button type="button" onClick={() => setAccountNotice('')}>Dismiss</button></div>}
           </section>
           <div className="settings-info-note settings-account-note"><ShieldCheck size={16} /><span>Account creation continues to use the existing registration endpoint and the current company-scoped authorization.</span></div>
+        </>}
+
+        {section === 'terminals' && <>
+          <div className="settings-section-heading">
+            <div><span className="settings-kicker">DEVICE ACCESS</span><h2>Terminal session management</h2><p>Renew saved terminal access centrally. Renewing a session does not change its password or delete attendance data.</p></div>
+            <button type="button" className="secondary-btn" onClick={()=>void loadTerminalSessions()} disabled={terminalSessionsLoading}><RefreshCw size={14}/>{terminalSessionsLoading?'Refreshing…':'Refresh'}</button>
+          </div>
+          <section className="settings-card settings-activity-card">
+            <div className="settings-card-heading"><span className="settings-card-heading-icon"><ScanFace size={17}/></span><div><h3>Company terminals</h3><p>Only terminal accounts in this company are shown. Renewal extends the selected non-revoked session for 30 days.</p></div><span className="settings-event-count">{terminalSessions.length} sessions</span></div>
+            <div className="settings-account-actions"><span>Renew all active and expired, non-revoked terminal sessions in this company.</span><button type="button" className="primary-btn" onClick={()=>void renewAllTerminalSessions()} disabled={renewingAllTerminals}>{renewingAllTerminals?'Renewing…':'Authenticate all terminals · 30 days'}</button></div>
+            <div className="table-wrap"><table className="attendance-table settings-audit-table"><thead><tr><th>Terminal account</th><th>Status</th><th>Last activity</th><th>Valid until</th><th>Device / IP</th><th>Action</th></tr></thead><tbody>
+              {terminalSessions.map(row=><tr key={row.session_id}><td><strong>{row.username}</strong><small>Created {row.created_at?new Date(row.created_at).toLocaleString():'—'}</small></td><td><span className={'dev-pill '+(row.status==='Active'?'': 'off')}>{row.status}</span></td><td>{row.last_activity_at?new Date(row.last_activity_at).toLocaleString():'—'}</td><td>{row.expires_at?new Date(row.expires_at).toLocaleString():'—'}</td><td>{row.ip_address||'Not recorded'}</td><td><button type="button" className="small-btn" disabled={renewingTerminalId===row.session_id||row.status==='Revoked'||!row.is_active} onClick={()=>void renewTerminalSession(row.session_id)}>{renewingTerminalId===row.session_id?'Renewing…':'Renew 30 days'}</button></td></tr>)}
+              {!terminalSessions.length&&<tr><td colSpan={6} className="empty-cell">{terminalSessionsLoading?'Loading terminal sessions…':'No terminal login sessions found. A terminal appears here after its first successful login.'}</td></tr>}
+            </tbody></table></div>
+            <div className="settings-info-note"><ShieldCheck size={15}/><span>Expired sessions can be renewed without re-entering terminal credentials, provided the session has not been revoked and the terminal account remains active. Revoked sessions require a fresh login.</span></div>
+          </section>
         </>}
 
         {section === 'activity' && <>
