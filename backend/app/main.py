@@ -2539,7 +2539,12 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
         role=user.role, event_type="login.succeeded", result="success", ip_address=ip_address,
         actor_username=user.username, actor_role=user.role))
     db.commit()
-    token = issue_token(user.username, user.role, user.company_id, session_id, user.token_version, ttl_hours=ttl_hours)
+    # Terminal JWTs are deliberately longer-lived than their server-side
+    # UserSession. The database expiry is the renewable 30-day access window;
+    # this lets an Admin extend it without touching the remote terminal device.
+    # Revocation remains immediate because every request checks UserSession.
+    jwt_ttl_hours = 8760 if user.role == "terminal" else ttl_hours
+    token = issue_token(user.username, user.role, user.company_id, session_id, user.token_version, ttl_hours=jwt_ttl_hours)
     return {"access_token": token, "token_type": "bearer", "expires_in": ttl_hours * 3600,
             "username": user.username, "role": user.role, "company_id": user.company_id,
             "company_name": company.name, "force_password_reset": bool(user.force_password_reset)}
@@ -2602,6 +2607,74 @@ def _audit(db: Session, actor: str, action: str, entity_type: str,
         entity_id=entity_id, reason=reason,
         details=_json.dumps(details, ensure_ascii=False) if details else None,
     ))
+
+
+@app.get("/api/admin/terminal-sessions")
+def admin_terminal_sessions(db: Session = Depends(get_db), admin=Depends(require_admin)):
+    """List terminal login sessions in the signed-in Admin's company."""
+    now = datetime.utcnow()
+    rows = db.query(models.UserSession, models.AdminUser).join(
+        models.AdminUser, models.AdminUser.id == models.UserSession.user_id
+    ).filter(
+        models.UserSession.company_id == admin.company_id,
+        models.AdminUser.company_id == admin.company_id,
+        models.AdminUser.role == "terminal",
+    ).order_by(models.UserSession.created_at.desc()).limit(250).all()
+    return {"sessions": [{
+        "session_id": session.session_id, "user_id": user.id, "username": user.username,
+        "company_id": user.company_id, "is_active": bool(user.is_active),
+        "created_at": session.created_at.isoformat() if session.created_at else None,
+        "last_activity_at": session.last_activity_at.isoformat() if session.last_activity_at else None,
+        "expires_at": session.expires_at.isoformat() if session.expires_at else None,
+        "ip_address": session.ip_address,
+        "status": "Revoked" if session.revoked_at else ("Expired" if session.expires_at <= now else "Active"),
+        "revoked_at": session.revoked_at.isoformat() if session.revoked_at else None,
+    } for session, user in rows]}
+
+
+@app.post("/api/admin/terminal-sessions/{session_id}/renew")
+def admin_renew_terminal_session(session_id: str, db: Session = Depends(get_db), admin=Depends(require_admin)):
+    now = datetime.utcnow()
+    row = db.query(models.UserSession, models.AdminUser).join(
+        models.AdminUser, models.AdminUser.id == models.UserSession.user_id
+    ).filter(
+        models.UserSession.session_id == session_id,
+        models.UserSession.company_id == admin.company_id,
+        models.AdminUser.company_id == admin.company_id,
+        models.AdminUser.role == "terminal",
+        models.AdminUser.is_active.is_(True),
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Terminal session not found in this company.")
+    session, user = row
+    if session.revoked_at is not None:
+        raise HTTPException(status_code=409, detail="This terminal session was revoked. The terminal must sign in again.")
+    session.expires_at = now + timedelta(days=30)
+    _audit(db, admin.username, "terminal_session.renewed", "user_session", session.session_id,
+        "Terminal access renewed by company administrator.", {"username": user.username, "expires_at": session.expires_at.isoformat()})
+    db.commit()
+    return {"message": f"Terminal session for {user.username} renewed for 30 days.", "expires_at": session.expires_at.isoformat()}
+
+
+@app.post("/api/admin/terminal-sessions/renew-all")
+def admin_renew_all_terminal_sessions(db: Session = Depends(get_db), admin=Depends(require_admin)):
+    now = datetime.utcnow()
+    rows = db.query(models.UserSession, models.AdminUser).join(
+        models.AdminUser, models.AdminUser.id == models.UserSession.user_id
+    ).filter(
+        models.UserSession.company_id == admin.company_id,
+        models.AdminUser.company_id == admin.company_id,
+        models.AdminUser.role == "terminal",
+        models.AdminUser.is_active.is_(True),
+        models.UserSession.revoked_at.is_(None),
+    ).all()
+    expiry = now + timedelta(days=30)
+    for session, user in rows:
+        session.expires_at = expiry
+    _audit(db, admin.username, "terminal_sessions.renewed_all", "company", str(admin.company_id),
+        "All non-revoked terminal sessions renewed for 30 days.", {"renewed_count": len(rows), "expires_at": expiry.isoformat()})
+    db.commit()
+    return {"message": f"Renewed {len(rows)} terminal session(s) for 30 days.", "renewed_count": len(rows), "expires_at": expiry.isoformat()}
 
 
 @app.get("/api/admin/testing/punches")
@@ -3309,6 +3382,98 @@ def _require_developer(credentials=Depends(__import__("app.auth_service", fromli
 
 def _dev_audit(db, actor, action, entity_type, entity_id=None, details=None):
     db.add(models.DeveloperAuditLog(actor_username=actor,action=action,entity_type=entity_type,entity_id=entity_id,details=_json.dumps(details,ensure_ascii=False) if details else None))
+
+@app.get("/api/developer/terminal-sessions")
+def developer_terminal_sessions(company_id: int | None = None, search: str = "",
+    developer=Depends(_require_developer), db: Session = Depends(get_db)):
+    previous = _developer_unscoped(db)
+    try:
+        now = datetime.utcnow()
+        query = db.query(models.UserSession, models.AdminUser, models.Company).join(
+            models.AdminUser, models.AdminUser.id == models.UserSession.user_id
+        ).join(models.Company, models.Company.id == models.AdminUser.company_id).filter(
+            models.AdminUser.role == "terminal",
+            models.UserSession.company_id == models.AdminUser.company_id,
+        )
+        if company_id is not None:
+            query = query.filter(models.AdminUser.company_id == company_id)
+        if search.strip():
+            term = f"%{search.strip()}%"
+            query = query.filter((models.AdminUser.username.ilike(term)) | (models.Company.name.ilike(term)))
+        rows = query.order_by(models.UserSession.created_at.desc()).limit(1000).all()
+        return {"sessions": [{
+            "session_id": session.session_id, "user_id": user.id, "username": user.username,
+            "company_id": company.id, "company_name": company.name,
+            "company_active": bool(company.is_active), "user_active": bool(user.is_active),
+            "created_at": session.created_at.isoformat() if session.created_at else None,
+            "last_activity_at": session.last_activity_at.isoformat() if session.last_activity_at else None,
+            "expires_at": session.expires_at.isoformat() if session.expires_at else None,
+            "ip_address": session.ip_address,
+            "status": "Revoked" if session.revoked_at else ("Expired" if session.expires_at <= now else "Active"),
+        } for session, user, company in rows]}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.post("/api/developer/terminal-sessions/{session_id}/renew")
+def developer_renew_terminal_session(session_id: str, developer=Depends(_require_developer), db: Session = Depends(get_db)):
+    previous = _developer_unscoped(db)
+    try:
+        now = datetime.utcnow()
+        row = db.query(models.UserSession, models.AdminUser, models.Company).join(
+            models.AdminUser, models.AdminUser.id == models.UserSession.user_id
+        ).join(models.Company, models.Company.id == models.AdminUser.company_id).filter(
+            models.UserSession.session_id == session_id,
+            models.AdminUser.role == "terminal",
+            models.UserSession.company_id == models.AdminUser.company_id,
+            models.AdminUser.is_active.is_(True),
+            models.Company.is_active.is_(True),
+        ).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Active company terminal session not found.")
+        session, user, company = row
+        if session.revoked_at is not None:
+            raise HTTPException(status_code=409, detail="This terminal session was revoked. The terminal must sign in again.")
+        session.expires_at = now + timedelta(days=30)
+        _dev_audit(db, developer["sub"], "terminal_session.renewed", "user_session", session.session_id,
+            {"username": user.username, "company_id": company.id, "company_name": company.name,
+             "expires_at": session.expires_at.isoformat()})
+        db.commit()
+        return {"message": f"Terminal session for {user.username} renewed for 30 days.", "expires_at": session.expires_at.isoformat()}
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.post("/api/developer/terminal-sessions/renew-all")
+def developer_renew_terminal_sessions(company_id: int | None = None,
+    developer=Depends(_require_developer), db: Session = Depends(get_db)):
+    previous = _developer_unscoped(db)
+    try:
+        now = datetime.utcnow()
+        query = db.query(models.UserSession, models.AdminUser, models.Company).join(
+            models.AdminUser, models.AdminUser.id == models.UserSession.user_id
+        ).join(models.Company, models.Company.id == models.AdminUser.company_id).filter(
+            models.AdminUser.role == "terminal",
+            models.UserSession.company_id == models.AdminUser.company_id,
+            models.AdminUser.is_active.is_(True),
+            models.Company.is_active.is_(True),
+            models.UserSession.revoked_at.is_(None),
+        )
+        if company_id is not None:
+            query = query.filter(models.AdminUser.company_id == company_id)
+        rows = query.all()
+        expiry = now + timedelta(days=30)
+        for session, _user, _company in rows:
+            session.expires_at = expiry
+        scope_label = f"company:{company_id}" if company_id is not None else "all_companies"
+        _dev_audit(db, developer["sub"], "terminal_sessions.renewed_all", "platform", scope_label,
+            {"renewed_count": len(rows), "expires_at": expiry.isoformat()})
+        db.commit()
+        return {"message": f"Renewed {len(rows)} terminal session(s) for 30 days.",
+            "renewed_count": len(rows), "expires_at": expiry.isoformat()}
+    finally:
+        _restore_scope(db, previous)
+
 def _developer_unscoped(db):
     return db.info.pop("company_id",None)
 def _restore_scope(db, previous):
