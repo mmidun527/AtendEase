@@ -2520,7 +2520,13 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
         db.commit()
         raise HTTPException(status_code=403, detail="This company's subscription has expired. Contact AttendEase support.")
 
-    ttl_hours = int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8"))
+    # Terminal devices are shared attendance kiosks and intentionally remember
+    # their login across shifts. Keep administrator sessions short-lived, but
+    # give terminal sessions a separate configurable lifetime (30 days by default).
+    if user.role == "terminal":
+        ttl_hours = max(1, int(os.getenv("ATTENDEASE_TERMINAL_TOKEN_TTL_HOURS", "720")))
+    else:
+        ttl_hours = max(1, int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")))
     session_id = secrets.token_urlsafe(32)
     expires_at = now + timedelta(hours=ttl_hours)
     user.failed_login_attempts = 0
@@ -2533,7 +2539,7 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
         role=user.role, event_type="login.succeeded", result="success", ip_address=ip_address,
         actor_username=user.username, actor_role=user.role))
     db.commit()
-    token = issue_token(user.username, user.role, user.company_id, session_id, user.token_version)
+    token = issue_token(user.username, user.role, user.company_id, session_id, user.token_version, ttl_hours=ttl_hours)
     return {"access_token": token, "token_type": "bearer", "expires_in": ttl_hours * 3600,
             "username": user.username, "role": user.role, "company_id": user.company_id,
             "company_name": company.name, "force_password_reset": bool(user.force_password_reset)}
