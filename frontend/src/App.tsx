@@ -936,6 +936,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
   const [cameraStatus,setCameraStatus] = useState<'starting'|'ready'|'permission'|'unavailable'>('starting')
   const [backendStatus,setBackendStatus] = useState<'checking'|'connected'|'offline'|'auth'>('checking')
   const backendOnlineRef = useRef(false)
+  const authLogoutTriggeredRef = useRef(false)
   const [cameraRetryKey,setCameraRetryKey] = useState(0)
   const [serviceState,setServiceState] = useState<'starting'|'ready'|'recognizing'|'locked'|'offline'>('starting')
   const [message,setMessage] = useState('Starting camera and connecting to the attendance service…')
@@ -1010,6 +1011,12 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
         if(authenticationExpired){
           setBackendStatus('auth')
           setMessage('The saved terminal login has expired. Sign in again to restore attendance.')
+          // Expired or revoked terminal sessions must return to the sign-in screen automatically.
+          // The parent logout handler removes authentication keys only; offline attendance data stays intact.
+          if(onLogout && !authLogoutTriggeredRef.current){
+            authLogoutTriggeredRef.current=true
+            onLogout()
+          }
         }else{
           setBackendStatus('offline')
           setMessage('The attendance service is unavailable. Waiting to reconnect.')
@@ -3438,7 +3445,7 @@ function App() {
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
   if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
   if (sessionStorage.getItem('attendease_force_password_reset') === 'true') return <PasswordChangeRequired onComplete={()=>{sessionStorage.clear();setSessionToken('')}} />
-  if (role === 'terminal') return <div className="app-shell terminal-app-shell"><main className="main-content"><FaceTerminal autoFullscreen onLogout={()=>{sessionStorage.clear();for(const key of Object.keys(localStorage))if(key.startsWith('attendease_'))localStorage.removeItem(key);setSessionToken('')}} /></main></div>
+  if (role === 'terminal') return <div className="app-shell terminal-app-shell"><main className="main-content"><FaceTerminal autoFullscreen onLogout={()=>{for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id','attendease_force_password_reset']){sessionStorage.removeItem(key);localStorage.removeItem(key)}setSessionToken('')}} /></main></div>
 
   async function downloadEmployeeFile(format:'csv'|'xlsx') {
     try {
