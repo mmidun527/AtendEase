@@ -371,6 +371,25 @@ class UserSession(Base):
     revoked_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
     revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+class TerminalDevice(Base):
+    """One registered native Android device per company Terminal account."""
+    __tablename__ = "terminal_devices"
+    __table_args__ = (
+        UniqueConstraint("user_id", name="uq_terminal_device_user"),
+        UniqueConstraint("device_id", name="uq_terminal_device_installation"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    company_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id"), nullable=False, index=True)
+    username: Mapped[str] = mapped_column(String(80), nullable=False)
+    device_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    device_name: Mapped[str] = mapped_column(String(160), nullable=False, default="Android terminal")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    registered_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class PlatformUserEvent(Base):
     __tablename__ = "platform_user_events"
     __table_args__ = (

@@ -42,15 +42,19 @@ def _b64(data: bytes) -> str:
 
 
 def issue_token(username: str, role: str, company_id: int, session_id: str | None = None,
-               token_version: int = 0, ttl_hours: int | None = None) -> str:
+               token_version: int = 0, ttl_hours: int | None = None,
+               client_type: str | None = None, device_id: str | None = None) -> str:
     if len(TOKEN_SECRET) < 32:
         raise HTTPException(status_code=503, detail="Set ATTENDEASE_TOKEN_SECRET to a random secret of at least 32 characters.")
     now = datetime.now(timezone.utc)
-    effective_ttl_hours = max(1, int(ttl_hours if ttl_hours is not None else TOKEN_TTL_HOURS))
+    effective_ttl_hours = int(ttl_hours if ttl_hours is not None else TOKEN_TTL_HOURS)
     payload = {"sub": username, "role": role, "company_id": company_id, "ver": int(token_version),
                "iat": int(now.timestamp()), "exp": int((now + timedelta(hours=effective_ttl_hours)).timestamp())}
     if session_id:
         payload["sid"] = session_id
+    if client_type == "android_terminal" and device_id:
+        payload["client"] = "android_terminal"
+        payload["device_id"] = device_id
     body = _b64(json.dumps(payload, separators=(",", ":")).encode())
     signature = _b64(hmac.new(TOKEN_SECRET.encode(), body.encode(), hashlib.sha256).digest())
     return body + "." + signature
@@ -106,6 +110,19 @@ def authenticate_admin_token(credentials: HTTPAuthorizationCredentials | None, d
             db.info["current_session_id"] = sid
         elif int(getattr(user, "token_version", 0) or 0) != 0:
             raise ValueError("legacy token revoked")
+        if payload.get("client") == "android_terminal":
+            if user.role != "terminal":
+                raise ValueError("Android terminal role required")
+            device_id = str(payload.get("device_id") or "")
+            device = db.query(models.TerminalDevice).filter(
+                models.TerminalDevice.user_id == user.id,
+                models.TerminalDevice.company_id == user.company_id,
+                models.TerminalDevice.device_id == device_id,
+                models.TerminalDevice.is_active.is_(True),
+            ).first()
+            if device is None:
+                raise ValueError("Android terminal device revoked")
+            device.last_seen_at = now
         if user.force_password_reset and not allow_password_reset:
             raise HTTPException(status_code=403, detail={"code": "password_reset_required", "message": "You must change your password before continuing."})
         company = db.get(models.Company, user.company_id)

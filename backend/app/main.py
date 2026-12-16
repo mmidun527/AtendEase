@@ -2240,6 +2240,9 @@ class SessionResolutionPayload(BaseModel):
 class AdminLoginPayload(BaseModel):
     username: str = Field(min_length=1, max_length=80)
     password: str = Field(min_length=1, max_length=200)
+    client_type: str = Field(default="web", pattern=r"^(web|android_terminal)$")
+    device_id: str | None = Field(default=None, min_length=16, max_length=128)
+    device_name: str | None = Field(default=None, max_length=160)
 
 
 class AttendanceCorrectionPayload(BaseModel):
@@ -2520,6 +2523,37 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
         db.commit()
         raise HTTPException(status_code=403, detail="This company's subscription has expired. Contact AttendEase support.")
 
+    android_device = None
+    if payload.client_type == "android_terminal":
+        if user.role != "terminal":
+            raise HTTPException(status_code=403, detail="Only a Terminal account can sign in to the Android attendance app.")
+        if not payload.device_id:
+            raise HTTPException(status_code=422, detail="Android device identity is required.")
+        db.info["company_id"] = user.company_id
+        android_device = db.query(models.TerminalDevice).filter(
+            models.TerminalDevice.user_id == user.id,
+            models.TerminalDevice.company_id == user.company_id,
+        ).first()
+        if android_device is None:
+            android_device = models.TerminalDevice(
+                company_id=user.company_id,
+                user_id=user.id,
+                username=user.username,
+                device_id=payload.device_id,
+                device_name=(payload.device_name or "Android terminal")[:160],
+                is_active=True,
+                registered_at=now,
+                last_seen_at=now,
+            )
+            db.add(android_device)
+        elif not android_device.is_active:
+            raise HTTPException(status_code=403, detail="This Android terminal has been revoked by the company administrator.")
+        elif not secrets.compare_digest(android_device.device_id, payload.device_id):
+            raise HTTPException(status_code=403, detail="This Terminal account is already registered to another Android device. Ask your administrator to reset its device binding.")
+        else:
+            android_device.device_name = (payload.device_name or android_device.device_name)[:160]
+            android_device.last_seen_at = now
+
     # Terminal devices are shared attendance kiosks and intentionally remember
     # their login across shifts. Keep administrator sessions short-lived, but
     # give terminal sessions a separate configurable lifetime (30 days by default).
@@ -2544,10 +2578,20 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
     # this lets an Admin extend it without touching the remote terminal device.
     # Revocation remains immediate because every request checks UserSession.
     jwt_ttl_hours = 8760 if user.role == "terminal" else ttl_hours
-    token = issue_token(user.username, user.role, user.company_id, session_id, user.token_version, ttl_hours=jwt_ttl_hours)
-    return {"access_token": token, "token_type": "bearer", "expires_in": ttl_hours * 3600,
-            "username": user.username, "role": user.role, "company_id": user.company_id,
-            "company_name": company.name, "force_password_reset": bool(user.force_password_reset)}
+    token = issue_token(
+        user.username, user.role, user.company_id, session_id, user.token_version,
+        ttl_hours=jwt_ttl_hours,
+        client_type=payload.client_type if payload.client_type == "android_terminal" else None,
+        device_id=payload.device_id if payload.client_type == "android_terminal" else None,
+    )
+    db.commit()
+    response = {"access_token": token, "token_type": "bearer", "expires_in": ttl_hours * 3600,
+                "username": user.username, "role": user.role, "company_id": user.company_id,
+                "company_name": company.name, "force_password_reset": bool(user.force_password_reset)}
+    if android_device is not None:
+        response["device_registered"] = True
+        response["device_name"] = android_device.device_name
+    return response
 
 
 @app.post("/api/auth/logout")
@@ -2723,6 +2767,50 @@ def list_testing_punches(
              "full_name": emp.full_name, "event_type": e.event_type,
              "occurred_at": e.occurred_at.isoformat(sep=" ", timespec="seconds")}
             for e, emp in rows]
+
+
+@app.get("/api/admin/terminal-devices")
+def admin_list_terminal_devices(db: Session = Depends(get_db), admin=Depends(require_admin)):
+    rows = db.query(models.TerminalDevice).filter(
+        models.TerminalDevice.company_id == admin.company_id
+    ).order_by(models.TerminalDevice.registered_at.desc()).all()
+    return [{
+        "id": row.id, "username": row.username, "device_name": row.device_name,
+        "is_active": row.is_active, "registered_at": row.registered_at.isoformat() if row.registered_at else None,
+        "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
+    } for row in rows]
+
+
+@app.post("/api/admin/terminal-devices/{device_record_id}/revoke")
+def admin_revoke_terminal_device(device_record_id: int, db: Session = Depends(get_db), admin=Depends(require_admin)):
+    row = db.query(models.TerminalDevice).filter(
+        models.TerminalDevice.id == device_record_id,
+        models.TerminalDevice.company_id == admin.company_id,
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Registered Android terminal not found.")
+    row.is_active = False
+    row.revoked_at = datetime.utcnow()
+    _audit(db, admin.username, "terminal_device.revoked", "terminal_device", str(row.id),
+           "Android terminal access revoked", {"username": row.username, "device_name": row.device_name})
+    db.commit()
+    return {"message": "Android terminal access revoked.", "device_id": row.id}
+
+
+@app.post("/api/admin/terminal-devices/{device_record_id}/reset-binding")
+def admin_reset_terminal_device_binding(device_record_id: int, db: Session = Depends(get_db), admin=Depends(require_admin)):
+    row = db.query(models.TerminalDevice).filter(
+        models.TerminalDevice.id == device_record_id,
+        models.TerminalDevice.company_id == admin.company_id,
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Registered Android terminal not found.")
+    username = row.username
+    db.delete(row)
+    _audit(db, admin.username, "terminal_device.binding_reset", "terminal_device", str(device_record_id),
+           "Android terminal device binding reset", {"username": username})
+    db.commit()
+    return {"message": "Device binding reset. The Terminal account can now register a replacement device."}
 
 
 @app.post("/api/admin/testing/punches", status_code=201)

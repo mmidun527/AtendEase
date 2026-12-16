@@ -1,33 +1,25 @@
 # AtendEase Android Terminal
 
-Native Android terminal application for local-first attendance capture.
+Native Android terminal app for local-first attendance.
 
-## Current implementation
+## Implemented
+- CameraX with local YuNet/SFace face inference.
+- Secure company Terminal-account login using the existing FastAPI backend.
+- One registered Android installation per Terminal account.
+- Device-bound token validation and encrypted token/device ID storage using Android Keystore-backed preferences.
+- Saved-session validation at launch and server logout.
 
-- CameraX front-camera preview and frame analysis.
-- Local YuNet face detection and SFace feature extraction using the same ONNX models as the Python backend.
-- On-device 128-dimensional embedding generation with inference status and timing.
-- GitHub Actions debug APK build.
+## Backend
+The Android client currently uses `https://atendease-api.onrender.com` in `TerminalApi.kt`. Update this constant if the Render API URL changes.
 
-**Current build is a Phase 1 verification app only.** It does not log in, download employee templates, identify employees, create attendance punches or synchronize data. Do not use it as the production attendance terminal yet. Continue using the existing web terminal.
+Create a Terminal account in the existing company Admin web app, then sign in with that account on Android. Admin accounts cannot sign in to the native terminal. First login registers the installation; another phone cannot reuse that account until the Admin resets the binding.
 
-## Build
+## Admin API
+- `GET /api/admin/terminal-devices`
+- `POST /api/admin/terminal-devices/{id}/revoke`
+- `POST /api/admin/terminal-devices/{id}/reset-binding`
 
-Open this directory in Android Studio (Giraffe or newer), allow Gradle sync, then build the debug APK. The app uses CameraX and OpenCV Android. Model assets are sourced from ../backend/models at build time so there is one canonical model copy in the repository.
+These endpoints require a company Admin bearer token. No existing Admin UI or PWA login behavior is changed.
 
-## Phase 1 device validation
-
-1. Install the debug APK on the company Android phone.
-2. Open the app and grant camera permission.
-3. Check that it reports **Face detected • SFace embedding ready** when one face is visible.
-4. Confirm it reports no face / multiple faces correctly.
-5. Record inference time and check for overheating, crashes or camera stalls during a 10-minute run.
-6. For numerical parity, compare Android and Python outputs from the exact same test frame before approving the model pipeline.
-
-## Security and rollout
-
-- Never store enrollment photographs on the device.
-- Store face templates encrypted at rest with an Android Keystore-backed key.
-- Bind terminal credentials to a company and registered device.
-- Treat device timestamps as untrusted; preserve both device and server receipt times.
-- Do not enable offline punching until signed/idempotent offline events and admin reconciliation are implemented.
+## Limitations
+Phase 2 does not download employee templates, identify employees, create attendance punches or synchronize offline events. Continue using the existing web terminal for production attendance until the remaining phases are complete.

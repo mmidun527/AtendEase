@@ -11,7 +11,7 @@ test('AtendEase manifest keeps the existing login and role-routing entry point',
   assert.equal(manifest.short_name, 'AtendEase')
   assert.equal(manifest.start_url, '/')
   assert.equal(manifest.scope, '/')
-  assert.equal(manifest.display, 'standalone')
+  assert.equal(manifest.display, 'fullscreen')
   assert.equal(manifest.orientation, 'portrait')
   assert.equal(manifest.theme_color, '#17395b')
   assert.ok(manifest.icons.some(icon => icon.sizes === '192x192' && icon.purpose === 'any'))

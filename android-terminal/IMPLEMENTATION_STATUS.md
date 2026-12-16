@@ -1,27 +1,26 @@
 # Android terminal implementation status
 
-## Phase 1 — Local face inference integration
+## Phase 1 — Local face inference
+- CameraX ImageAnalysis connected to OpenCV YuNet/SFace.
+- Upright BGR conversion, normalized 128-value embedding validation and inference status/timing.
+- Tested on the company Android phone by the project owner.
 
-- Connected CameraX ImageAnalysis to the existing OpenCV YuNet/SFace engine.
-- Converts CameraX frames to upright BGR Mats before inference, matching the Python backend's OpenCV input convention.
-- Runs local face detection and SFace feature extraction on-device, throttled to avoid processing every camera frame.
-- Displays no-face, multiple-face, inference-error and embedding-ready states with inference duration.
-- Verifies the output is a finite, normalized 128-dimensional SFace vector.
-- This is a verification screen only: no employee matching, attendance punch or sync is enabled.
+## Phase 2 — Secure Android terminal login
+- Native Android app authenticates through the existing FastAPI login endpoint using an explicit Android client type.
+- Only company Terminal accounts can use the native app.
+- First login registers one stable installation ID and device model to the Terminal account.
+- Other installations are rejected until an Admin resets the device binding.
+- Device-bound token claims are checked against the active registered device on every authenticated request.
+- Android stores token and installation ID using Android Keystore-backed encrypted preferences.
+- Saved sessions are validated on launch; sign out revokes the server session when online.
+- Company-scoped Admin API endpoints list, revoke and reset Android terminal registrations.
+- Existing web/PWA login and Admin Dashboard UI remain unchanged.
 
-## Still required before Phase 1 can be signed off
+## Remaining
+1. Phase 3: download and verify company-specific employee templates and attendance settings; encrypt biometric templates locally.
+2. Phase 4: local employee matching, IN/OUT decisions and durable punch queue.
+3. Phase 5: idempotent cloud sync and server reconciliation.
+4. Phase 6: Admin Dashboard reporting integration.
+5. Phase 7: full device and production release testing.
 
-1. Build the APK and test on the actual company Android phone.
-2. Compare local detection/embedding output against the Python backend using identical sample frames and confirm model/runtime parity.
-3. Measure warm-up time, average inference time, memory use and sustained camera stability.
-4. Fix any orientation, colour-conversion or threshold differences found during testing.
-
-## Remaining phases
-
-1. Secure company/terminal login and device registration.
-2. Download and verify tenant-specific employee templates/configuration.
-3. Android Keystore encryption and Room-backed employee/punch persistence.
-4. Local employee matching and IN/OUT decision logic consistent with backend attendance/session rules.
-5. Idempotent authenticated sync API and server-side duplicate protection/reconciliation.
-
-The Android app currently performs local face detection and embedding extraction, but it is not a production attendance terminal. Keep the existing web terminal in use until the remaining phases pass testing.
+Phase 2 does not download employees or create attendance punches. Keep using the existing web terminal for production attendance.
