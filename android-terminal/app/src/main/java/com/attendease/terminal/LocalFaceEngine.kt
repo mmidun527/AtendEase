@@ -8,11 +8,12 @@ import org.opencv.objdetect.FaceDetectorYN
 import org.opencv.objdetect.FaceRecognizerSF
 import java.io.File
 
-/** Local YuNet/SFace engine. Validate parity with Python before production use. */
+/** Local YuNet/SFace inference. Recognition parity with the Python backend is still a release gate. */
 class LocalFaceEngine(context: Context) {
     companion object {
         const val MODEL_VERSION = "yunet-2023mar+sface-2021dec"
         const val SIMILARITY_THRESHOLD = 0.45f
+        const val EMBEDDING_SIZE = 128
         private const val DETECTOR_FILE = "face_detection_yunet_2023mar.onnx"
         private const val RECOGNIZER_FILE = "face_recognition_sface_2021dec.onnx"
     }
@@ -28,27 +29,43 @@ class LocalFaceEngine(context: Context) {
         recognizer = FaceRecognizerSF.create(copyAsset(context, RECOGNIZER_FILE), "")
     }
 
+    /** Expects an upright, 8-bit, three-channel BGR frame, matching Python cv2.imread(). */
     @Synchronized
     fun embedding(frameBgr: Mat): FloatArray {
         require(!frameBgr.empty()) { "Camera frame is empty" }
+        require(frameBgr.channels() == 3) { "Expected a three-channel BGR camera frame" }
         detector.setInputSize(Size(frameBgr.cols().toDouble(), frameBgr.rows().toDouble()))
+
         val faces = Mat()
-        detector.detect(frameBgr, faces)
-        require(faces.rows() == 1) {
-            if (faces.rows() == 0) "No face detected" else "Only one person may be in frame"
-        }
         val aligned = Mat()
-        recognizer.alignCrop(frameBgr, faces.row(0), aligned)
         val feature = Mat()
-        recognizer.feature(aligned, feature)
-        val values = FloatArray(feature.cols() * feature.rows())
-        feature.get(0, 0, values)
-        val norm = kotlin.math.sqrt(values.sumOf { it.toDouble() * it.toDouble() }).toFloat()
-        require(norm > 1e-12f && norm.isFinite()) { "Invalid face feature vector" }
-        return FloatArray(values.size) { values[it] / norm }
+        try {
+            detector.detect(frameBgr, faces)
+            require(faces.rows() == 1) {
+                if (faces.rows() == 0) "No face detected" else "Multiple faces detected"
+            }
+
+            recognizer.alignCrop(frameBgr, faces.row(0), aligned)
+            recognizer.feature(aligned, feature)
+            val count = feature.total().toInt() * feature.channels()
+            require(count == EMBEDDING_SIZE) {
+                "Unexpected SFace embedding size: $count (expected $EMBEDDING_SIZE)"
+            }
+
+            val values = FloatArray(count)
+            feature.get(0, 0, values)
+            val norm = kotlin.math.sqrt(values.sumOf { it.toDouble() * it.toDouble() }).toFloat()
+            require(norm > 1e-12f && norm.isFinite()) { "Invalid face feature vector" }
+            return FloatArray(values.size) { values[it] / norm }
+        } finally {
+            faces.release()
+            aligned.release()
+            feature.release()
+        }
     }
 
     fun bestMatch(probe: FloatArray, templates: List<Pair<Long, FloatArray>>): Match? {
+        if (probe.size != EMBEDDING_SIZE) return null
         var best: Match? = null
         for ((employeeId, template) in templates) {
             if (template.size != probe.size) continue
@@ -60,7 +77,8 @@ class LocalFaceEngine(context: Context) {
                 a += probe[i] * probe[i]
                 b += template[i] * template[i]
             }
-            val score = (dot / kotlin.math.sqrt((a * b).coerceAtLeast(1e-12))).toFloat()
+            if (a <= 1e-12 || b <= 1e-12) continue
+            val score = (dot / kotlin.math.sqrt(a * b)).toFloat()
             if (best == null || score > best.score) best = Match(employeeId, score)
         }
         return best?.copy(matched = best.score >= SIMILARITY_THRESHOLD)
