@@ -47,7 +47,7 @@ def issue_token(username: str, role: str, company_id: int, session_id: str | Non
     if len(TOKEN_SECRET) < 32:
         raise HTTPException(status_code=503, detail="Set ATTENDEASE_TOKEN_SECRET to a random secret of at least 32 characters.")
     now = datetime.now(timezone.utc)
-    effective_ttl_hours = max(1, int(ttl_hours if ttl_hours is not None else TOKEN_TTL_HOURS))
+    effective_ttl_hours = int(ttl_hours if ttl_hours is not None else TOKEN_TTL_HOURS)
     payload = {"sub": username, "role": role, "company_id": company_id, "ver": int(token_version),
                "iat": int(now.timestamp()), "exp": int((now + timedelta(hours=effective_ttl_hours)).timestamp())}
     if session_id:
