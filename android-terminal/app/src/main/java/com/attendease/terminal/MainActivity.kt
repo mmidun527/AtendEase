@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
     private var cameraProvider: ProcessCameraProvider? = null
     private var imageAnalysis: ImageAnalysis? = null
     private var activeCompanyId: Int = -1
+    private var offlineMatcher: OfflineAttendanceMatcher? = null
 
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else status.text = "Camera permission is required"
@@ -268,14 +269,19 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 when (result) {
                     is CameraFrameAnalyzer.Result.FaceVectorReady -> {
-                        status.text = "Face detected • SFace embedding ready"
-                        detail.text = "${result.dimensions}-D feature vector • ${result.inferenceMs} ms"
+                        if (recognitionReady) offlineMatcher?.process(result.vector, result.inferenceMs)
+                        else {
+                            status.text = "Download employee data to enable recognition"
+                            detail.text = "SFace embedding ready • " + result.inferenceMs + " ms"
+                        }
                     }
                     is CameraFrameAnalyzer.Result.NoFace -> {
+                        offlineMatcher?.reset()
                         status.text = "Position your face in the camera"
                         detail.text = "No face detected • ${result.inferenceMs} ms"
                     }
                     is CameraFrameAnalyzer.Result.MultipleFaces -> {
+                        offlineMatcher?.reset()
                         status.text = "Only one person should be in frame"
                         detail.text = "Multiple faces detected • ${result.inferenceMs} ms"
                     }
