@@ -29,7 +29,7 @@ from . import models
 from .report_service import build_monthly_report, build_advanced_monthly_report
 from .report_export import create_monthly_workbook
 from .attendance_management import build_attendance_rows, build_attendance_analytics, query_punch_events, export_rows
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from .attendance_service import now_ist_naive, next_punch_for_employee, employee_day_summary, refresh_daily_record, attendance_work_date
 from .face_service import build_template, recognize, detect_face_count, FaceModelUnavailable, FaceProcessingError, MODEL_VERSION, SIMILARITY_THRESHOLD
 from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
@@ -265,6 +265,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Content-SHA256"],
 )
 
 
@@ -2467,9 +2468,17 @@ def terminal_offline_bundle(db: Session = Depends(get_db), user=Depends(get_curr
         "employee_count": len(employees),
         "template_count": len(templates),
     }
-    canonical_bundle = json.dumps(bundle, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    bundle["bundle_checksum"] = hashlib.sha256(canonical_bundle.encode("utf-8")).hexdigest()
-    return bundle
+    # Hash the exact response bytes. The Android client verifies these bytes
+    # directly, avoiding cross-language JSON/float serialization differences.
+    payload_bytes = json.dumps(
+        bundle, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+    content_checksum = hashlib.sha256(payload_bytes).hexdigest()
+    return Response(
+        content=payload_bytes,
+        media_type="application/json",
+        headers={"X-Content-SHA256": content_checksum},
+    )
 
 
 @app.post("/api/auth/login")
