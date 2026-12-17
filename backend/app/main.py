@@ -2420,7 +2420,12 @@ def terminal_offline_bundle(db: Session = Depends(get_db), user=Depends(get_curr
         })
 
     cfg = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
-    return {
+    shift_rules = db.query(models.ShiftRule).filter(
+        models.ShiftRule.company_id == company_id,
+        models.ShiftRule.is_active.is_(True),
+    ).order_by(models.ShiftRule.is_default.desc(), models.ShiftRule.name).all()
+    bundle = {
+        "bundle_schema_version": 1,
         "company_id": company_id,
         "company_name": company.name,
         "generated_at": datetime.utcnow().isoformat() + "Z",
@@ -2430,16 +2435,40 @@ def terminal_offline_bundle(db: Session = Depends(get_db), user=Depends(get_curr
             "id": employee.id,
             "employee_code": employee.employee_code,
             "full_name": employee.full_name,
+            "department_id": employee.department_id,
+            "department_name": employee.department.name if employee.department else None,
+            "created_at": employee.created_at.isoformat() if employee.created_at else None,
         } for employee in employees],
         "templates": templates,
         "terminal_config": {
+            "standard_required_hours": cfg.standard_required_hours,
+            "night_required_hours": cfg.night_required_hours,
+            "night_window_start": cfg.night_window_start.isoformat(),
+            "night_window_end": cfg.night_window_end.isoformat(),
+            "night_window_enabled": cfg.night_window_enabled,
+            "ot_minimum_minutes": cfg.ot_minimum_minutes,
+            "ot_half_hour_threshold": cfg.ot_half_hour_threshold,
+            "attendance_day_start": cfg.attendance_day_start.isoformat(),
+            "max_open_session_hours": cfg.max_open_session_hours,
+            "punch_cooldown_minutes": cfg.punch_cooldown_minutes,
             "face_stability_seconds": cfg.face_stability_seconds,
             "recognition_consistent_frames": cfg.recognition_consistent_frames,
             "face_rearm_seconds": cfg.face_rearm_seconds,
-            "punch_cooldown_minutes": cfg.punch_cooldown_minutes,
             "manual_scan_button_enabled": cfg.manual_scan_button_enabled,
         },
+        "shift_rules": [{
+            "id": rule.id,
+            "name": rule.name,
+            "required_hours": rule.required_hours,
+            "applies_from": rule.applies_from.isoformat() if rule.applies_from else None,
+            "is_default": rule.is_default,
+        } for rule in shift_rules],
+        "employee_count": len(employees),
+        "template_count": len(templates),
     }
+    canonical_bundle = json.dumps(bundle, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    bundle["bundle_checksum"] = hashlib.sha256(canonical_bundle.encode("utf-8")).hexdigest()
+    return bundle
 
 
 @app.post("/api/auth/login")
