@@ -64,7 +64,7 @@ class LocalFaceEngine(context: Context) {
         }
     }
 
-    fun bestMatch(probe: FloatArray, templates: List<Pair<Long, FloatArray>>): Match? {
+    fun bestMatch(probe: FloatArray, templates: List<Pair<Long, FloatArray>>, threshold: Float = SIMILARITY_THRESHOLD): Match? {
         if (probe.size != EMBEDDING_SIZE) return null
         var best: Match? = null
         for ((employeeId, template) in templates) {
@@ -81,7 +81,7 @@ class LocalFaceEngine(context: Context) {
             val score = (dot / kotlin.math.sqrt(a * b)).toFloat()
             if (best == null || score > best.score) best = Match(employeeId, score)
         }
-        return best?.copy(matched = best.score >= SIMILARITY_THRESHOLD)
+        return best?.copy(matched = best.score >= threshold)
     }
 
     private fun copyAsset(context: Context, name: String): String {
