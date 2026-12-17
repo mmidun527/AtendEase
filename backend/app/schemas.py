@@ -95,3 +95,15 @@ class PendingPunchResolutionPayload(BaseModel):
     action: str = Field(pattern=r"^(close_previous_and_start_new|use_pending_as_previous_out)$")
     previous_out_at: datetime | None = None
     reason: str = Field(min_length=5, max_length=1000)
+
+class OfflinePunchEventPayload(BaseModel):
+    event_id: str = Field(min_length=36, max_length=36, pattern=r"^[0-9a-fA-F-]{36}$")
+    employee_id: int = Field(gt=0)
+    event_type: str = Field(pattern=r"^(IN|OUT)$")
+    captured_at: datetime
+    confidence: float = Field(ge=0.0, le=1.0)
+
+
+class OfflinePunchSyncPayload(BaseModel):
+    events: list[OfflinePunchEventPayload] = Field(min_length=1, max_length=100)
+
