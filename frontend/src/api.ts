@@ -796,6 +796,9 @@ export type TestingPunch = {
 
 export const adminApi = {
   terminalSessions: () => request<{sessions:TerminalSessionRow[]}>('/api/admin/terminal-sessions'),
+  androidTerminalDevices: () => request<AndroidTerminalDevice[]>('/api/admin/terminal-devices'),
+  resetAndroidTerminalBinding: (deviceId:number) => request<{message:string;device_id:number}>(`/api/admin/terminal-devices/${deviceId}/reset-binding`,{method:'POST'}),
+  revokeAndroidTerminalDevice: (deviceId:number) => request<{message:string;device_id:number}>(`/api/admin/terminal-devices/${deviceId}/revoke`,{method:'POST'}),
   renewTerminalSession: (sessionId:string) => request<{message:string;expires_at:string}>(`/api/admin/terminal-sessions/${encodeURIComponent(sessionId)}/renew`,{method:'POST'}),
   revokeTerminalSession: (sessionId:string) => request<{message:string}>(`/api/admin/terminal-sessions/${encodeURIComponent(sessionId)}/revoke`,{method:'POST'}),
   renewAllTerminalSessions: () => request<{message:string;renewed_count:number;expires_at:string}>('/api/admin/terminal-sessions/renew-all',{method:'POST'}),
@@ -978,6 +981,15 @@ export type TerminalSessionRow = {
   company_active?:boolean; user_active?:boolean; is_active?:boolean;
   created_at:string|null; last_activity_at:string|null; expires_at:string|null;
   ip_address:string|null; status:'Active'|'Expired'|'Revoked';
+}
+
+export type AndroidTerminalDevice = {
+  id: number
+  username: string
+  device_name: string
+  is_active: boolean
+  registered_at: string | null
+  last_seen_at: string | null
 }
 
 export type TerminalConfig = {
