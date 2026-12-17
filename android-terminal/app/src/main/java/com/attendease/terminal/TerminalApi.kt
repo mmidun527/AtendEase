@@ -16,6 +16,7 @@ object TerminalApi {
         return request("/api/auth/login", "POST", null, body)
     }
     fun me(token: String): JSONObject = request("/api/auth/me", "GET", token, null)
+    fun offlineBundle(token: String): JSONObject = request("/api/terminal/offline-bundle", "GET", token, null)
     fun logout(token: String): JSONObject = request("/api/auth/logout", "POST", token, JSONObject())
 
     private fun request(path: String, method: String, token: String?, body: JSONObject?): JSONObject {
