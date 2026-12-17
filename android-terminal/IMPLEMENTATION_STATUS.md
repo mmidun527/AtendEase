@@ -22,9 +22,17 @@
 - UI displays downloaded employee/template counts and last refresh timestamp.
 - Encrypted directory is retained on sign-out for later offline attendance.
 
+## Phase 4 — Local offline attendance (implementation branch)
+- CameraX frames are matched against the encrypted company directory using the downloaded similarity threshold.
+- Consecutive stable matches are required before a punch is accepted.
+- IN/OUT is derived from the latest server event plus locally queued punches.
+- Configured cooldown and re-arm protection reduce duplicate scans.
+- Punch events are persisted atomically in the AES-GCM encrypted local bundle with unique event IDs.
+- Employee-data refresh preserves pending punches and locally advanced attendance state.
+- Local punch timestamps are device-reported and must be validated/reconciled by the server in Phase 5.
+
 ## Remaining
-1. Phase 4: local employee matching, IN/OUT decisions and durable offline punch queue.
-2. Phase 5: authenticated idempotent synchronization and server reconciliation.
+1. Phase 5: authenticated idempotent synchronization and server reconciliation.
 3. Phase 6: Admin Dashboard reporting integration.
 4. Phase 7: full device, multi-company and production release testing.
 

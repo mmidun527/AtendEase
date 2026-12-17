@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
@@ -12,29 +13,22 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Encrypted-at-rest company directory and configuration, protected by an Android Keystore AES key. */
+/** Company directory, attendance state and durable punch outbox encrypted with Android Keystore. */
 class TerminalOfflineStore(context: Context) {
     private val file = AtomicFile(File(context.filesDir, "attendease_offline_bundle.enc"))
 
     @Synchronized
     fun save(bundle: JSONObject) {
-        val plain = bundle.toString().toByteArray(Charsets.UTF_8)
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        val encrypted = cipher.doFinal(plain)
-        val iv = cipher.iv
-        val output = ByteArray(1 + iv.size + encrypted.size)
-        output[0] = iv.size.toByte()
-        System.arraycopy(iv, 0, output, 1, iv.size)
-        System.arraycopy(encrypted, 0, output, 1 + iv.size, encrypted.size)
-        val stream = file.startWrite()
-        try {
-            stream.write(output)
-            file.finishWrite(stream)
-        } catch (error: Exception) {
-            file.failWrite(stream)
-            throw error
+        val previous = read()
+        val merged = JSONObject(bundle.toString())
+        if (previous != null && previous.optInt("company_id") == bundle.optInt("company_id")) {
+            merged.put("pending_punches", previous.optJSONArray("pending_punches") ?: JSONArray())
+            merged.put("local_attendance_state", previous.optJSONObject("local_attendance_state") ?: JSONObject())
+        } else {
+            merged.put("pending_punches", JSONArray())
+            merged.put("local_attendance_state", JSONObject())
         }
+        writeEncrypted(merged)
     }
 
     @Synchronized
@@ -48,13 +42,43 @@ class TerminalOfflineStore(context: Context) {
         val encrypted = bytes.copyOfRange(1 + ivLength, bytes.size)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-        val plain = cipher.doFinal(encrypted)
-        return JSONObject(String(plain, Charsets.UTF_8))
+        return JSONObject(String(cipher.doFinal(encrypted), Charsets.UTF_8))
     }
 
     @Synchronized
-    fun clear() {
-        file.delete()
+    fun appendPendingPunch(punch: JSONObject) {
+        val bundle = read() ?: throw IllegalStateException("Download employee data before recording attendance.")
+        val queue = bundle.optJSONArray("pending_punches") ?: JSONArray()
+        val eventId = punch.optString("event_id")
+        require(eventId.isNotBlank() && (0 until queue.length()).none {
+            queue.getJSONObject(it).optString("event_id") == eventId
+        }) { "Duplicate local punch event." }
+        queue.put(punch)
+        bundle.put("pending_punches", queue)
+        val localState = bundle.optJSONObject("local_attendance_state") ?: JSONObject()
+        localState.put(punch.getString("employee_id"), JSONObject().apply {
+            put("last_event_type", punch.getString("event_type"))
+            put("last_event_at", punch.getString("captured_at"))
+        })
+        bundle.put("local_attendance_state", localState)
+        writeEncrypted(bundle)
+    }
+
+    @Synchronized fun pendingPunchCount(): Int = read()?.optJSONArray("pending_punches")?.length() ?: 0
+    @Synchronized fun clear() { file.delete() }
+
+    private fun writeEncrypted(bundle: JSONObject) {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val encrypted = cipher.doFinal(bundle.toString().toByteArray(Charsets.UTF_8))
+        val iv = cipher.iv
+        val output = ByteArray(1 + iv.size + encrypted.size)
+        output[0] = iv.size.toByte()
+        System.arraycopy(iv, 0, output, 1, iv.size)
+        System.arraycopy(encrypted, 0, output, 1 + iv.size, encrypted.size)
+        val stream = file.startWrite()
+        try { stream.write(output); file.finishWrite(stream) }
+        catch (error: Exception) { file.failWrite(stream); throw error }
     }
 
     private fun getOrCreateKey(): SecretKey {
@@ -62,17 +86,10 @@ class TerminalOfflineStore(context: Context) {
         val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
         if (existing != null) return existing
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEY_STORE)
-        generator.init(
-            KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .setRandomizedEncryptionRequired(true)
-                .build()
-        )
+        generator.init(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256).setRandomizedEncryptionRequired(true).build())
         return generator.generateKey()
     }
 

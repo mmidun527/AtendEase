@@ -30,6 +30,8 @@ class MainActivity : ComponentActivity() {
     private var cameraProvider: ProcessCameraProvider? = null
     private var imageAnalysis: ImageAnalysis? = null
     private var activeCompanyId: Int = -1
+    private var offlineMatcher: OfflineAttendanceMatcher? = null
+    private var recognitionReady = false
 
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else status.text = "Camera permission is required"
@@ -161,14 +163,36 @@ class MainActivity : ComponentActivity() {
         cameraExecutor.execute {
             try {
                 val stored = offlineStore.read()
-                runOnUiThread {
-                    if (stored == null) dataStatus.text = "Employee data not downloaded yet."
-                    else dataStatus.text = "Saved: ${stored.optInt("employee_count")} employees • ${stored.optInt("template_count")} face templates • ${stored.optString("generated_at")}"
+                if (stored == null || stored.optInt("company_id") != activeCompanyId) {
+                    recognitionReady = false
+                    runOnUiThread { dataStatus.text = "Employee data not downloaded yet." }
+                } else {
+                    loadRecognitionData(stored)
+                    runOnUiThread {
+                        dataStatus.text = "Saved: ${stored.optInt("employee_count")} employees • ${stored.optInt("template_count")} face templates • ${offlineStore.pendingPunchCount()} pending offline punches"
+                        status.text = "Offline face recognition ready"
+                    }
                 }
             } catch (error: Exception) {
                 runOnUiThread { dataStatus.text = "Saved employee data could not be opened: ${error.message}" }
             }
         }
+    }
+
+
+    private fun loadRecognitionData(bundle: JSONObject) {
+        require(bundle.optInt("company_id") == activeCompanyId) { "Saved directory belongs to another company." }
+        val employees = bundle.getJSONArray("employees")
+        val templates = bundle.getJSONArray("templates")
+        require(templates.length() > 0) { "No compatible face templates are available." }
+        offlineMatcher = OfflineAttendanceMatcher(offlineStore, bundle) { title, message, pending ->
+            runOnUiThread {
+                status.text = title
+                detail.text = message
+                dataStatus.text = bundle.optInt("employee_count").toString() + " employees • " + pending + " pending offline punches"
+            }
+        }
+        recognitionReady = true
     }
 
     private fun downloadEmployeeData(button: Button) {
@@ -181,10 +205,13 @@ class MainActivity : ComponentActivity() {
                 val bundle = TerminalApi.offlineBundle(token)
                 validateBundle(bundle)
                 offlineStore.save(bundle)
+                val savedBundle = offlineStore.read() ?: throw IllegalStateException("Saved employee data could not be reopened.")
+                loadRecognitionData(savedBundle)
                 val employees = bundle.getJSONArray("employees").length()
                 val templates = bundle.getJSONArray("templates").length()
                 runOnUiThread {
-                    dataStatus.text = "Download complete: $employees employees • $templates face templates."
+                    dataStatus.text = "Download complete: $employees employees • $templates face templates • ${offlineStore.pendingPunchCount()} pending offline punches."
+                    status.text = "Offline face recognition ready"
                     button.isEnabled = true
                 }
             } catch (error: Exception) {
@@ -268,14 +295,19 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 when (result) {
                     is CameraFrameAnalyzer.Result.FaceVectorReady -> {
-                        status.text = "Face detected • SFace embedding ready"
-                        detail.text = "${result.dimensions}-D feature vector • ${result.inferenceMs} ms"
+                        if (recognitionReady) offlineMatcher?.process(result.vector, result.inferenceMs)
+                        else {
+                            status.text = "Download employee data to enable recognition"
+                            detail.text = "SFace embedding ready • " + result.inferenceMs + " ms"
+                        }
                     }
                     is CameraFrameAnalyzer.Result.NoFace -> {
+                        offlineMatcher?.reset()
                         status.text = "Position your face in the camera"
                         detail.text = "No face detected • ${result.inferenceMs} ms"
                     }
                     is CameraFrameAnalyzer.Result.MultipleFaces -> {
+                        offlineMatcher?.reset()
                         status.text = "Only one person should be in frame"
                         detail.text = "Multiple faces detected • ${result.inferenceMs} ms"
                     }
