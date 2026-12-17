@@ -2406,6 +2406,20 @@ def terminal_offline_bundle(db: Session = Depends(get_db), user=Depends(get_curr
         models.FaceTemplate.model_version == MODEL_VERSION,
     ).all()
 
+    # Snapshot the latest server-side punch state so the Android terminal
+    # can continue the IN/OUT sequence while temporarily offline.
+    attendance_state = {}
+    for employee in employees:
+        last_event = db.query(models.PunchEvent).filter(
+            models.PunchEvent.company_id == company_id,
+            models.PunchEvent.employee_id == employee.id,
+            models.PunchEvent.is_voided.is_(False),
+        ).order_by(models.PunchEvent.occurred_at.desc(), models.PunchEvent.id.desc()).first()
+        attendance_state[str(employee.id)] = {
+            "last_event_type": last_event.event_type if last_event else None,
+            "last_event_at": last_event.occurred_at.isoformat(sep=" ") if last_event else None,
+        }
+
     templates = []
     for record, employee in template_rows:
         try:
@@ -2442,6 +2456,7 @@ def terminal_offline_bundle(db: Session = Depends(get_db), user=Depends(get_curr
             "created_at": employee.created_at.isoformat() if employee.created_at else None,
         } for employee in employees],
         "templates": templates,
+        "attendance_state": attendance_state,
         "terminal_config": {
             "standard_required_hours": cfg.standard_required_hours,
             "night_required_hours": cfg.night_required_hours,
