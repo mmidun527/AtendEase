@@ -8,6 +8,12 @@ import android.graphics.Color
 import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.BackoffPolicy
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
@@ -149,12 +155,18 @@ class MainActivity : ComponentActivity() {
             text = "Download / refresh employee data"
             setOnClickListener { downloadEmployeeData(this) }
         }
+        val sync = Button(this).apply {
+            text = "Sync pending attendance"
+            setOnClickListener { scheduleOfflinePunchSync(); dataStatus.text = "Attendance sync queued." }
+        }
         val logout = Button(this).apply { text = "Sign out"; setOnClickListener { signOut() } }
         root.addView(heading, matchWrap()); root.addView(subtitle, matchWrap())
         root.addView(previewView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(status, matchWrap()); root.addView(detail, matchWrap())
-        root.addView(dataStatus, matchWrap()); root.addView(download, matchWrap()); root.addView(logout, matchWrap())
+        root.addView(dataStatus, matchWrap()); root.addView(download, matchWrap())
+        root.addView(sync, matchWrap()); root.addView(logout, matchWrap())
         showStoredBundleSummary()
+        scheduleOfflinePunchSync()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
             startCamera() else permission.launch(Manifest.permission.CAMERA)
     }
@@ -190,6 +202,7 @@ class MainActivity : ComponentActivity() {
                 status.text = title
                 detail.text = message
                 dataStatus.text = bundle.optInt("employee_count").toString() + " employees • " + pending + " pending offline punches"
+                if (pending > 0) scheduleOfflinePunchSync()
             }
         }
         recognitionReady = true
@@ -256,6 +269,23 @@ class MainActivity : ComponentActivity() {
             require(norm > 1e-12) { "Face template vector is empty." }
         }
         require(bundle.has("terminal_config") && bundle.has("shift_rules")) { "Attendance settings are missing." }
+    }
+
+
+    private fun scheduleOfflinePunchSync() {
+        if (authStore.token().isNullOrBlank()) return
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val request = OneTimeWorkRequestBuilder<OfflinePunchSyncWorker>()
+            .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+            "attendease-offline-punch-sync",
+            ExistingWorkPolicy.KEEP,
+            request,
+        )
     }
 
     private fun signOut() {
