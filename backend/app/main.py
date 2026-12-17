@@ -36,7 +36,7 @@ from .auth_service import get_current_admin, require_admin, verify_password, iss
 from .department_service import ensure_initial_assignment, change_employee_department, india_business_date
 from .schemas import (
     HealthResponse, DepartmentCreate, DepartmentRead, DepartmentUpdate, DepartmentDeactivate, EmployeeDepartmentAssignmentRequest,
-    EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate, AutoPunchPayload, PendingPunchResolutionPayload
+    EmployeeCreate, EmployeeUpdate, EmployeeRead, PunchCreate, AutoPunchPayload, PendingPunchResolutionPayload, OfflinePunchSyncPayload
 )
 
 APP_VERSION = "0.16.0"
@@ -2378,6 +2378,207 @@ def terminal_config(db: Session = Depends(get_db), user=Depends(get_current_admi
         "face_rearm_seconds": cfg.face_rearm_seconds,
         "punch_cooldown_minutes": cfg.punch_cooldown_minutes,
         "manual_scan_button_enabled": cfg.manual_scan_button_enabled,
+    }
+
+
+
+@app.post("/api/terminal/offline-punches/sync")
+def sync_terminal_offline_punches(
+    payload: OfflinePunchSyncPayload,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_admin),
+):
+    """Idempotently reconcile a native terminal's locally captured attendance events."""
+    if user.role != "terminal":
+        raise HTTPException(status_code=403, detail="Only an authorized Terminal account can sync offline punches.")
+
+    company_id = int(user.company_id)
+    device = db.query(models.TerminalDevice).filter(
+        models.TerminalDevice.user_id == user.id,
+        models.TerminalDevice.company_id == company_id,
+        models.TerminalDevice.is_active.is_(True),
+    ).first()
+    if device is None:
+        raise HTTPException(status_code=403, detail="This Android terminal is not registered or has been revoked.")
+
+    db.info["company_id"] = company_id
+    company = db.query(models.Company).filter(
+        models.Company.id == company_id, models.Company.is_active.is_(True)
+    ).first()
+    if company is None:
+        raise HTTPException(status_code=403, detail="Company workspace is unavailable.")
+
+    # Sort chronologically so a batch containing IN then OUT is reconciled in
+    # the same order in which the device captured it.
+    ordered_events = sorted(payload.events, key=lambda item: (item.captured_at, item.event_id))
+    if len({item.event_id for item in ordered_events}) != len(ordered_events):
+        raise HTTPException(status_code=422, detail="A sync batch cannot contain duplicate event IDs.")
+
+    from .session_service import get_or_reconcile_session, last_valid_punch, duplicate_cooldown_remaining_seconds
+
+    results = []
+    for item in ordered_events:
+        event_id = str(item.event_id).lower()
+        existing = db.query(models.OfflinePunchReceipt).filter(
+            models.OfflinePunchReceipt.company_id == company_id,
+            models.OfflinePunchReceipt.device_id == device.device_id,
+            models.OfflinePunchReceipt.event_id == event_id,
+        ).first()
+        if existing is not None:
+            results.append({
+                "event_id": event_id, "status": existing.status,
+                "reason": existing.reason, "punch_event_id": existing.punch_event_id,
+                "duplicate": True,
+            })
+            continue
+
+        captured = item.captured_at
+        reason = None
+        captured_ist = None
+        if captured.tzinfo is None:
+            reason = "Device timestamp did not include a timezone; administrator review is required."
+        else:
+            captured_ist = captured.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+        server_now = now_ist_naive()
+        if captured_ist is not None:
+            if captured_ist > server_now + timedelta(minutes=5):
+                reason = "Device timestamp is too far in the future; administrator review is required."
+            elif captured_ist < server_now - timedelta(hours=72):
+                reason = "Offline event is older than the automatic reconciliation window; administrator review is required."
+        if item.confidence < 0.45:
+            reason = "Face match score is below the server's minimum threshold."
+        if reason:
+            receipt = models.OfflinePunchReceipt(
+                company_id=company_id, device_id=device.device_id, event_id=event_id,
+                employee_id=item.employee_id, event_type=item.event_type,
+                captured_at=captured_ist, confidence=item.confidence,
+                status="pending_review", reason=reason,
+            )
+            db.add(receipt)
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                receipt = db.query(models.OfflinePunchReceipt).filter(
+                    models.OfflinePunchReceipt.company_id == company_id,
+                    models.OfflinePunchReceipt.device_id == device.device_id,
+                    models.OfflinePunchReceipt.event_id == event_id,
+                ).first()
+            results.append({"event_id": event_id, "status": receipt.status if receipt else "pending_review",
+                            "reason": receipt.reason if receipt else reason, "duplicate": False})
+            continue
+
+        employee = db.query(models.Employee).filter(
+            models.Employee.id == item.employee_id,
+            models.Employee.company_id == company_id,
+            models.Employee.is_active.is_(True),
+        ).with_for_update().first()
+        if employee is None:
+            reason = "Employee is inactive, missing, or belongs to another company."
+        else:
+            settings = db.query(models.AttendanceSettings).filter(
+                models.AttendanceSettings.company_id == company_id
+            ).first()
+            if settings is None:
+                settings = models.AttendanceSettings(company_id=company_id)
+                db.add(settings)
+                db.flush()
+            current = get_or_reconcile_session(db, employee, settings, captured_ist)
+            last = last_valid_punch(db, employee.id)
+            if last is not None and captured_ist <= last.occurred_at:
+                reason = "Event timestamp is not later than the latest accepted punch; administrator review is required."
+            elif last is not None and captured_ist - last.occurred_at < timedelta(
+                minutes=max(0, int(settings.punch_cooldown_minutes or 0))
+            ):
+                reason = "Punch is inside the configured duplicate cooldown; administrator review is required."
+            elif current is not None and current.status != "open":
+                reason = "Employee has a stale attendance session requiring administrator review."
+            elif item.event_type == "IN" and current is not None:
+                reason = "An IN session is already open; administrator review is required."
+            elif item.event_type == "OUT" and current is None:
+                reason = "No open IN session exists for this OUT event; administrator review is required."
+
+        if reason:
+            receipt = models.OfflinePunchReceipt(
+                company_id=company_id, device_id=device.device_id, event_id=event_id,
+                employee_id=item.employee_id, event_type=item.event_type,
+                captured_at=captured_ist, confidence=item.confidence,
+                status="pending_review", reason=reason,
+            )
+            db.add(receipt)
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                receipt = db.query(models.OfflinePunchReceipt).filter(
+                    models.OfflinePunchReceipt.company_id == company_id,
+                    models.OfflinePunchReceipt.device_id == device.device_id,
+                    models.OfflinePunchReceipt.event_id == event_id,
+                ).first()
+            results.append({"event_id": event_id, "status": receipt.status if receipt else "pending_review",
+                            "reason": receipt.reason if receipt else reason, "duplicate": False})
+            continue
+
+        punch = models.PunchEvent(
+            company_id=company_id, employee_id=employee.id,
+            event_type=item.event_type, occurred_at=captured_ist,
+            source="android_offline_face", confidence=item.confidence,
+        )
+        db.add(punch)
+        db.flush()
+        if item.event_type == "IN":
+            db.add(models.AttendanceSession(
+                company_id=company_id, employee_id=employee.id,
+                in_event_id=punch.id, started_at=captured_ist,
+                status="open", updated_at=captured_ist,
+            ))
+        else:
+            current.out_event_id = punch.id
+            current.ended_at = captured_ist
+            current.status = "closed"
+            current.updated_at = captured_ist
+
+        receipt = models.OfflinePunchReceipt(
+            company_id=company_id, device_id=device.device_id, event_id=event_id,
+            employee_id=employee.id, event_type=item.event_type,
+            captured_at=captured_ist, confidence=item.confidence,
+            status="accepted", punch_event_id=punch.id,
+        )
+        db.add(receipt)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            existing = db.query(models.OfflinePunchReceipt).filter(
+                models.OfflinePunchReceipt.company_id == company_id,
+                models.OfflinePunchReceipt.device_id == device.device_id,
+                models.OfflinePunchReceipt.event_id == event_id,
+            ).first()
+            results.append({
+                "event_id": event_id, "status": existing.status if existing else "pending_review",
+                "reason": existing.reason if existing else "Concurrent sync; retry to retrieve final result.",
+                "punch_event_id": existing.punch_event_id if existing else None,
+                "duplicate": existing is not None,
+            })
+            continue
+
+        work_date = attendance_work_date(db, captured_ist)
+        refresh_daily_record(db, employee, work_date)
+        results.append({
+            "event_id": event_id, "status": "accepted",
+            "punch_event_id": punch.id, "occurred_at": captured_ist.isoformat(sep=" "),
+            "duplicate": False,
+        })
+
+    device.last_seen_at = datetime.utcnow()
+    db.commit()
+    return {
+        "company_id": company_id,
+        "device_id": device.device_id,
+        "received_count": len(payload.events),
+        "accepted_count": sum(1 for item in results if item["status"] == "accepted"),
+        "review_count": sum(1 for item in results if item["status"] == "pending_review"),
+        "results": results,
     }
 
 
