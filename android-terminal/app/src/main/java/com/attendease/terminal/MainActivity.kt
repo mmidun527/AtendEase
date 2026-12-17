@@ -15,7 +15,6 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
-import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -230,30 +229,7 @@ class MainActivity : ComponentActivity() {
             require(norm > 1e-12) { "Face template vector is empty." }
         }
         require(bundle.has("terminal_config") && bundle.has("shift_rules")) { "Attendance settings are missing." }
-        val expectedChecksum = bundle.getString("bundle_checksum")
-        val copy = JSONObject(bundle.toString()).apply { remove("bundle_checksum") }
-        val actualChecksum = sha256(canonicalJson(copy).toByteArray(Charsets.UTF_8))
-        require(actualChecksum.equals(expectedChecksum, ignoreCase = true)) { "Downloaded employee data checksum is invalid." }
     }
-
-    private fun canonicalJson(value: Any): String = when (value) {
-        is JSONObject -> {
-            val keys = value.keys().asSequence().toList().sorted()
-            keys.joinToString(prefix = "{", postfix = "}") { key ->
-                JSONObject.quote(key) + ":" + canonicalJson(value.get(key))
-            }
-        }
-        is org.json.JSONArray -> (0 until value.length()).joinToString(prefix = "[", postfix = "]") {
-            canonicalJson(value.get(it))
-        }
-        JSONObject.NULL -> "null"
-        is String -> JSONObject.quote(value)
-        is Number, is Boolean -> value.toString()
-        else -> JSONObject.quote(value.toString())
-    }
-
-    private fun sha256(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun signOut() {
         stopCamera()
