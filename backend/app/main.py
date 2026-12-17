@@ -2668,9 +2668,11 @@ def change_own_password(payload: ChangePasswordPayload, user=Depends(get_current
 
 
 @app.get("/api/auth/me")
-def admin_me(user=Depends(get_current_admin)):
+def admin_me(user=Depends(get_current_admin), db: Session = Depends(get_db)):
+    company = db.query(models.Company).filter(models.Company.id == user.company_id).first()
     return {"username": user.username, "role": user.role, "company_id": user.company_id,
-            "company_name": user.company_name, "force_password_reset": bool(user.force_password_reset)}
+            "company_name": company.name if company else user.company_name,
+            "force_password_reset": bool(user.force_password_reset)}
 
 
 def _audit(db: Session, actor: str, action: str, entity_type: str,
