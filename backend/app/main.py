@@ -2582,6 +2582,53 @@ def sync_terminal_offline_punches(
     }
 
 
+@app.get("/api/admin/offline-sync/reviews")
+def list_offline_sync_reviews(
+    status: str = "pending_review",
+    limit: int = 100,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+):
+    """List company-scoped offline punches requiring administrator review."""
+    if status not in {"pending_review", "accepted"}:
+        raise HTTPException(status_code=422, detail="status must be pending_review or accepted.")
+    limit = max(1, min(200, int(limit)))
+    offset = max(0, int(offset))
+    query = db.query(models.OfflinePunchReceipt).filter(
+        models.OfflinePunchReceipt.company_id == admin.company_id,
+        models.OfflinePunchReceipt.status == status,
+    )
+    total = query.count()
+    rows = query.order_by(
+        models.OfflinePunchReceipt.received_at.desc(),
+        models.OfflinePunchReceipt.id.desc(),
+    ).offset(offset).limit(limit).all()
+    employee_ids = {row.employee_id for row in rows}
+    employee_rows = db.query(models.Employee).filter(
+        models.Employee.company_id == admin.company_id,
+        models.Employee.id.in_(employee_ids or {-1}),
+    ).all()
+    employees = {employee.id: employee for employee in employee_rows}
+    return {
+        "total": total, "limit": limit, "offset": offset, "status": status,
+        "events": [{
+            "receipt_id": row.id,
+            "event_id": row.event_id,
+            "employee_id": row.employee_id,
+            "employee_code": employees[row.employee_id].employee_code if row.employee_id in employees else None,
+            "employee_name": employees[row.employee_id].full_name if row.employee_id in employees else None,
+            "event_type": row.event_type,
+            "captured_at": row.captured_at.isoformat(sep=" ") if row.captured_at else None,
+            "received_at": row.received_at.isoformat(sep=" "),
+            "confidence": row.confidence,
+            "device_id": row.device_id,
+            "reason": row.reason,
+            "punch_event_id": row.punch_event_id,
+        } for row in rows],
+    }
+
+
 @app.get("/api/terminal/offline-bundle")
 def terminal_offline_bundle(db: Session = Depends(get_db), user=Depends(get_current_admin)):
     """Return only the authenticated company's active recognition directory.
