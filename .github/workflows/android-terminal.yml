@@ -7,7 +7,7 @@ on:
       - "android-terminal/**"
       - ".github/workflows/android-terminal.yml"
   push:
-    branches: [phase-1/android-local-face-inference, phase-2-offline-attendance]
+    branches: [phase-1/android-local-face-inference, phase-2-offline-attendance, phase-3/android-employee-data-sync]
     paths:
       - "android-terminal/**"
       - ".github/workflows/android-terminal.yml"
