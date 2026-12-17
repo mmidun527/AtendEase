@@ -236,11 +236,20 @@ class MainActivity : ComponentActivity() {
         require(actualChecksum.equals(expectedChecksum, ignoreCase = true)) { "Downloaded employee data checksum is invalid." }
     }
 
-    private fun canonicalJson(value: JSONObject): String {
-        val keys = value.keys().asSequence().toList().sorted()
-        val out = JSONObject()
-        for (key in keys) out.put(key, value.get(key))
-        return out.toString()
+    private fun canonicalJson(value: Any): String = when (value) {
+        is JSONObject -> {
+            val keys = value.keys().asSequence().toList().sorted()
+            keys.joinToString(prefix = "{", postfix = "}") { key ->
+                JSONObject.quote(key) + ":" + canonicalJson(value.get(key))
+            }
+        }
+        is org.json.JSONArray -> (0 until value.length()).joinToString(prefix = "[", postfix = "]") {
+            canonicalJson(value.get(it))
+        }
+        JSONObject.NULL -> "null"
+        is String -> JSONObject.quote(value)
+        is Number, is Boolean -> value.toString()
+        else -> JSONObject.quote(value.toString())
     }
 
     private fun sha256(bytes: ByteArray): String =
