@@ -9,7 +9,7 @@ import org.opencv.core.Core
 import org.opencv.core.Mat
 import org.opencv.imgproc.Imgproc
 
-/** Runs local YuNet/SFace inference on CameraX frames. No attendance is created in this phase. */
+/** Produces local face embeddings; the caller performs matching and local punch handling. */
 class CameraFrameAnalyzer(
     private val faceEngine: LocalFaceEngine,
     private val onResult: (Result) -> Unit,
@@ -41,15 +41,13 @@ class CameraFrameAnalyzer(
             Imgproc.cvtColor(upright, bgr, Imgproc.COLOR_RGBA2BGR)
             val vector = faceEngine.embedding(bgr)
             val elapsed = SystemClock.elapsedRealtime() - startedAt
-            onResult(Result.FaceVectorReady(vector.size, elapsed))
+            onResult(Result.FaceVectorReady(vector, elapsed))
         } catch (error: IllegalArgumentException) {
             val message = error.message ?: "Face processing failed"
             val elapsed = SystemClock.elapsedRealtime() - startedAt
             when {
-                message.contains("No face detected", ignoreCase = true) ->
-                    onResult(Result.NoFace(elapsed))
-                message.contains("Multiple faces", ignoreCase = true) ->
-                    onResult(Result.MultipleFaces(elapsed))
+                message.contains("No face detected", ignoreCase = true) -> onResult(Result.NoFace(elapsed))
+                message.contains("Multiple faces", ignoreCase = true) -> onResult(Result.MultipleFaces(elapsed))
                 else -> onResult(Result.Failure(message))
             }
         } catch (error: Exception) {
@@ -64,7 +62,7 @@ class CameraFrameAnalyzer(
     }
 
     sealed class Result {
-        data class FaceVectorReady(val dimensions: Int, val inferenceMs: Long) : Result()
+        data class FaceVectorReady(val vector: FloatArray, val inferenceMs: Long) : Result()
         data class NoFace(val inferenceMs: Long) : Result()
         data class MultipleFaces(val inferenceMs: Long) : Result()
         data class Failure(val message: String) : Result()
