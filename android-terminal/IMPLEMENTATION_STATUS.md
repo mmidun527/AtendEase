@@ -3,24 +3,29 @@
 ## Phase 1 — Local face inference
 - CameraX ImageAnalysis connected to OpenCV YuNet/SFace.
 - Upright BGR conversion, normalized 128-value embedding validation and inference status/timing.
-- Tested on the company Android phone by the project owner.
+- Tested on the company Android phone.
 
 ## Phase 2 — Secure Android terminal login
-- Native Android app authenticates through the existing FastAPI login endpoint using an explicit Android client type.
-- Only company Terminal accounts can use the native app.
-- First login registers one stable installation ID and device model to the Terminal account.
-- Other installations are rejected until an Admin resets the device binding.
-- Device-bound token claims are checked against the active registered device on every authenticated request.
-- Android stores token and installation ID using Android Keystore-backed encrypted preferences.
-- Saved sessions are validated on launch; sign out revokes the server session when online.
-- Company-scoped Admin API endpoints list, revoke and reset Android terminal registrations.
-- Existing web/PWA login and Admin Dashboard UI remain unchanged.
+- Native Android login through existing FastAPI authentication.
+- Terminal role only; one registered Android installation per Terminal account.
+- Device-bound token validation, encrypted credential storage, saved-session validation and server logout.
+- Company-scoped Admin APIs list, revoke and reset device registrations.
+- Tested successfully by the project owner.
+
+## Phase 3 — Download and securely store employee data
+- Backend offline bundle includes active company employees, department metadata, compatible face embeddings, full attendance settings and active shift rules.
+- No enrollment photos are exposed.
+- Payload includes schema/model versions, record counts and SHA-256 checksum.
+- Android downloads with the authenticated Terminal session and validates company isolation, model version, employee/template relationships, 128-value finite vectors and checksum.
+- Bundle is encrypted at rest with AES-256-GCM using a non-exportable Android Keystore key.
+- Atomic replacement preserves the last valid bundle if refresh fails.
+- UI displays downloaded employee/template counts and last refresh timestamp.
+- Encrypted directory is retained on sign-out for later offline attendance.
 
 ## Remaining
-1. Phase 3: download and verify company-specific employee templates and attendance settings; encrypt biometric templates locally.
-2. Phase 4: local employee matching, IN/OUT decisions and durable punch queue.
-3. Phase 5: idempotent cloud sync and server reconciliation.
-4. Phase 6: Admin Dashboard reporting integration.
-5. Phase 7: full device and production release testing.
+1. Phase 4: local employee matching, IN/OUT decisions and durable offline punch queue.
+2. Phase 5: authenticated idempotent synchronization and server reconciliation.
+3. Phase 6: Admin Dashboard reporting integration.
+4. Phase 7: full device, multi-company and production release testing.
 
-Phase 2 does not download employees or create attendance punches. Keep using the existing web terminal for production attendance.
+Phase 3 does not perform employee recognition or create attendance punches. Keep using the existing web terminal for production attendance.

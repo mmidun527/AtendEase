@@ -14,6 +14,8 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -23,9 +25,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var previewView: PreviewView
     private lateinit var status: TextView
     private lateinit var detail: TextView
+    private lateinit var dataStatus: TextView
     private lateinit var authStore: TerminalAuthStore
+    private lateinit var offlineStore: TerminalOfflineStore
     private var cameraProvider: ProcessCameraProvider? = null
     private var imageAnalysis: ImageAnalysis? = null
+    private var activeCompanyId: Int = -1
 
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else status.text = "Camera permission is required"
@@ -35,6 +40,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         cameraExecutor = Executors.newSingleThreadExecutor()
         authStore = TerminalAuthStore(applicationContext)
+        offlineStore = TerminalOfflineStore(applicationContext)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(15, 23, 42))
@@ -82,8 +88,10 @@ class MainActivity : ComponentActivity() {
                 cameraExecutor.execute {
                     try {
                         val response = TerminalApi.login(user, pass, authStore.deviceId(), authStore.deviceName())
-                        authStore.save(response.getString("access_token"))
-                        runOnUiThread { showTerminal(response.optString("company_name")) }
+                        val tokenValue = response.getString("access_token")
+                        val companyId = response.getInt("company_id")
+                        authStore.save(tokenValue)
+                        runOnUiThread { showTerminal(response.optString("company_name"), companyId) }
                     } catch (error: Exception) {
                         runOnUiThread { status.text = error.message ?: "Sign-in failed."; isEnabled = true }
                     }
@@ -101,7 +109,8 @@ class MainActivity : ComponentActivity() {
         cameraExecutor.execute {
             try {
                 val profile = TerminalApi.me(token)
-                runOnUiThread { showTerminal(profile.optString("company_name")) }
+                val companyId = profile.getInt("company_id")
+                runOnUiThread { showTerminal(profile.optString("company_name"), companyId) }
             } catch (_: Exception) {
                 authStore.clearToken()
                 runOnUiThread { showLogin("Your terminal session has expired or was revoked. Please sign in again.") }
@@ -109,7 +118,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showTerminal(companyName: String?) {
+    private fun showTerminal(companyName: String?, companyId: Int) {
+        activeCompanyId = companyId
         root.removeAllViews()
         val heading = TextView(this).apply {
             text = "AtendEase"; textSize = 28f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
@@ -117,25 +127,133 @@ class MainActivity : ComponentActivity() {
         val subtitle = TextView(this).apply {
             text = companyName?.takeIf { it.isNotBlank() } ?: "AUTHORIZED ANDROID TERMINAL"
             textSize = 13f; setTextColor(Color.rgb(148, 163, 184)); gravity = Gravity.CENTER
-            setPadding(0, 6, 0, 16)
+            setPadding(0, 6, 0, 8)
         }
         previewView = PreviewView(this).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE }
         status = TextView(this).apply {
-            text = "Preparing local face models…"; textSize = 17f; setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER; setPadding(8, 16, 8, 4)
+            text = "Preparing local face models…"; textSize = 16f; setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER; setPadding(8, 10, 8, 2)
         }
         detail = TextView(this).apply {
             text = "YuNet detection and SFace embedding run on this device."
-            textSize = 12f; setTextColor(Color.rgb(148, 163, 184))
-            gravity = Gravity.CENTER; setPadding(8, 4, 8, 8)
+            textSize = 12f; setTextColor(Color.rgb(148, 163, 184)); gravity = Gravity.CENTER
+            setPadding(8, 2, 8, 4)
+        }
+        dataStatus = TextView(this).apply {
+            text = "Employee data not downloaded yet."
+            textSize = 12f; setTextColor(Color.rgb(203, 213, 225)); gravity = Gravity.CENTER
+            setPadding(4, 4, 4, 4)
+        }
+        val download = Button(this).apply {
+            text = "Download / refresh employee data"
+            setOnClickListener { downloadEmployeeData(this) }
         }
         val logout = Button(this).apply { text = "Sign out"; setOnClickListener { signOut() } }
         root.addView(heading, matchWrap()); root.addView(subtitle, matchWrap())
         root.addView(previewView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        root.addView(status, matchWrap()); root.addView(detail, matchWrap()); root.addView(logout, matchWrap())
+        root.addView(status, matchWrap()); root.addView(detail, matchWrap())
+        root.addView(dataStatus, matchWrap()); root.addView(download, matchWrap()); root.addView(logout, matchWrap())
+        showStoredBundleSummary()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
             startCamera() else permission.launch(Manifest.permission.CAMERA)
     }
+
+    private fun showStoredBundleSummary() {
+        cameraExecutor.execute {
+            try {
+                val stored = offlineStore.read()
+                runOnUiThread {
+                    if (stored == null) dataStatus.text = "Employee data not downloaded yet."
+                    else dataStatus.text = "Saved: ${stored.optInt("employee_count")} employees • ${stored.optInt("template_count")} face templates • ${stored.optString("generated_at")}"
+                }
+            } catch (error: Exception) {
+                runOnUiThread { dataStatus.text = "Saved employee data could not be opened: ${error.message}" }
+            }
+        }
+    }
+
+    private fun downloadEmployeeData(button: Button) {
+        val token = authStore.token()
+        if (token.isNullOrBlank()) { dataStatus.text = "Please sign in again."; return }
+        button.isEnabled = false
+        dataStatus.text = "Downloading company employee data securely…"
+        cameraExecutor.execute {
+            try {
+                val bundle = TerminalApi.offlineBundle(token)
+                validateBundle(bundle)
+                offlineStore.save(bundle)
+                val employees = bundle.getJSONArray("employees").length()
+                val templates = bundle.getJSONArray("templates").length()
+                runOnUiThread {
+                    dataStatus.text = "Download complete: $employees employees • $templates face templates."
+                    button.isEnabled = true
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    dataStatus.text = "Download failed: ${error.message ?: "Please try again."}"
+                    button.isEnabled = true
+                }
+            }
+        }
+    }
+
+    private fun validateBundle(bundle: JSONObject) {
+        require(bundle.getInt("bundle_schema_version") == 1) { "Unsupported employee data format." }
+        require(bundle.getInt("company_id") == activeCompanyId) { "Downloaded data belongs to a different company." }
+        require(bundle.getString("model_version") == LocalFaceEngine.MODEL_VERSION) { "Face model version does not match this app." }
+        val threshold = bundle.getDouble("similarity_threshold")
+        require(threshold in 0.0..1.0) { "Invalid face matching threshold." }
+        val employees = bundle.getJSONArray("employees")
+        val activeIds = mutableSetOf<Int>()
+        for (i in 0 until employees.length()) {
+            val employee = employees.getJSONObject(i)
+            val id = employee.getInt("id")
+            require(id > 0 && activeIds.add(id)) { "Employee list contains an invalid or duplicate ID." }
+            require(employee.optString("employee_code").isNotBlank() && employee.optString("full_name").isNotBlank()) {
+                "Employee record is incomplete."
+            }
+        }
+        val templates = bundle.getJSONArray("templates")
+        val templateIds = mutableSetOf<Int>()
+        for (i in 0 until templates.length()) {
+            val item = templates.getJSONObject(i)
+            val id = item.getInt("employee_id")
+            require(id in activeIds && templateIds.add(id)) { "Face template does not match an active company employee." }
+            val vector = item.getJSONArray("embedding")
+            require(vector.length() == LocalFaceEngine.EMBEDDING_SIZE) { "Invalid face template dimensions." }
+            var norm = 0.0
+            for (j in 0 until vector.length()) {
+                val value = vector.getDouble(j)
+                require(value.isFinite()) { "Face template contains an invalid number." }
+                norm += value * value
+            }
+            require(norm > 1e-12) { "Face template vector is empty." }
+        }
+        require(bundle.has("terminal_config") && bundle.has("shift_rules")) { "Attendance settings are missing." }
+        val expectedChecksum = bundle.getString("bundle_checksum")
+        val copy = JSONObject(bundle.toString()).apply { remove("bundle_checksum") }
+        val actualChecksum = sha256(canonicalJson(copy).toByteArray(Charsets.UTF_8))
+        require(actualChecksum.equals(expectedChecksum, ignoreCase = true)) { "Downloaded employee data checksum is invalid." }
+    }
+
+    private fun canonicalJson(value: Any): String = when (value) {
+        is JSONObject -> {
+            val keys = value.keys().asSequence().toList().sorted()
+            keys.joinToString(prefix = "{", postfix = "}") { key ->
+                JSONObject.quote(key) + ":" + canonicalJson(value.get(key))
+            }
+        }
+        is org.json.JSONArray -> (0 until value.length()).joinToString(prefix = "[", postfix = "]") {
+            canonicalJson(value.get(it))
+        }
+        JSONObject.NULL -> "null"
+        is String -> JSONObject.quote(value)
+        is Number, is Boolean -> value.toString()
+        else -> JSONObject.quote(value.toString())
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun signOut() {
         stopCamera()
