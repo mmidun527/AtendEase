@@ -52,6 +52,11 @@ object TerminalApi {
         }
     }
 
+    fun syncOfflinePunches(token: String, events: org.json.JSONArray): JSONObject {
+        val body = JSONObject().put("events", events)
+        return request("/api/terminal/offline-punches/sync", "POST", token, body)
+    }
+
     fun logout(token: String): JSONObject = request("/api/auth/logout", "POST", token, JSONObject())
 
     private fun request(path: String, method: String, token: String?, body: JSONObject?): JSONObject {

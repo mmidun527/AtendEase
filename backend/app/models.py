@@ -148,6 +148,28 @@ class PunchEvent(TenantMixin, Base):
     void_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
+class OfflinePunchReceipt(Base):
+    """Idempotency and reconciliation receipt for one native-terminal offline event."""
+    __tablename__ = "offline_punch_receipts"
+    __table_args__ = (
+        UniqueConstraint("company_id", "device_id", "event_id", name="uq_offline_receipt_company_device_event"),
+        Index("ix_offline_receipt_company_status_time", "company_id", "status", "received_at"),
+        Index("ix_offline_receipt_employee_time", "company_id", "employee_id", "captured_at"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    company_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    device_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    event_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    employee_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    event_type: Mapped[str] = mapped_column(String(3), nullable=False)
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    punch_event_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class AttendanceSession(TenantMixin, Base):
     __tablename__ = "attendance_sessions"
     __table_args__ = (

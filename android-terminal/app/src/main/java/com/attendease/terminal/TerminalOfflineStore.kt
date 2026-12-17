@@ -64,6 +64,42 @@ class TerminalOfflineStore(context: Context) {
         writeEncrypted(bundle)
     }
 
+    @Synchronized
+    fun pendingPunchBatch(limit: Int = 100): JSONArray {
+        val queue = read()?.optJSONArray("pending_punches") ?: return JSONArray()
+        val batch = JSONArray()
+        for (i in 0 until minOf(queue.length(), limit)) batch.put(JSONObject(queue.getJSONObject(i).toString()))
+        return batch
+    }
+
+    @Synchronized
+    fun applySyncResults(results: JSONArray) {
+        val bundle = read() ?: return
+        val queue = bundle.optJSONArray("pending_punches") ?: JSONArray()
+        val reviewLog = bundle.optJSONArray("sync_review_events") ?: JSONArray()
+        val completedIds = mutableSetOf<String>()
+        for (i in 0 until results.length()) {
+            val result = results.getJSONObject(i)
+            val status = result.optString("status")
+            val eventId = result.optString("event_id")
+            if (eventId.isBlank()) continue
+            if (status == "accepted") {
+                completedIds.add(eventId)
+            } else if (status == "pending_review") {
+                completedIds.add(eventId)
+                reviewLog.put(result)
+            }
+        }
+        val remaining = JSONArray()
+        for (i in 0 until queue.length()) {
+            val event = queue.getJSONObject(i)
+            if (!completedIds.contains(event.optString("event_id"))) remaining.put(event)
+        }
+        bundle.put("pending_punches", remaining)
+        bundle.put("sync_review_events", reviewLog)
+        writeEncrypted(bundle)
+    }
+
     @Synchronized fun pendingPunchCount(): Int = read()?.optJSONArray("pending_punches")?.length() ?: 0
     @Synchronized fun clear() { file.delete() }
 
