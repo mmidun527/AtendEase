@@ -2280,6 +2280,10 @@ function AdminSettingsPage() {
   const [terminalSessionsLoading, setTerminalSessionsLoading] = useState(false)
   const [renewingTerminalId, setRenewingTerminalId] = useState('')
   const [renewingAllTerminals, setRenewingAllTerminals] = useState(false)
+
+  const [androidDevices, setAndroidDevices] = useState<import('./api').AndroidTerminalDevice[]>([])
+  const [androidDevicesLoading, setAndroidDevicesLoading] = useState(false)
+  const [updatingAndroidDeviceId, setUpdatingAndroidDeviceId] = useState<number | null>(null)
   const [year, monthNum] = month.split('-').map(Number)
 
   const companyName = sessionStorage.getItem('attendease_company_name') || 'Company workspace'
@@ -2334,7 +2338,7 @@ function AdminSettingsPage() {
   useEffect(() => {
     void load()
   }, [month])
-  useEffect(()=>{if(section==='terminals')void loadTerminalSessions()},[section])
+  useEffect(()=>{if(section==='terminals'){void loadTerminalSessions();void loadAndroidDevices()}},[section])
 
   useEffect(() => {
     if (!hasUnsavedChanges) return
@@ -2417,6 +2421,37 @@ function AdminSettingsPage() {
       setTerminalSessions(result.sessions)
     }catch(e){setError(e instanceof Error?e.message:'Could not load terminal sessions')}
     finally{setTerminalSessionsLoading(false)}
+  }
+
+  async function loadAndroidDevices(){
+    setAndroidDevicesLoading(true)
+    try{
+      const result=await adminApi.androidTerminalDevices()
+      setAndroidDevices(result)
+    }catch(e){setError(e instanceof Error?e.message:'Could not load registered Android devices')}
+    finally{setAndroidDevicesLoading(false)}
+  }
+
+  async function resetAndroidDeviceBinding(deviceId:number, username:string){
+    if(!window.confirm('Reset the Android device binding for '+username+'? The current Android installation will be signed out on its next authenticated request, and the next successful login can register a device again.'))return
+    setUpdatingAndroidDeviceId(deviceId);setError('');setNotice('')
+    try{
+      const result=await adminApi.resetAndroidTerminalBinding(deviceId)
+      setNotice(result.message)
+      await loadAndroidDevices()
+    }catch(e){setError(e instanceof Error?e.message:'Could not reset Android device binding')}
+    finally{setUpdatingAndroidDeviceId(null)}
+  }
+
+  async function revokeAndroidDevice(deviceId:number, username:string){
+    if(!window.confirm('Revoke this Android device for '+username+'? It will no longer be able to use its device-bound session.'))return
+    setUpdatingAndroidDeviceId(deviceId);setError('');setNotice('')
+    try{
+      const result=await adminApi.revokeAndroidTerminalDevice(deviceId)
+      setNotice(result.message)
+      await loadAndroidDevices()
+    }catch(e){setError(e instanceof Error?e.message:'Could not revoke Android device')}
+    finally{setUpdatingAndroidDeviceId(null)}
   }
 
   async function renewTerminalSession(sessionId:string){
@@ -2713,6 +2748,26 @@ function AdminSettingsPage() {
             <div><span className="settings-kicker">DEVICE ACCESS</span><h2>Terminal session management</h2><p>Renew saved terminal access centrally. Renewing a session does not change its password or delete attendance data.</p></div>
             <button type="button" className="secondary-btn" onClick={()=>void loadTerminalSessions()} disabled={terminalSessionsLoading}><RefreshCw size={14}/>{terminalSessionsLoading?'Refreshing…':'Refresh'}</button>
           </div>
+          <section className="settings-card settings-activity-card">
+            <div className="settings-card-heading"><span className="settings-card-heading-icon"><ShieldCheck size={17}/></span><div><h3>Registered Android devices</h3><p>Manage the physical Android installations registered to Terminal accounts. This is separate from browser terminal sessions.</p></div><span className="settings-event-count">{androidDevices.length} devices</span></div>
+            <div className="table-wrap"><table className="attendance-table settings-audit-table"><thead><tr><th>Terminal account</th><th>Android device</th><th>Status</th><th>Registered</th><th>Last seen</th><th>Actions</th></tr></thead><tbody>
+              {androidDevices.map(device=><tr key={device.id}>
+                <td><strong>{device.username}</strong><small>Device ID #{device.id}</small></td>
+                <td>{device.device_name || 'Android device'}</td>
+                <td><span className={'dev-pill '+(device.is_active?'':'off')}>{device.is_active?'Registered':'Revoked'}</span></td>
+                <td>{device.registered_at?new Date(device.registered_at).toLocaleString():'—'}</td>
+                <td>{device.last_seen_at?new Date(device.last_seen_at).toLocaleString():'—'}</td>
+                <td><div className="dev-actions">
+                  <button type="button" className="small-btn" disabled={updatingAndroidDeviceId===device.id} onClick={()=>void resetAndroidDeviceBinding(device.id,device.username)}>{updatingAndroidDeviceId===device.id?'Updating…':'Reset binding'}</button>
+                  <button type="button" className="secondary-btn" disabled={updatingAndroidDeviceId===device.id||!device.is_active} onClick={()=>void revokeAndroidDevice(device.id,device.username)}>Revoke</button>
+                </div></td>
+              </tr>)}
+              {!androidDevices.length&&<tr><td colSpan={6} className="empty-cell">{androidDevicesLoading?'Loading registered Android devices…':'No Android devices are registered yet. A device appears here after its first successful native-app login.'}</td></tr>}
+            </tbody></table></div>
+            <div className="settings-info-note"><ShieldCheck size={15}/><span>Reset binding removes the current installation registration so the next successful login can register a replacement. Revoke disables the registered installation. Both actions are limited to this company.</span></div>
+            <div className="settings-account-actions"><span>Refresh registered Android device records.</span><button type="button" className="secondary-btn" onClick={()=>void loadAndroidDevices()} disabled={androidDevicesLoading}><RefreshCw size={14}/>{androidDevicesLoading?'Refreshing…':'Refresh devices'}</button></div>
+          </section>
+
           <section className="settings-card settings-activity-card">
             <div className="settings-card-heading"><span className="settings-card-heading-icon"><ScanFace size={17}/></span><div><h3>Company terminals</h3><p>Only terminal accounts in this company are shown. Renewal extends the selected non-revoked session for 30 days.</p></div><span className="settings-event-count">{terminalSessions.length} sessions</span></div>
             <div className="settings-account-actions"><span>Renew all active and expired, non-revoked terminal sessions in this company.</span><button type="button" className="primary-btn" onClick={()=>void renewAllTerminalSessions()} disabled={renewingAllTerminals}>{renewingAllTerminals?'Renewing…':'Authenticate all terminals · 30 days'}</button></div>
