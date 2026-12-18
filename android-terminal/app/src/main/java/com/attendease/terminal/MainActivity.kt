@@ -387,11 +387,14 @@ class MainActivity : ComponentActivity() {
                         detail.text = "No face detected • ${result.inferenceMs} ms"
                     }
                     is CameraFrameAnalyzer.Result.MultipleFaces -> {
-                        offlineMatcher?.reset()
+                        offlineMatcher?.onFacePresentButUnusable()
                         status.text = "Only one person should be in frame"
                         detail.text = "Multiple faces detected • ${result.inferenceMs} ms"
                     }
-                    is CameraFrameAnalyzer.Result.Failure -> { status.text = "Local inference error"; detail.text = result.message }
+                    is CameraFrameAnalyzer.Result.Failure -> {
+                        offlineMatcher?.onFacePresentButUnusable()
+                        status.text = "Local inference error"; detail.text = result.message
+                    }
                 }
             }
         })
