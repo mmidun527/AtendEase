@@ -2373,6 +2373,7 @@ def update_attendance_settings(payload: AttendanceSettingsPayload, db: Session =
 def terminal_config(db: Session = Depends(get_db), user=Depends(get_current_admin)):
     cfg = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
     return {
+        "max_open_session_hours": cfg.max_open_session_hours,
         "face_stability_seconds": cfg.face_stability_seconds,
         "recognition_consistent_frames": cfg.recognition_consistent_frames,
         "face_rearm_seconds": cfg.face_rearm_seconds,
