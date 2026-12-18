@@ -273,6 +273,12 @@ class MainActivity : ComponentActivity() {
             menu.menu.add("Sync attendance now").setOnMenuItemClickListener {
                 scheduleOfflinePunchSync(); dataStatus.text = "Attendance sync queued."; true
             }
+            menu.menu.add("Check for app updates").setOnMenuItemClickListener {
+                AppUpdateManager.check(this, cameraExecutor) { message ->
+                    runOnUiThread { if (::dataStatus.isInitialized) dataStatus.text = message }
+                }
+                true
+            }
             menu.menu.add("Sign out").setOnMenuItemClickListener {
                 signOut(); true
             }
