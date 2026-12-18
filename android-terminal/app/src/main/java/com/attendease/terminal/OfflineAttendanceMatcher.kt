@@ -23,6 +23,10 @@ class OfflineAttendanceMatcher(
     private val stableMillisRequired: Long
     private val cooldownMillis: Long
     private val rearmMillis: Long
+    val manualScanRequired: Boolean
+    private var manualScanArmed: Boolean
+    private var awaitingFaceRemoval = false
+    private var faceAbsentSince = 0L
     private var candidateId = -1L
     private var candidateFrames = 0
     private var candidateSince = 0L
@@ -49,10 +53,23 @@ class OfflineAttendanceMatcher(
         stableMillisRequired = config.optLong("face_stability_seconds", 2).coerceIn(1, 15) * 1000L
         cooldownMillis = config.optLong("punch_cooldown_minutes", 2).coerceIn(0, 120) * 60000L
         rearmMillis = config.optLong("face_rearm_seconds", 3).coerceIn(1, 60) * 1000L
+        manualScanRequired = config.optBoolean("manual_scan_button_enabled", true)
+        manualScanArmed = !manualScanRequired
     }
 
     @Synchronized
     fun process(vector: FloatArray, inferenceMs: Long) {
+        if (awaitingFaceRemoval) {
+            faceAbsentSince = 0L
+            resetCandidate()
+            onStatus("Please move away from the camera", "The next punch is enabled after your face disappears for " + (rearmMillis / 1000) + " seconds.", store.pendingPunchCount())
+            return
+        }
+        if (manualScanRequired && !manualScanArmed) {
+            resetCandidate()
+            onStatus("Ready to scan", "Tap Scan before the next employee approaches.", store.pendingPunchCount())
+            return
+        }
         val match = bestMatch(vector)
         if (match == null || !match.matched) {
             resetCandidate()
@@ -60,10 +77,6 @@ class OfflineAttendanceMatcher(
             return
         }
         val now = android.os.SystemClock.elapsedRealtime()
-        if (acceptedId == match.employeeId && now - acceptedAt < rearmMillis) {
-            onStatus("Punch saved • please step away", "Waiting for the next employee.", store.pendingPunchCount())
-            return
-        }
         if (candidateId != match.employeeId) {
             candidateId = match.employeeId
             candidateFrames = 1
@@ -77,11 +90,41 @@ class OfflineAttendanceMatcher(
             recordPunch(match.employeeId, match.score)
             acceptedId = match.employeeId
             acceptedAt = now
+            awaitingFaceRemoval = true
+            faceAbsentSince = 0L
+            if (manualScanRequired) manualScanArmed = false
             resetCandidate()
         } else onStatus("Hold still for attendance verification", detail, store.pendingPunchCount())
     }
 
     @Synchronized fun reset() { resetCandidate() }
+
+    @Synchronized
+    fun onFaceMissing() {
+        resetCandidate()
+        if (!awaitingFaceRemoval) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (faceAbsentSince == 0L) faceAbsentSince = now
+        if (now - faceAbsentSince >= rearmMillis) {
+            awaitingFaceRemoval = false
+            faceAbsentSince = 0L
+            acceptedId = -1L
+            acceptedAt = 0L
+            onStatus(
+                if (manualScanRequired) "Ready for next scan" else "Ready for next employee",
+                if (manualScanRequired) "Tap Scan to recognize the next employee." else "Position the next employee in the camera.",
+                store.pendingPunchCount(),
+            )
+        }
+    }
+
+    @Synchronized
+    fun armManualScan(): Boolean {
+        if (!manualScanRequired || awaitingFaceRemoval || manualScanArmed) return false
+        manualScanArmed = true
+        resetCandidate()
+        return true
+    }
 
     private fun bestMatch(probe: FloatArray): Match? {
         if (probe.size != 128) return null
