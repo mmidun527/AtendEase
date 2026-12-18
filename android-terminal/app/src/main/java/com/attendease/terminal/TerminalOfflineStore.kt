@@ -100,6 +100,13 @@ class TerminalOfflineStore(context: Context) {
         writeEncrypted(bundle)
     }
 
+    @Synchronized
+    fun updateTerminalConfig(config: JSONObject) {
+        val bundle = read() ?: throw IllegalStateException("Download employee data before refreshing settings.")
+        bundle.put("terminal_config", JSONObject(config.toString()))
+        writeEncrypted(bundle)
+    }
+
     @Synchronized fun pendingPunchCount(): Int = read()?.optJSONArray("pending_punches")?.length() ?: 0
     @Synchronized fun clear() { file.delete() }
 

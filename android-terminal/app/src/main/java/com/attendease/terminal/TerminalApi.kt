@@ -52,6 +52,8 @@ object TerminalApi {
         }
     }
 
+    fun terminalConfig(token: String): JSONObject = request("/api/terminal/config", "GET", token, null)
+
     fun syncOfflinePunches(token: String, events: org.json.JSONArray): JSONObject {
         val body = JSONObject().put("events", events)
         return request("/api/terminal/offline-punches/sync", "POST", token, body)
