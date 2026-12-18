@@ -55,6 +55,7 @@ class TerminalOfflineStore(context: Context) {
         }) { "Duplicate local punch event." }
         queue.put(punch)
         bundle.put("pending_punches", queue)
+        bundle.put("latest_punch", JSONObject(punch.toString()))
         val localState = bundle.optJSONObject("local_attendance_state") ?: JSONObject()
         localState.put(punch.getString("employee_id"), JSONObject().apply {
             put("last_event_type", punch.getString("event_type"))

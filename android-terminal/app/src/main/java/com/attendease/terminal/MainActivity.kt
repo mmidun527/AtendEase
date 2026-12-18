@@ -3,6 +3,7 @@ package com.attendease.terminal
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.graphics.Color
 import android.widget.*
@@ -36,6 +37,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var dataStatus: TextView
     private lateinit var scanButton: Button
     private lateinit var refreshSettingsButton: Button
+    private lateinit var recentPunch: TextView
+    private var textToSpeech: TextToSpeech? = null
+    private var ttsReady = false
     private lateinit var authStore: TerminalAuthStore
     private lateinit var offlineStore: TerminalOfflineStore
     private var cameraProvider: ProcessCameraProvider? = null
@@ -52,8 +56,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         cameraExecutor = Executors.newSingleThreadExecutor()
         authStore = TerminalAuthStore(applicationContext)
+        textToSpeech = TextToSpeech(this) { result ->
+            if (result == TextToSpeech.SUCCESS) {
+                ttsReady = textToSpeech?.setLanguage(java.util.Locale("en", "IN")) != TextToSpeech.LANG_MISSING_DATA
+            }
+        }
         offlineStore = TerminalOfflineStore(applicationContext)
-        window.statusBarColor = Color.rgb(248, 250, 252)
+        window.statusBarColor = Color.rgb(243, 247, 252)
         window.navigationBarColor = Color.rgb(248, 250, 252)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         root = LinearLayout(this).apply {
@@ -70,12 +79,12 @@ class MainActivity : ComponentActivity() {
         root.removeAllViews()
         root.gravity = Gravity.CENTER_HORIZONTAL
         val brand = TextView(this).apply {
-            text = "AtendEase"; textSize = 32f; setTextColor(Color.rgb(24, 43, 69))
+            text = "AtendEase"; textSize = 32f; setTextColor(Color.rgb(23, 52, 79))
             gravity = Gravity.CENTER; typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
         }
         val subtitle = TextView(this).apply {
             text = "ANDROID ATTENDANCE TERMINAL"; textSize = 12f
-            setTextColor(Color.rgb(100, 116, 139)); gravity = Gravity.CENTER
+            setTextColor(Color.rgb(103, 119, 138)); gravity = Gravity.CENTER
             letterSpacing = 0.08f
             setPadding(0, dp(6), 0, dp(28))
         }
@@ -93,7 +102,7 @@ class MainActivity : ComponentActivity() {
         val username = EditText(this).apply {
             hint = "Terminal username"; setSingleLine(); textSize = 16f
             setTextColor(Color.rgb(24, 43, 69)); setHintTextColor(Color.rgb(148, 163, 184))
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(13, 148, 136))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(37, 99, 235))
         }
         val password = EditText(this).apply {
             hint = "Password"
@@ -164,6 +173,11 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val settingsButton = Button(this).apply {
+            text = "☰"; textSize = 23f; isAllCaps = false
+            background = rounded(Color.WHITE, dp(12)); setTextColor(Color.rgb(23, 52, 79))
+            minWidth = dp(48); minimumHeight = dp(48); elevation = dp(1).toFloat()
+        }
         val brandColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val heading = TextView(this).apply {
             text = "AtendEase"; textSize = 26f; setTextColor(Color.rgb(24, 43, 69))
@@ -179,6 +193,7 @@ class MainActivity : ComponentActivity() {
             background = rounded(Color.rgb(220, 252, 231), dp(20))
             setPadding(dp(12), dp(8), dp(12), dp(8)); gravity = Gravity.CENTER
         }
+        header.addView(settingsButton, LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(12) })
         header.addView(brandColumn, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(onlineChip, LinearLayout.LayoutParams(-2, -2))
         root.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
@@ -201,7 +216,21 @@ class MainActivity : ComponentActivity() {
         cameraCard.addView(cameraHint, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
             setMargins(dp(12), dp(12), dp(12), dp(12))
         })
-        root.addView(cameraCard, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(12) })
+        scanButton = Button(this).apply {
+            text = "Scan"; isAllCaps = false; textSize = 15f; visibility = View.GONE
+            background = rounded(Color.rgb(37, 99, 235), dp(14)); setTextColor(Color.WHITE)
+            elevation = dp(5).toFloat()
+            setOnClickListener {
+                val matcher = offlineMatcher
+                if (matcher?.armManualScan() == true) {
+                    text = "Scanning…"; status.text = "Position one employee in front of the camera."
+                }
+            }
+        }
+        cameraCard.addView(scanButton, FrameLayout.LayoutParams(-1, dp(52), Gravity.BOTTOM).apply {
+            setMargins(dp(16), dp(8), dp(16), dp(16))
+        })
+        root.addView(cameraCard, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(10) })
 
         val feedbackCard = verticalCard().apply { setPadding(dp(14), dp(12), dp(14), dp(12)) }
         status = TextView(this).apply {
@@ -214,6 +243,12 @@ class MainActivity : ComponentActivity() {
             setPadding(0, dp(4), 0, 0)
         }
         feedbackCard.addView(status, matchWrap()); feedbackCard.addView(detail, matchWrap())
+        recentPunch = TextView(this).apply {
+            text = "No punches recorded in this session"
+            textSize = 13f; setTextColor(Color.rgb(103, 119, 138))
+            gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0)
+        }
+        feedbackCard.addView(recentPunch, matchWrap())
         root.addView(feedbackCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
         val dataCard = horizontalCard()
@@ -225,47 +260,24 @@ class MainActivity : ComponentActivity() {
         dataCard.addView(dataStatus, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(dataCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
-        val primaryActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val download = Button(this).apply {
-            text = "Refresh employee data"; isAllCaps = false; textSize = 12f
-            background = rounded(Color.rgb(13, 148, 136), dp(11)); setTextColor(Color.WHITE)
-            setOnClickListener { downloadEmployeeData(this) }
-        }
-        refreshSettingsButton = Button(this).apply {
-            text = "Refresh settings"; isAllCaps = false; textSize = 12f
-            background = rounded(Color.rgb(226, 232, 240), dp(11)); setTextColor(Color.rgb(24, 43, 69))
-            setOnClickListener { refreshTerminalSettings(this) }
-        }
-        primaryActions.addView(download, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
-        primaryActions.addView(refreshSettingsButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(6) })
-        root.addView(primaryActions, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
-
-        val secondaryActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        scanButton = Button(this).apply {
-            text = "Manual scan"; isAllCaps = false; textSize = 12f
-            visibility = View.GONE
-            background = rounded(Color.rgb(219, 234, 254), dp(11)); setTextColor(Color.rgb(29, 78, 216))
-            setOnClickListener {
-                val matcher = offlineMatcher
-                if (matcher?.armManualScan() == true) {
-                    text = "Scanning…"; status.text = "Position one employee in front of the camera."
-                }
+        val menuActionButton = Button(this)
+        refreshSettingsButton = menuActionButton
+        settingsButton.setOnClickListener {
+            val menu = PopupMenu(this, settingsButton)
+            menu.menu.add("Refresh employee data").setOnMenuItemClickListener {
+                downloadEmployeeData(menuActionButton); true
             }
+            menu.menu.add("Refresh attendance settings").setOnMenuItemClickListener {
+                refreshTerminalSettings(menuActionButton); true
+            }
+            menu.menu.add("Sync attendance now").setOnMenuItemClickListener {
+                scheduleOfflinePunchSync(); dataStatus.text = "Attendance sync queued."; true
+            }
+            menu.menu.add("Sign out").setOnMenuItemClickListener {
+                signOut(); true
+            }
+            menu.show()
         }
-        val sync = Button(this).apply {
-            text = "Sync attendance"; isAllCaps = false; textSize = 12f
-            background = rounded(Color.rgb(226, 232, 240), dp(11)); setTextColor(Color.rgb(24, 43, 69))
-            setOnClickListener { scheduleOfflinePunchSync(); dataStatus.text = "Attendance sync queued." }
-        }
-        val logout = Button(this).apply {
-            text = "Sign out"; isAllCaps = false; textSize = 12f
-            background = rounded(Color.rgb(254, 226, 226), dp(11)); setTextColor(Color.rgb(185, 28, 28))
-            setOnClickListener { signOut() }
-        }
-        secondaryActions.addView(scanButton, LinearLayout.LayoutParams(0, dp(46), 1f).apply { rightMargin = dp(4) })
-        secondaryActions.addView(sync, LinearLayout.LayoutParams(0, dp(46), 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
-        secondaryActions.addView(logout, LinearLayout.LayoutParams(0, dp(46), 1f).apply { leftMargin = dp(4) })
-        root.addView(secondaryActions, matchWrap())
 
         showStoredBundleSummary()
         scheduleOfflinePunchSync()
@@ -286,6 +298,7 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         dataStatus.text = "Saved: ${stored.optInt("employee_count")} employees • ${stored.optInt("template_count")} face templates • ${offlineStore.pendingPunchCount()} pending offline punches"
                         status.text = "Offline face recognition ready"
+                        stored.optJSONObject("latest_punch")?.let { showRecentPunch(it, false) }
                     }
                 }
             } catch (error: Exception) {
@@ -304,7 +317,17 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 status.text = title
                 detail.text = message
-                if (title.contains("punch saved offline", ignoreCase = true) && offlineMatcher?.manualScanRequired == true)
+                val isInPunch = title.startsWith("IN punch saved offline", ignoreCase = true)
+                val isOutPunch = title.startsWith("OUT punch saved offline", ignoreCase = true)
+                if (isInPunch || isOutPunch) {
+                    val event = JSONObject().apply {
+                        put("event_type", if (isInPunch) "IN" else "OUT")
+                        put("employee_details", message)
+                    }
+                    showRecentPunch(event, true)
+                    speakPunchConfirmation(if (isInPunch) "IN" else "OUT", message.substringBefore(" •"))
+                }
+                if ((isInPunch || isOutPunch) && offlineMatcher?.manualScanRequired == true)
                     scanButton.text = "Scan"
                 dataStatus.text = bundle.optInt("employee_count").toString() + " employees • " + pending + " pending offline punches"
                 if (pending > 0) scheduleOfflinePunchSync()
@@ -312,9 +335,26 @@ class MainActivity : ComponentActivity() {
         }
         recognitionReady = true
         runOnUiThread {
-            scanButton.visibility = if (offlineMatcher?.manualScanRequired == true) android.view.View.VISIBLE else android.view.View.GONE
+            scanButton.visibility = if (offlineMatcher?.manualScanRequired == true) View.VISIBLE else View.GONE
             scanButton.text = "Scan"
         }
+    }
+
+    private fun showRecentPunch(event: JSONObject, announce: Boolean) {
+        val type = event.optString("event_type")
+        val isIn = type == "IN"
+        val colour = if (isIn) Color.rgb(22, 163, 74) else Color.rgb(220, 38, 38)
+        recentPunch.text = (if (isIn) "✓  IN  •  " else "↗  OUT  •  ") +
+            event.optString("employee_details", event.optString("employee_name"))
+        recentPunch.setTextColor(colour)
+        recentPunch.background = rounded(if (isIn) Color.rgb(220, 252, 231) else Color.rgb(254, 226, 226), dp(10))
+        recentPunch.setPadding(dp(10), dp(9), dp(10), dp(9))
+    }
+
+    private fun speakPunchConfirmation(type: String, employeeName: String) {
+        if (!ttsReady) return
+        val phrase = "$employeeName, punch $type recorded"
+        textToSpeech?.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "punch-${System.currentTimeMillis()}")
     }
 
     private fun refreshTerminalSettings(button: Button) {
@@ -525,6 +565,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         stopCamera()
+        textToSpeech?.stop()
+        textToSpeech?.shutdown()
         if (::cameraExecutor.isInitialized) cameraExecutor.shutdown()
         super.onDestroy()
     }
