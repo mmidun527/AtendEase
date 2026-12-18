@@ -6,6 +6,9 @@ import android.os.Bundle
 import android.view.Gravity
 import android.graphics.Color
 import android.widget.*
+import android.graphics.drawable.GradientDrawable
+import android.view.View
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.work.Constraints
@@ -50,10 +53,13 @@ class MainActivity : ComponentActivity() {
         cameraExecutor = Executors.newSingleThreadExecutor()
         authStore = TerminalAuthStore(applicationContext)
         offlineStore = TerminalOfflineStore(applicationContext)
+        window.statusBarColor = Color.rgb(248, 250, 252)
+        window.navigationBarColor = Color.rgb(248, 250, 252)
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(15, 23, 42))
-            setPadding(24, 32, 24, 24)
+            setBackgroundColor(Color.rgb(248, 250, 252))
+            setPadding(dp(18), dp(18), dp(18), dp(12))
         }
         setContentView(root)
         val token = authStore.token()
@@ -62,30 +68,49 @@ class MainActivity : ComponentActivity() {
 
     private fun showLogin(message: String? = null) {
         root.removeAllViews()
-        val heading = TextView(this).apply {
-            text = "AtendEase"; textSize = 30f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+        root.gravity = Gravity.CENTER_HORIZONTAL
+        val brand = TextView(this).apply {
+            text = "AtendEase"; textSize = 32f; setTextColor(Color.rgb(24, 43, 69))
+            gravity = Gravity.CENTER; typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
         }
         val subtitle = TextView(this).apply {
             text = "ANDROID ATTENDANCE TERMINAL"; textSize = 12f
-            setTextColor(Color.rgb(148, 163, 184)); gravity = Gravity.CENTER
-            setPadding(0, 8, 0, 28)
+            setTextColor(Color.rgb(100, 116, 139)); gravity = Gravity.CENTER
+            letterSpacing = 0.08f
+            setPadding(0, dp(6), 0, dp(28))
+        }
+        val form = verticalCard().apply {
+            setPadding(dp(20), dp(22), dp(20), dp(20))
+        }
+        val welcome = TextView(this).apply {
+            text = "Terminal sign in"; textSize = 21f; setTextColor(Color.rgb(24, 43, 69))
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        }
+        val helper = TextView(this).apply {
+            text = "Use the terminal account provided by your company administrator."
+            textSize = 13f; setTextColor(Color.rgb(100, 116, 139)); setPadding(0, dp(6), 0, dp(18))
         }
         val username = EditText(this).apply {
-            hint = "Terminal username"; setSingleLine(); setTextColor(Color.WHITE)
-            setHintTextColor(Color.LTGRAY)
+            hint = "Terminal username"; setSingleLine(); textSize = 16f
+            setTextColor(Color.rgb(24, 43, 69)); setHintTextColor(Color.rgb(148, 163, 184))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(13, 148, 136))
         }
         val password = EditText(this).apply {
             hint = "Password"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine(); setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
+            setSingleLine(); textSize = 16f
+            setTextColor(Color.rgb(24, 43, 69)); setHintTextColor(Color.rgb(148, 163, 184))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(13, 148, 136))
         }
         status = TextView(this).apply {
-            text = message ?: "Sign in using the Terminal account created by your company Admin."
-            textSize = 13f; setTextColor(Color.rgb(203, 213, 225)); gravity = Gravity.CENTER
-            setPadding(0, 18, 0, 16)
+            text = message ?: "Your attendance terminal data stays protected on this device."
+            textSize = 13f; setTextColor(Color.rgb(71, 85, 105)); gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, dp(10))
         }
         val login = Button(this).apply {
-            text = "Sign in"
+            text = "SIGN IN"; isAllCaps = false; textSize = 15f
+            background = rounded(Color.rgb(13, 148, 136), dp(12))
+            setTextColor(Color.WHITE); elevation = dp(2).toFloat()
             setOnClickListener {
                 val user = username.text.toString().trim()
                 val pass = password.text.toString()
@@ -107,9 +132,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        root.addView(heading, matchWrap()); root.addView(subtitle, matchWrap())
-        root.addView(username, matchWrap()); root.addView(password, matchWrap())
-        root.addView(login, matchWrap()); root.addView(status, matchWrap())
+        form.addView(welcome, matchWrap()); form.addView(helper, matchWrap())
+        form.addView(labelText("USERNAME"), matchWrap()); form.addView(username, matchWrap())
+        form.addView(labelText("PASSWORD"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        form.addView(password, matchWrap()); form.addView(status, matchWrap()); form.addView(login, buttonParams())
+        root.addView(brand, matchWrap()); root.addView(subtitle, matchWrap())
+        root.addView(form, matchWrap())
     }
 
     private fun validateSavedSession(token: String) {
@@ -130,62 +158,117 @@ class MainActivity : ComponentActivity() {
     private fun showTerminal(companyName: String?, companyId: Int) {
         activeCompanyId = companyId
         root.removeAllViews()
+        root.orientation = LinearLayout.VERTICAL
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val brandColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val heading = TextView(this).apply {
-            text = "AtendEase"; textSize = 28f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            text = "AtendEase"; textSize = 26f; setTextColor(Color.rgb(24, 43, 69))
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
         }
         val subtitle = TextView(this).apply {
-            text = companyName?.takeIf { it.isNotBlank() } ?: "AUTHORIZED ANDROID TERMINAL"
-            textSize = 13f; setTextColor(Color.rgb(148, 163, 184)); gravity = Gravity.CENTER
-            setPadding(0, 6, 0, 8)
+            text = companyName?.takeIf { it.isNotBlank() } ?: "AUTHORIZED TERMINAL"
+            textSize = 12f; setTextColor(Color.rgb(100, 116, 139)); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        previewView = PreviewView(this).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE }
+        brandColumn.addView(heading, matchWrap()); brandColumn.addView(subtitle, matchWrap())
+        val onlineChip = TextView(this).apply {
+            text = "●  READY"; textSize = 11f; setTextColor(Color.rgb(5, 150, 105))
+            background = rounded(Color.rgb(220, 252, 231), dp(20))
+            setPadding(dp(12), dp(8), dp(12), dp(8)); gravity = Gravity.CENTER
+        }
+        header.addView(brandColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(onlineChip, LinearLayout.LayoutParams(-2, -2))
+        root.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+
+        val cameraCard = FrameLayout(this).apply {
+            background = rounded(Color.WHITE, dp(18))
+            clipToOutline = true
+            elevation = dp(2).toFloat()
+        }
+        previewView = PreviewView(this).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+        cameraCard.addView(previewView, FrameLayout.LayoutParams(-1, -1))
+        val cameraHint = TextView(this).apply {
+            text = "FACE SCAN"; textSize = 10f; letterSpacing = 0.12f
+            setTextColor(Color.rgb(24, 43, 69)); background = rounded(Color.argb(220, 255, 255, 255), dp(20))
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+        }
+        cameraCard.addView(cameraHint, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            setMargins(dp(12), dp(12), dp(12), dp(12))
+        })
+        root.addView(cameraCard, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(12) })
+
+        val feedbackCard = verticalCard().apply { setPadding(dp(14), dp(12), dp(14), dp(12)) }
         status = TextView(this).apply {
-            text = "Preparing local face models…"; textSize = 16f; setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER; setPadding(8, 10, 8, 2)
+            text = "Preparing local face models…"; textSize = 17f; setTextColor(Color.rgb(24, 43, 69))
+            gravity = Gravity.CENTER; typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         }
         detail = TextView(this).apply {
-            text = "YuNet detection and SFace embedding run on this device."
-            textSize = 12f; setTextColor(Color.rgb(148, 163, 184)); gravity = Gravity.CENTER
-            setPadding(8, 2, 8, 4)
+            text = "Face recognition runs securely on this device."
+            textSize = 12f; setTextColor(Color.rgb(100, 116, 139)); gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, 0)
         }
+        feedbackCard.addView(status, matchWrap()); feedbackCard.addView(detail, matchWrap())
+        root.addView(feedbackCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        val dataCard = horizontalCard()
         dataStatus = TextView(this).apply {
-            text = "Employee data not downloaded yet."
-            textSize = 12f; setTextColor(Color.rgb(203, 213, 225)); gravity = Gravity.CENTER
-            setPadding(4, 4, 4, 4)
+            text = "Employee data not downloaded yet."; textSize = 12f
+            setTextColor(Color.rgb(71, 85, 105)); gravity = Gravity.CENTER_VERTICAL
         }
+        dataCard.addView(labelText("LOCAL DATA"), LinearLayout.LayoutParams(dp(84), -2))
+        dataCard.addView(dataStatus, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(dataCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        val primaryActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val download = Button(this).apply {
-            text = "Download / refresh employee data"
+            text = "Refresh employee data"; isAllCaps = false; textSize = 12f
+            background = rounded(Color.rgb(13, 148, 136), dp(11)); setTextColor(Color.WHITE)
             setOnClickListener { downloadEmployeeData(this) }
         }
+        refreshSettingsButton = Button(this).apply {
+            text = "Refresh settings"; isAllCaps = false; textSize = 12f
+            background = rounded(Color.rgb(226, 232, 240), dp(11)); setTextColor(Color.rgb(24, 43, 69))
+            setOnClickListener { refreshTerminalSettings(this) }
+        }
+        primaryActions.addView(download, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
+        primaryActions.addView(refreshSettingsButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(6) })
+        root.addView(primaryActions, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+
+        val secondaryActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         scanButton = Button(this).apply {
-            text = "Scan"
-            visibility = android.view.View.GONE
+            text = "Manual scan"; isAllCaps = false; textSize = 12f
+            visibility = View.GONE
+            background = rounded(Color.rgb(219, 234, 254), dp(11)); setTextColor(Color.rgb(29, 78, 216))
             setOnClickListener {
                 val matcher = offlineMatcher
                 if (matcher?.armManualScan() == true) {
-                    text = "Scanning…"
-                    status.text = "Position one employee in front of the camera."
+                    text = "Scanning…"; status.text = "Position one employee in front of the camera."
                 }
             }
         }
-        refreshSettingsButton = Button(this).apply {
-            text = "Refresh attendance settings"
-            setOnClickListener { refreshTerminalSettings(this) }
-        }
         val sync = Button(this).apply {
-            text = "Sync pending attendance"
+            text = "Sync attendance"; isAllCaps = false; textSize = 12f
+            background = rounded(Color.rgb(226, 232, 240), dp(11)); setTextColor(Color.rgb(24, 43, 69))
             setOnClickListener { scheduleOfflinePunchSync(); dataStatus.text = "Attendance sync queued." }
         }
-        val logout = Button(this).apply { text = "Sign out"; setOnClickListener { signOut() } }
-        root.addView(heading, matchWrap()); root.addView(subtitle, matchWrap())
-        root.addView(previewView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        root.addView(status, matchWrap()); root.addView(detail, matchWrap())
-        root.addView(dataStatus, matchWrap()); root.addView(download, matchWrap())
-        root.addView(refreshSettingsButton, matchWrap()); root.addView(scanButton, matchWrap())
-        root.addView(sync, matchWrap()); root.addView(logout, matchWrap())
+        val logout = Button(this).apply {
+            text = "Sign out"; isAllCaps = false; textSize = 12f
+            background = rounded(Color.rgb(254, 226, 226), dp(11)); setTextColor(Color.rgb(185, 28, 28))
+            setOnClickListener { signOut() }
+        }
+        secondaryActions.addView(scanButton, LinearLayout.LayoutParams(0, dp(46), 1f).apply { rightMargin = dp(4) })
+        secondaryActions.addView(sync, LinearLayout.LayoutParams(0, dp(46), 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
+        secondaryActions.addView(logout, LinearLayout.LayoutParams(0, dp(46), 1f).apply { leftMargin = dp(4) })
+        root.addView(secondaryActions, matchWrap())
+
         showStoredBundleSummary()
         scheduleOfflinePunchSync()
-        // Fetch the latest company settings on every online terminal launch.
         refreshTerminalSettings(refreshSettingsButton)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
             startCamera() else permission.launch(Manifest.permission.CAMERA)
@@ -411,6 +494,33 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopCamera() { imageAnalysis?.clearAnalyzer(); imageAnalysis = null; cameraProvider?.unbindAll() }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int, radius: Int): GradientDrawable =
+        GradientDrawable().apply { setColor(color); cornerRadius = radius.toFloat() }
+
+    private fun verticalCard(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(Color.WHITE, dp(16))
+        elevation = dp(1).toFloat()
+    }
+
+    private fun horizontalCard(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(Color.WHITE, dp(14))
+        setPadding(dp(12), dp(11), dp(12), dp(11))
+    }
+
+    private fun labelText(value: String): TextView = TextView(this).apply {
+        text = value; textSize = 10f; letterSpacing = 0.08f
+        setTextColor(Color.rgb(100, 116, 139))
+        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+    }
+
+    private fun buttonParams() = LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) }
+
     private fun matchWrap() = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
 
     override fun onDestroy() {
