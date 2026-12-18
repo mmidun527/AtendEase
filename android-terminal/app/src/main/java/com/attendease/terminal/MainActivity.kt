@@ -31,6 +31,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var detail: TextView
     private lateinit var dataStatus: TextView
+    private lateinit var scanButton: Button
+    private lateinit var refreshSettingsButton: Button
     private lateinit var authStore: TerminalAuthStore
     private lateinit var offlineStore: TerminalOfflineStore
     private var cameraProvider: ProcessCameraProvider? = null
@@ -155,6 +157,21 @@ class MainActivity : ComponentActivity() {
             text = "Download / refresh employee data"
             setOnClickListener { downloadEmployeeData(this) }
         }
+        scanButton = Button(this).apply {
+            text = "Scan"
+            visibility = android.view.View.GONE
+            setOnClickListener {
+                val matcher = offlineMatcher
+                if (matcher?.armManualScan() == true) {
+                    text = "Scanning…"
+                    status.text = "Position one employee in front of the camera."
+                }
+            }
+        }
+        refreshSettingsButton = Button(this).apply {
+            text = "Refresh attendance settings"
+            setOnClickListener { refreshTerminalSettings(this) }
+        }
         val sync = Button(this).apply {
             text = "Sync pending attendance"
             setOnClickListener { scheduleOfflinePunchSync(); dataStatus.text = "Attendance sync queued." }
@@ -164,6 +181,7 @@ class MainActivity : ComponentActivity() {
         root.addView(previewView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(status, matchWrap()); root.addView(detail, matchWrap())
         root.addView(dataStatus, matchWrap()); root.addView(download, matchWrap())
+        root.addView(refreshSettingsButton, matchWrap()); root.addView(scanButton, matchWrap())
         root.addView(sync, matchWrap()); root.addView(logout, matchWrap())
         showStoredBundleSummary()
         scheduleOfflinePunchSync()
@@ -201,11 +219,39 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 status.text = title
                 detail.text = message
+                if (title.contains("punch saved offline", ignoreCase = true) && offlineMatcher?.manualScanRequired == true)
+                    scanButton.text = "Scan"
                 dataStatus.text = bundle.optInt("employee_count").toString() + " employees • " + pending + " pending offline punches"
                 if (pending > 0) scheduleOfflinePunchSync()
             }
         }
         recognitionReady = true
+        scanButton.visibility = if (offlineMatcher?.manualScanRequired == true) android.view.View.VISIBLE else android.view.View.GONE
+        scanButton.text = "Scan"
+    }
+
+    private fun refreshTerminalSettings(button: Button) {
+        val token = authStore.token()
+        if (token.isNullOrBlank()) { dataStatus.text = "Please sign in again."; return }
+        button.isEnabled = false
+        dataStatus.text = "Refreshing company attendance settings…"
+        cameraExecutor.execute {
+            try {
+                val config = TerminalApi.terminalConfig(token)
+                offlineStore.updateTerminalConfig(config)
+                val saved = offlineStore.read() ?: throw IllegalStateException("Saved settings could not be reopened.")
+                loadRecognitionData(saved)
+                runOnUiThread {
+                    dataStatus.text = "Attendance settings updated from Admin Dashboard."
+                    button.isEnabled = true
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    dataStatus.text = "Settings refresh failed: " + (error.message ?: "Please try again.")
+                    button.isEnabled = true
+                }
+            }
+        }
     }
 
     private fun downloadEmployeeData(button: Button) {
@@ -332,7 +378,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     is CameraFrameAnalyzer.Result.NoFace -> {
-                        offlineMatcher?.reset()
+                        offlineMatcher?.onFaceMissing()
                         status.text = "Position your face in the camera"
                         detail.text = "No face detected • ${result.inferenceMs} ms"
                     }
