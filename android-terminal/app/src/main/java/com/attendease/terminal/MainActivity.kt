@@ -185,6 +185,8 @@ class MainActivity : ComponentActivity() {
         root.addView(sync, matchWrap()); root.addView(logout, matchWrap())
         showStoredBundleSummary()
         scheduleOfflinePunchSync()
+        // Fetch the latest company settings on every online terminal launch.
+        refreshTerminalSettings(refreshSettingsButton)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
             startCamera() else permission.launch(Manifest.permission.CAMERA)
     }
@@ -226,8 +228,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         recognitionReady = true
-        scanButton.visibility = if (offlineMatcher?.manualScanRequired == true) android.view.View.VISIBLE else android.view.View.GONE
-        scanButton.text = "Scan"
+        runOnUiThread {
+            scanButton.visibility = if (offlineMatcher?.manualScanRequired == true) android.view.View.VISIBLE else android.view.View.GONE
+            scanButton.text = "Scan"
+        }
     }
 
     private fun refreshTerminalSettings(button: Button) {
