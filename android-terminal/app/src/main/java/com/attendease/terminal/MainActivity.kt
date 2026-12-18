@@ -107,9 +107,32 @@ class MainActivity : ComponentActivity() {
         val password = EditText(this).apply {
             hint = "Password"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
             setSingleLine(); textSize = 16f
             setTextColor(Color.rgb(24, 43, 69)); setHintTextColor(Color.rgb(148, 163, 184))
             backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(13, 148, 136))
+        }
+        val passwordVisibility = ImageButton(this).apply {
+            setImageResource(R.drawable.password_visibility)
+            contentDescription = "Show password"
+            background = rounded(Color.TRANSPARENT, dp(8))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            setOnClickListener {
+                val cursor = password.selectionStart
+                val showPassword = password.transformationMethod is android.text.method.PasswordTransformationMethod
+                password.transformationMethod = if (showPassword) null
+                    else android.text.method.PasswordTransformationMethod.getInstance()
+                setImageResource(if (showPassword) R.drawable.password_visibility_off else R.drawable.password_visibility)
+                contentDescription = if (showPassword) "Hide password" else "Show password"
+                password.setSelection(cursor.coerceIn(0, password.text.length))
+            }
+        }
+        val passwordRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(password, LinearLayout.LayoutParams(0, dp(52), 1f))
+            addView(passwordVisibility, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
         status = TextView(this).apply {
             text = message ?: "Your attendance terminal data stays protected on this device."
@@ -144,7 +167,7 @@ class MainActivity : ComponentActivity() {
         form.addView(welcome, matchWrap()); form.addView(helper, matchWrap())
         form.addView(labelText("USERNAME"), matchWrap()); form.addView(username, matchWrap())
         form.addView(labelText("PASSWORD"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-        form.addView(password, matchWrap()); form.addView(status, matchWrap()); form.addView(login, buttonParams())
+        form.addView(passwordRow, matchWrap()); form.addView(status, matchWrap()); form.addView(login, buttonParams())
         root.addView(brand, matchWrap()); root.addView(subtitle, matchWrap())
         root.addView(form, matchWrap())
     }
