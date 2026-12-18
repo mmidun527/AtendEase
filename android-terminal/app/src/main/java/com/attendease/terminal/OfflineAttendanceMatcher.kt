@@ -115,6 +115,14 @@ class OfflineAttendanceMatcher(
                 if (manualScanRequired) "Tap Scan to recognize the next employee." else "Position the next employee in the camera.",
                 store.pendingPunchCount(),
             )
+        } else {
+            val elapsed = now - faceAbsentSince
+            val remainingSeconds = ((rearmMillis - elapsed + 999L) / 1000L).coerceAtLeast(1L)
+            onStatus(
+                "Waiting for face to disappear",
+                "Keep the camera area clear for " + remainingSeconds + " more seconds.",
+                store.pendingPunchCount(),
+            )
         }
     }
 
