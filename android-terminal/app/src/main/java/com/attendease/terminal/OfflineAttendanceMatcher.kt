@@ -100,6 +100,12 @@ class OfflineAttendanceMatcher(
     @Synchronized fun reset() { resetCandidate() }
 
     @Synchronized
+    fun onFacePresentButUnusable() {
+        resetCandidate()
+        if (awaitingFaceRemoval) faceAbsentSince = 0L
+    }
+
+    @Synchronized
     fun onFaceMissing() {
         resetCandidate()
         if (!awaitingFaceRemoval) return
