@@ -3,7 +3,7 @@ import type { ReactNode, FormEvent } from 'react'
 import {
   Activity, Users, Clock3, CalendarDays, FileSpreadsheet, Settings,
   ScanFace, ShieldCheck, Wifi, WifiOff, Building2, Plus, Search, Pencil, RotateCcw, History, ArrowRightLeft,
-  Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle,
+  Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle, Menu,
   Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft
 } from 'lucide-react'
 import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, type Employee, type EmployeeStatistics, type EmployeeDepartmentHistory, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
@@ -69,6 +69,8 @@ function MonthlyReportsPage() {
   const [employeeFilter, setEmployeeFilter] = useState('all')
   const [dailySearch, setDailySearch] = useState('')
   const [dailyStatus, setDailyStatus] = useState('all')
+  const [dailyPage, setDailyPage] = useState(1)
+  const dailyPageSize = 15
   const [departments, setDepartments] = useState<Department[]>([])
   const [allEmployees, setAllEmployees] = useState<Employee[]>([])
   const [directoryError, setDirectoryError] = useState('')
@@ -110,6 +112,15 @@ function MonthlyReportsPage() {
   useEffect(() => {
     void load()
   }, [month, departmentFilter, employeeFilter])
+  useEffect(() => {
+    const handleRefresh=(event:Event)=>{
+      const detail=(event as CustomEvent<{tasks:Promise<unknown>[]}>).detail
+      const task=load()
+      detail?.tasks?.push(task)
+    }
+    window.addEventListener('attendease:refresh-page',handleRefresh)
+    return ()=>window.removeEventListener('attendease:refresh-page',handleRefresh)
+  },[month,departmentFilter,employeeFilter])
 
   useEffect(() => {
     let active = true
@@ -168,7 +179,11 @@ function MonthlyReportsPage() {
       setError('Select an employee, enter a date/time and provide a reason of at least 5 characters.')
       return
     }
-    if (!(await appConfirm('Create this manual punch? All monthly attendance and Excel calculations will include it.'))) return
+    setShowCreateMonthlyPunch(false)
+    if (!(await appConfirm('Create this manual punch? All monthly attendance and Excel calculations will include it.'))) {
+      setShowCreateMonthlyPunch(true)
+      return
+    }
     setCreatingMonthlyPunch(true)
     setError('')
     try {
@@ -271,9 +286,12 @@ function MonthlyReportsPage() {
 
   const dailyRows = (report?.daily || [])
     .filter(row => row.is_scheduled_workday || row.has_punch)
+    .filter(row => dailyStatus === 'upcoming' ? row.status === 'upcoming' : row.status !== 'upcoming')
     .filter(row => dailyStatus === 'all' || row.status === dailyStatus)
     .filter(row => (row.employee_code + ' ' + row.full_name + ' ' + (row.department || '')).toLowerCase().includes(dailySearch.trim().toLowerCase()))
     .sort((a, b) => b.work_date.localeCompare(a.work_date) || a.employee_code.localeCompare(b.employee_code))
+  const dailyPageCount = Math.max(1, Math.ceil(dailyRows.length / dailyPageSize))
+  const pagedDailyRows = dailyRows.slice((dailyPage - 1) * dailyPageSize, dailyPage * dailyPageSize)
   const employeeDailyRows = (report?.daily || [])
     .filter(row => row.employee_id === selectedEmployee?.employee_id)
     .filter(row => row.is_scheduled_workday || row.has_punch)
@@ -294,20 +312,23 @@ function MonthlyReportsPage() {
   function renderDailyTable(rows: MonthlyReport['daily']) {
     return <div className="table-wrap">
       <table className="attendance-table monthly-individual-table">
-        <thead><tr><th>Date</th><th>Day</th><th>Status</th><th>IN Time</th><th>OUT Time</th><th>Sessions</th><th>Working Hours</th><th>Required Hours</th><th>Extra / Short</th></tr></thead>
+        <thead><tr><th>Date</th><th>Day</th><th>Employee ID</th><th>Employee name</th><th>Department</th><th>Status</th><th>IN Time</th><th>OUT Time</th><th>Daily punch pattern</th><th>Working Hours</th><th>Required Hours</th><th>Extra / Short</th></tr></thead>
         <tbody>
           {rows.map(row => <tr key={row.employee_id + '-' + row.work_date} className={row.status === 'short_hours' ? 'short-hours-row' : row.status === 'upcoming' ? 'upcoming-row' : ''}>
             <td>{row.work_date}</td>
             <td>{displayDate(row.work_date, true)}</td>
+            <td><strong>{row.employee_code}</strong></td>
+            <td><strong>{row.full_name}</strong></td>
+            <td>{row.department || 'Unassigned'}</td>
             <td><span className={'attendance-status ' + row.status}>{statusLabel(row.status)}</span></td>
             <td>{row.first_in?.slice(11, 16) || '—'}</td>
             <td>{row.last_out?.slice(11, 16) || (row.open_session ? 'In progress' : '—')}</td>
-            <td><span className="report-session-summary">{row.sessions.length ? row.sessions.map(session => session.in_at.slice(11, 16) + '–' + (session.out_at ? session.out_at.slice(11, 16) : 'OPEN')).join(' · ') : '—'}</span></td>
+            <td><div className="report-session-pattern">{row.sessions.length ? row.sessions.map((session, index) => <span key={index} className="report-session-chip">{session.in_at.slice(11, 16)}–{session.out_at ? session.out_at.slice(11, 16) : 'OPEN'}</span>) : <span className="report-session-empty">—</span>}</div></td>
             <td>{worked(row.total_minutes)}</td>
             <td>{worked(row.required_minutes)}</td>
             <td className={row.extra_minutes < 0 ? 'short-hours-value' : ''}>{row.open_session ? '00:00' : signedTime(row.extra_minutes)}</td>
           </tr>)}
-          {!rows.length && <tr><td colSpan={9} className="empty-cell">No scheduled or recorded attendance dates for this selection.</td></tr>}
+          {!rows.length && <tr><td colSpan={12} className="empty-cell">No scheduled or recorded attendance dates for this selection.</td></tr>}
         </tbody>
       </table>
     </div>
@@ -489,12 +510,18 @@ function MonthlyReportsPage() {
       {tab === 'daily' && <div className="panel attendance-panel report-section">
         <div className="panel-heading"><div><h2>Daily attendance records</h2><p>Scheduled dates are shown even when no punch exists. Future scheduled days are marked upcoming, not absent.</p></div><span className="event-count">{dailyRows.length} rows</span></div>
         <div className="report-filters">
-          <input className="date-input report-search" value={dailySearch} onChange={event => setDailySearch(event.target.value)} placeholder="Search employee, ID or department" />
-          <select className="date-input" value={dailyStatus} onChange={event => setDailyStatus(event.target.value)}>
+          <input className="date-input report-search" value={dailySearch} onChange={event => { setDailySearch(event.target.value); setDailyPage(1) }} placeholder="Search employee, ID or department" />
+          <select className="date-input" value={dailyStatus} onChange={event => { setDailyStatus(event.target.value); setDailyPage(1) }}>
             <option value="all">All statuses</option><option value="completed">Completed</option><option value="in_progress">In progress</option><option value="short_hours">Short hours</option><option value="absent">Absent</option><option value="upcoming">Upcoming</option><option value="worked_on_off_day">Worked on off day</option><option value="holiday">Holiday</option><option value="weekly_off">Weekly off</option><option value="company_closed">Company closed</option>
           </select>
         </div>
-        {renderDailyTable(dailyRows)}
+        <div className="daily-attendance-meta"><span>Showing {dailyRows.length ? (dailyPage - 1) * dailyPageSize + 1 : 0}–{Math.min(dailyPage * dailyPageSize, dailyRows.length)} of {dailyRows.length} records</span><span>Upcoming dates are hidden unless selected in the status filter.</span></div>
+        {renderDailyTable(pagedDailyRows)}
+        {dailyRows.length > dailyPageSize && <div className="daily-attendance-pagination">
+          <button className="secondary-btn" onClick={() => setDailyPage(page => Math.max(1, page - 1))} disabled={dailyPage <= 1}>Previous</button>
+          <span>Page {dailyPage} of {dailyPageCount}</span>
+          <button className="secondary-btn" onClick={() => setDailyPage(page => Math.min(dailyPageCount, page + 1))} disabled={dailyPage >= dailyPageCount}>Next</button>
+        </div>}
       </div>}
 
       {tab === 'punches' && <div className="panel attendance-panel report-section">
@@ -638,6 +665,15 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
   useEffect(()=>{api.departments().then(setDepartments).catch(e=>setError(e instanceof Error?e.message:'Could not load departments'))},[])
   useEffect(()=>{if(tab==='punches')loadPunches()},[tab,punchStartDate,punchEndDate,punchSearch,punchDepartment,punchEventType,punchSource,punchStatus,punchSort])
   useEffect(()=>{if(tab==='analytics')loadAnalytics()},[tab,analyticsStart,analyticsEnd,analyticsDepartment])
+  useEffect(()=>{
+    const handleRefresh=(event:Event)=>{
+      const detail=(event as CustomEvent<{tasks:Promise<unknown>[]}>).detail
+      const task=Promise.all([loadDaily(), ...(tab==='punches'?[loadPunches()]:[]), ...(tab==='analytics'?[loadAnalytics()]:[])])
+      detail?.tasks?.push(task)
+    }
+    window.addEventListener('attendease:refresh-page',handleRefresh)
+    return ()=>window.removeEventListener('attendease:refresh-page',handleRefresh)
+  },[tab,selectedDate,punchStartDate,punchEndDate,punchSearch,punchDepartment,punchEventType,punchSource,punchTimeFrom,punchTimeTo,punchStatus,punchSort,analyticsStart,analyticsEnd,analyticsDepartment])
   useEffect(()=>{setPunchStartDate(selectedDate);setPunchEndDate(selectedDate)},[selectedDate])
 
   function openCorrection(event:PunchEvent){
@@ -902,7 +938,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
         </div>
         <div className="analytics-chart-grid">
           <section className="panel analytics-chart-panel"><div className="attendance-panel-heading"><div><h2>Daily attendance trend</h2><p>Attendance percentage and absence count by day</p></div></div>
-            {!analytics.daily.length?<p className="attendance-muted">No completed attendance days in this date range.</p>:<div className="daily-trend-list">{analytics.daily.map(day=><div className="daily-trend-row" key={day.work_date}>
+            {!analytics.daily.length?<p className="attendance-muted">No completed attendance days in this date range.</p>:<div className="daily-trend-list">{analytics.daily.slice().sort((a,b)=>b.work_date.localeCompare(a.work_date)).map(day=><div className="daily-trend-row" key={day.work_date}>
               <span>{new Date(day.work_date+'T00:00:00').toLocaleDateString(undefined,{day:'numeric',month:'short'})}</span>
               <div className="trend-track"><i style={{width:Math.max(0,Math.min(100,day.attendance_percentage))+'%'}}/></div>
               <strong>{day.attendance_percentage.toFixed(0)}%</strong><small>{day.present}/{day.scheduled} present · {day.absent} absent · {day.short_hours} short · {hhmm(Math.round(day.overtime_hours*60))} OT</small>
@@ -2152,6 +2188,15 @@ function SessionReviewPage() {
     finally{setLoading(false)}
   }
   useEffect(()=>{load()},[])
+  useEffect(()=>{
+    const handleRefresh=(event:Event)=>{
+      const detail=(event as CustomEvent<{tasks:Promise<unknown>[]}>).detail
+      const task=load()
+      detail?.tasks?.push(task)
+    }
+    window.addEventListener('attendease:refresh-page',handleRefresh)
+    return ()=>window.removeEventListener('attendease:refresh-page',handleRefresh)
+  },[])
 
   function openPending(row:PendingRow,action:'close_previous_and_start_new'|'use_pending_as_previous_out'){
     setPreviousOutAt('')
@@ -2362,6 +2407,15 @@ function AdminSettingsPage() {
   useEffect(() => {
     void load()
   }, [month])
+  useEffect(()=>{
+    const handleRefresh=(event:Event)=>{
+      const detail=(event as CustomEvent<{tasks:Promise<unknown>[]}>).detail
+      const task=Promise.all([load(), ...(section==='terminals'?[loadTerminalSessions(),loadAndroidDevices()]:[])])
+      detail?.tasks?.push(task)
+    }
+    window.addEventListener('attendease:refresh-page',handleRefresh)
+    return ()=>window.removeEventListener('attendease:refresh-page',handleRefresh)
+  },[month,section])
   useEffect(()=>{if(section==='terminals'){void loadTerminalSessions();void loadAndroidDevices()}},[section])
 
   useEffect(() => {
@@ -2898,6 +2952,15 @@ function DailyAttendanceOverview({
   }
 
   useEffect(()=>{loadOverview()},[])
+  useEffect(()=>{
+    const handleRefresh=(event:Event)=>{
+      const detail=(event as CustomEvent<{tasks:Promise<unknown>[]}>).detail
+      const task=loadOverview()
+      detail?.tasks?.push(task)
+    }
+    window.addEventListener('attendease:refresh-page',handleRefresh)
+    return ()=>window.removeEventListener('attendease:refresh-page',handleRefresh)
+  },[])
 
   const companyName=data?.company_name||sessionStorage.getItem('attendease_company_name')||'your company'
   const hour=Number(new Intl.DateTimeFormat('en-IN',{
@@ -3441,6 +3504,8 @@ function App() {
   }
   const [sessionToken,setSessionToken] = useState(sessionStorage.getItem('attendease_admin_token') || '')
   const [page, setPage] = useState<Page>('Overview')
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+  const [pageRefreshing, setPageRefreshing] = useState(false)
   const role = sessionStorage.getItem('attendease_admin_role') || 'admin'
   const [employees, setEmployees] = useState<Employee[]>([])
   const [allEmployees, setAllEmployees] = useState<Employee[]>([])
@@ -3590,23 +3655,34 @@ function App() {
   }
 
   return <div className="app-shell">
-    <aside className="sidebar">
+    <aside className={`sidebar ${mobileSidebarOpen ? 'mobile-open' : ''}`}>
       <div className="brand"><div className="brand-mark"><ScanFace size={23}/></div><div><strong>AtendEase</strong><span>Workforce management</span></div></div>
       <nav className="sidebar-nav">{navGroups.map(group => <div className="nav-group" key={group.label}>
         <div className="nav-caption">{group.label}</div>
         {group.items.map(item => {
           const Icon = item.icon
-          return <button key={item.label} onClick={() => setPage(item.label)} className={`nav-item ${page === item.label ? 'selected' : ''}`}>
+          return <button key={item.label} onClick={() => { setPage(item.label); setMobileSidebarOpen(false) }} className={`nav-item ${page === item.label ? 'selected' : ''}`}>
             <Icon size={18}/><span>{item.label}</span>{page === item.label && <i/>}
           </button>
         })}
       </div>)}</nav>
       <div className="sidebar-bottom"><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken("")}}>Sign out</button><ShieldCheck size={17}/><div><strong>Private company workspace</strong><span>Restrict access to authorized staff</span></div></div>
     </aside>
+    {mobileSidebarOpen && <button className="sidebar-mobile-scrim" aria-label="Close navigation" onClick={() => setMobileSidebarOpen(false)} />}
 
     <main className="main-content">
       <header className="topbar">
-        <div className="breadcrumb">{sessionStorage.getItem('attendease_company_name') || 'Company workspace'} <span>/</span> {page}</div>
+        <div className="topbar-leading">
+          <button className="topbar-menu-button" onClick={() => setMobileSidebarOpen(true)} aria-label="Open navigation" title="Open navigation"><Menu size={19}/></button>
+          <div className="breadcrumb">{sessionStorage.getItem('attendease_company_name') || 'Company workspace'} <span>/</span> {page}</div>
+        </div>
+        <button className={`topbar-refresh ${pageRefreshing ? 'is-refreshing' : ''}`} aria-label="Refresh current page" title="Refresh data" disabled={pageRefreshing} onClick={async () => {
+          setPageRefreshing(true)
+          const tasks: Promise<unknown>[] = []
+          window.dispatchEvent(new CustomEvent('attendease:refresh-page', { detail: { tasks } }))
+          await Promise.allSettled([refresh(), ...tasks])
+          setPageRefreshing(false)
+        }}><RefreshCw size={17}/></button>
       </header>
 
       {(error || notice) && <div className={error ? 'notice error-notice' : 'notice success-notice'}>
