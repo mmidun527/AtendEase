@@ -3667,7 +3667,13 @@ function App() {
           </button>
         })}
       </div>)}</nav>
-      <div className="sidebar-bottom"><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken("")}}>Sign out</button><ShieldCheck size={17}/><div><strong>Private company workspace</strong><span>Restrict access to authorized staff</span></div></div>
+      <div className="sidebar-bottom">
+        <div className="sidebar-security">
+          <span className="sidebar-security-icon"><ShieldCheck size={17}/></span>
+          <div><strong>Private company workspace</strong><span>Restrict access to authorized staff</span></div>
+        </div>
+        <button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken("")}}>Sign out</button>
+      </div>
     </aside>
     {mobileSidebarOpen && <button className="sidebar-mobile-scrim" aria-label="Close navigation" onClick={() => setMobileSidebarOpen(false)} />}
 
