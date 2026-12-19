@@ -2018,3 +2018,23 @@ body:has(.terminal-app-shell:fullscreen) #root,
 .monthly-punch-modal-backdrop{z-index:1100}
 .modal-backdrop{z-index:1300}
 @media(max-width:700px){.daily-attendance-meta{align-items:flex-start;flex-direction:column;gap:4px}.daily-attendance-pagination{justify-content:space-between}}
+
+
+/* Phase 38 — update mobile labels for the expanded daily attendance table */
+@media(max-width:700px){
+  .monthly-report-page .monthly-individual-table td:nth-child(1)::before{content:"Date"}
+  .monthly-report-page .monthly-individual-table td:nth-child(2)::before{content:"Day"}
+  .monthly-report-page .monthly-individual-table td:nth-child(3)::before{content:"Employee ID"}
+  .monthly-report-page .monthly-individual-table td:nth-child(4)::before{content:"Employee name"}
+  .monthly-report-page .monthly-individual-table td:nth-child(5)::before{content:"Department"}
+  .monthly-report-page .monthly-individual-table td:nth-child(6)::before{content:"Status"}
+  .monthly-report-page .monthly-individual-table td:nth-child(7)::before{content:"IN time"}
+  .monthly-report-page .monthly-individual-table td:nth-child(8)::before{content:"OUT time"}
+  .monthly-report-page .monthly-individual-table td:nth-child(9)::before{content:"Daily punch pattern"}
+  .monthly-report-page .monthly-individual-table td:nth-child(10)::before{content:"Working hours"}
+  .monthly-report-page .monthly-individual-table td:nth-child(11)::before{content:"Required hours"}
+  .monthly-report-page .monthly-individual-table td:nth-child(12)::before{content:"Extra / short"}
+  .monthly-report-page .monthly-individual-table td:nth-child(9){white-space:normal}
+  .monthly-report-page .monthly-individual-table td:nth-child(9) .report-session-pattern{justify-content:flex-end;min-width:0}
+  .monthly-report-page .monthly-individual-table td:nth-child(9) .report-session-chip{font-size:9px}
+}
