@@ -2040,3 +2040,95 @@ body:has(.terminal-app-shell:fullscreen) #root,
   .monthly-report-page .monthly-individual-table td:nth-child(9) .report-session-pattern{justify-content:flex-end;min-width:0}
   .monthly-report-page .monthly-individual-table td:nth-child(9) .report-session-chip{font-size:9px}
 }
+
+
+/* Phase 38 customer feedback — punch-log delete contrast */
+.monthly-punch-actions .secondary-btn.danger-btn{
+  background:#bc3d48!important;
+  border-color:#bc3d48!important;
+  color:#fff!important;
+}
+.monthly-punch-actions .secondary-btn.danger-btn:hover{
+  background:#9f2c38!important;
+  border-color:#9f2c38!important;
+  color:#fff!important;
+}
+
+/* Phase 38 customer feedback — clean, scrollbar-free sidebar scrolling */
+.app-shell>.sidebar .sidebar-nav{
+  scrollbar-width:none;
+  -ms-overflow-style:none;
+  overflow-y:auto;
+  overflow-x:hidden;
+}
+.app-shell>.sidebar .sidebar-nav::-webkit-scrollbar{display:none;width:0;height:0}
+.app-shell>.sidebar .sidebar-nav::-webkit-scrollbar-thumb,
+.app-shell>.sidebar .sidebar-nav::-webkit-scrollbar-track{background:transparent}
+
+/* Phase 38 customer feedback — tidy security footer and sign-out action */
+.app-shell>.sidebar .sidebar-bottom{
+  flex:0 0 auto;
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  gap:12px;
+  margin-top:auto;
+  padding:15px 7px 2px;
+  border-top:1px solid rgba(255,255,255,.13);
+}
+.app-shell>.sidebar .sidebar-security{
+  display:flex;
+  align-items:flex-start;
+  gap:10px;
+  min-width:0;
+  color:#a6bdd4;
+}
+.app-shell>.sidebar .sidebar-security-icon{
+  display:grid;
+  place-items:center;
+  flex:0 0 30px;
+  width:30px;
+  height:30px;
+  border:1px solid rgba(141,217,181,.2);
+  border-radius:9px;
+  background:rgba(141,217,181,.09);
+  color:#9be0be;
+}
+.app-shell>.sidebar .sidebar-security>div{min-width:0;flex:1}
+.app-shell>.sidebar .sidebar-security strong{
+  display:block;
+  color:#e7f0f9;
+  font-size:10px;
+  line-height:1.4;
+  font-weight:700;
+}
+.app-shell>.sidebar .sidebar-security span{
+  display:block;
+  margin-top:4px;
+  color:#9db2c7;
+  font-size:9px;
+  line-height:1.45;
+}
+.app-shell>.sidebar .sidebar-bottom .logout-btn{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  width:100%;
+  min-height:38px;
+  margin:0;
+  padding:9px 12px;
+  border:1px solid rgba(255,255,255,.18);
+  border-radius:10px;
+  background:rgba(255,255,255,.09);
+  color:#f2f7fc;
+  font-size:11px;
+  font-weight:700;
+  transition:background .15s ease,border-color .15s ease;
+}
+.app-shell>.sidebar .sidebar-bottom .logout-btn:hover{
+  background:rgba(255,255,255,.16);
+  border-color:rgba(255,255,255,.3);
+}
+@media(max-width:760px){
+  .app-shell>.sidebar .sidebar-bottom{display:flex}
+}
