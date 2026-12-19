@@ -13,23 +13,48 @@ import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCou
 import { getInstallPrompt, isPwaInstalled, pwaEvents } from './pwa'
 import { saveOfflineDirectory, readOfflineDirectory, countPendingOfflinePunches } from './offlineAttendanceStore.js'
 
-type Health = { status: string; database: string; app_version: string }
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
 
-const nav = [
-  { label: 'Overview' as Page, icon: Activity },
-  { label: 'Employees' as Page, icon: Users },
-  { label: 'Attendance' as Page, icon: Clock3 },
-  { label: 'Face terminal' as Page, icon: ScanFace },
-  { label: 'Monthly reports' as Page, icon: FileSpreadsheet },
-  { label: 'Departments' as Page, icon: Building2 },
-  { label: 'Settings' as Page, icon: Settings },
-  { label: 'Session review' as Page, icon: AlertCircle },
-
+const navGroups = [
+  { label: 'OVERVIEW', items: [
+    { label: 'Overview' as Page, icon: Activity },
+  ]},
+  { label: 'ATTENDANCE MANAGEMENT', items: [
+    { label: 'Attendance' as Page, icon: Clock3 },
+    { label: 'Session review' as Page, icon: AlertCircle },
+    { label: 'Face terminal' as Page, icon: ScanFace },
+  ]},
+  { label: 'PEOPLE MANAGEMENT', items: [
+    { label: 'Employees' as Page, icon: Users },
+    { label: 'Departments' as Page, icon: Building2 },
+  ]},
+  { label: 'REPORTING', items: [
+    { label: 'Monthly reports' as Page, icon: FileSpreadsheet },
+  ]},
+  { label: 'ADMINISTRATION', items: [
+    { label: 'Settings' as Page, icon: Settings },
+  ]},
 ]
 
+type AppDialogRequest =
+  | { kind: 'confirm'; title: string; message: string; resolve: (value: boolean) => void }
+  | { kind: 'prompt'; title: string; message: string; resolve: (value: string | null) => void }
 
+let appDialogPresenter: ((request: AppDialogRequest) => void) | null = null
 
+function appConfirm(message: string, title = 'Confirm action'): Promise<boolean> {
+  return new Promise(resolve => {
+    if (!appDialogPresenter) { resolve(false); return }
+    appDialogPresenter({ kind: 'confirm', title, message, resolve })
+  })
+}
+
+function appPrompt(message: string, title = 'Enter a reason'): Promise<string | null> {
+  return new Promise(resolve => {
+    if (!appDialogPresenter) { resolve(null); return }
+    appDialogPresenter({ kind: 'prompt', title, message, resolve })
+  })
+}
 
 function MonthlyReportsPage() {
   const now = new Date()
@@ -143,7 +168,7 @@ function MonthlyReportsPage() {
       setError('Select an employee, enter a date/time and provide a reason of at least 5 characters.')
       return
     }
-    if (!window.confirm('Create this manual punch? All monthly attendance and Excel calculations will include it.')) return
+    if (!(await appConfirm('Create this manual punch? All monthly attendance and Excel calculations will include it.')))) return
     setCreatingMonthlyPunch(true)
     setError('')
     try {
@@ -174,7 +199,7 @@ function MonthlyReportsPage() {
     if (!monthlyPunchTime || monthlyPunchReason.trim().length < 5) {
       setError('Enter a valid punch time and a correction reason of at least 5 characters.'); return
     }
-    if (!window.confirm('Save this punch correction? Monthly attendance, overtime and Excel calculations will use the corrected punch.')) return
+    if (!(await appConfirm('Save this punch correction? Monthly attendance, overtime and Excel calculations will use the corrected punch.')))) return
     setSavingMonthlyPunch(true); setError('')
     try {
       await adminApi.correctEvent(editingMonthlyPunch.id, {event_type:monthlyPunchType, occurred_at:monthlyPunchTime+':00', reason:monthlyPunchReason.trim()})
@@ -185,10 +210,10 @@ function MonthlyReportsPage() {
     finally { setSavingMonthlyPunch(false) }
   }
   async function deleteMonthlyPunch(event: MonthlyReport['punch_log'][number]) {
-    const reason = window.prompt('Enter the reason for deleting this punch (minimum 5 characters):')
+    const reason = await appPrompt('Enter the reason for deleting this punch (minimum 5 characters):', 'Delete punch')
     if (reason === null) return
     if (reason.trim().length < 5) { setError('A deletion reason of at least 5 characters is required.'); return }
-    if (!window.confirm('Delete this punch from attendance calculations? It will remain visible as VOIDED for audit purposes.')) return
+    if (!(await appConfirm('Delete this punch from attendance calculations? It will remain visible as VOIDED for audit purposes.')))) return
     setError('')
     try {
       await adminApi.deleteEvent(event.id, reason.trim())
@@ -248,11 +273,11 @@ function MonthlyReportsPage() {
     .filter(row => row.is_scheduled_workday || row.has_punch)
     .filter(row => dailyStatus === 'all' || row.status === dailyStatus)
     .filter(row => (row.employee_code + ' ' + row.full_name + ' ' + (row.department || '')).toLowerCase().includes(dailySearch.trim().toLowerCase()))
-    .sort((a, b) => a.work_date.localeCompare(b.work_date) || a.employee_code.localeCompare(b.employee_code))
+    .sort((a, b) => b.work_date.localeCompare(a.work_date) || a.employee_code.localeCompare(b.employee_code))
   const employeeDailyRows = (report?.daily || [])
     .filter(row => row.employee_id === selectedEmployee?.employee_id)
     .filter(row => row.is_scheduled_workday || row.has_punch)
-    .sort((a, b) => a.work_date.localeCompare(b.work_date))
+    .sort((a, b) => b.work_date.localeCompare(a.work_date))
   const maxDepartmentAttendance = Math.max(1, ...(report?.departments || []).map(row => row.attendance_percentage))
   const maxDailyAttendance = Math.max(1, ...(report?.daily_trend || []).map(row => row.attendance_percentage))
   const maxDailyOvertime = Math.max(1, ...(report?.daily_trend || []).map(row => row.overtime_minutes))
@@ -478,7 +503,7 @@ function MonthlyReportsPage() {
         {punchGroupEntries.map(([group, events]) => <div className="punch-employee-group" key={group}>
           <div className="punch-group-heading"><strong>{group}</strong><span>{events.length} events</span></div>
           <div className="table-wrap"><table className="attendance-table monthly-punch-table"><thead><tr><th>Date</th><th>Time</th><th>Employee ID</th><th>Employee Name</th><th>Event</th><th>Match Score (%)</th><th>Source</th><th>Record Status</th><th>Actions</th></tr></thead><tbody>
-            {events.slice().sort((a, b) => a.occurred_at.localeCompare(b.occurred_at)).map(event => <tr key={event.id}>
+            {events.slice().sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)).map(event => <tr key={event.id}>
               <td>{event.occurred_at.slice(0, 10)}</td><td>{event.occurred_at.slice(11, 19)}</td><td>{event.employee_code}</td><td>{event.full_name}</td>
               <td><span className={'punch-pill ' + event.event_type.toLowerCase()}>{event.event_type}</span></td>
               <td>{event.confidence === null ? '—' : (event.confidence * 100).toFixed(1)}</td><td>{event.source}</td><td>{event.is_voided ? 'VOIDED' : 'Valid'}</td>
@@ -625,7 +650,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
     e.preventDefault()
     if(!editingEvent)return
     if(!editEventTime||editReason.trim().length<5){setError('Enter the corrected time and a reason of at least 5 characters.');return}
-    if(!window.confirm('Save this punch correction?\n\nOriginal: '+editingEvent.occurred_at+'\nCorrected: '+editEventTime.replace('T',' ')+'\n\nThe change will be added to the audit history.'))return
+    if (!(await appConfirm('Save this punch correction?\n\nOriginal: '+editingEvent.occurred_at+'\nCorrected: '+editEventTime.replace('T',' ')+'\n\nThe change will be added to the audit history.')))) return
     setSavingCorrection(true);setError('')
     try{
       await adminApi.correctEvent(editingEvent.id,{event_type:editingEvent.event_type,occurred_at:editEventTime+':00',reason:editReason.trim()})
@@ -1733,7 +1758,7 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
   }
   return <div className="auth-screen"><form className="auth-card" onSubmit={submit}>
     <div className="brand-mark auth-mark"><ScanFace size={25}/></div>
-    <div className="eyebrow">ATTENDEASE · PHASE 16</div><h1>{registering?'Register company account':developerMode?'Developer sign in':'Sign in'}</h1>
+    <div className="eyebrow">ATENDEASE</div><h1>{registering?'Register company account':developerMode?'Developer sign in':'Sign in'}</h1>
     <p>{registering?'Create an account for your company. The first account must be Admin.':developerMode?'Authorized developer access.':'Sign in with your company account.'}</p>
     {registering&&<><label>Company name<input value={company} onChange={e=>setCompany(e.target.value)} required/></label><label>Role<select value={role} onChange={e=>setRole(e.target.value as 'admin'|'terminal')}><option value="admin">Admin</option><option value="terminal" disabled>Terminal (create from company Settings)</option></select></label></>}
     <label>Username<input autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} required/></label>
@@ -1815,14 +1840,14 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   async function renewPlatformTerminals(){
     const companyId=terminalCompanyFilter?Number(terminalCompanyFilter):undefined
     const scope=companyId?'the selected company':'all active companies'
-    if(!window.confirm('Renew all non-revoked terminal sessions in '+scope+' for 30 days?'))return
+    if (!(await appConfirm('Renew all non-revoked terminal sessions in '+scope+' for 30 days?')))) return
     setTerminalRenewingAll(true);setError('');setNotice('')
     try{const result=await developerApi.renewAllTerminalSessions(companyId);setNotice(result.message);await loadTerminalRows()}
     catch(e){setError(e instanceof Error?e.message:'Could not renew terminal sessions')}
     finally{setTerminalRenewingAll(false)}
   }
   async function revokePlatformTerminal(sessionId:string){
-    if(!window.confirm('Revoke this terminal session immediately? Its device will need to sign in again.'))return
+    if (!(await appConfirm('Revoke this terminal session immediately? Its device will need to sign in again.')))) return
     setTerminalRenewingId(sessionId);setError('');setNotice('')
     try{const result=await developerApi.revokeTerminalSession(sessionId);setNotice(result.message);await loadTerminalRows()}
     catch(e){setError(e instanceof Error?e.message:'Could not revoke terminal session')}
@@ -1966,10 +1991,10 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
     catch(e){setError(e instanceof Error?e.message:'Could not update plan')}
   }
   return <div className="dev-shell">
-    <aside className="dev-sidebar"><div className="dev-brand">AttendEase<small>Legacy developer tools</small></div>{tabs.map(t=><button key={t} className={`dev-nav ${tab===t?'active':''}`} onClick={()=>setTab(t)}>{t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
+    <aside className="dev-sidebar"><div className="dev-brand">AtendEase<small>Legacy developer tools</small></div>{tabs.map(t=><button key={t} className={`dev-nav ${tab===t?'active':''}`} onClick={()=>setTab(t)}>{t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
     <main className="dev-main">
       <header className="dev-top"><span>Platform administration / {tab}</span><button className="secondary-btn" onClick={loadAll} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
-      <div className="dev-title"><div className="eyebrow">ATTENDEASE PLATFORM OPERATIONS</div><h1>Developer console</h1><p>Manage company accounts, subscription plans, platform activity and developer testing.</p></div>
+      <div className="dev-title"><div className="eyebrow">ATENDEASE PLATFORM OPERATIONS</div><h1>Developer console</h1><p>Manage company accounts, subscription plans, platform activity and developer testing.</p></div>
       {error&&<div className="dev-alert">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
       {tab==='Overview'&&<><div className="dev-kpis">
         {[{label:'Companies',value:data?.company_count},{label:'Active companies',value:data?.active_company_count},{label:'Suspended',value:data?.suspended_company_count},{label:'Accounts',value:data?.account_count},{label:'Employees',value:data?.employee_count},{label:'Active employees',value:data?.active_employee_count},{label:'Punch events',value:data?.punch_event_count},{label:'Enrollment storage',value:bytes(data?.storage_bytes||0)}].map(x=><div className="dev-kpi" key={x.label}><span>{x.label}</span><strong>{x.value??'—'}</strong></div>)}
@@ -2050,7 +2075,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
         <p className="dev-muted">Security: renewal is restricted to non-revoked sessions for active terminal accounts in active companies. All renewal actions are recorded in the developer audit log. For a revoked session, sign in on the terminal device again.</p>
       </div>}
       {tab==='System'&&<div className="dev-grid"><div className="dev-panel"><h2>Service health</h2>{[['API',system?.api],['Database',system?.database],['Version',system?.app_version],['Database engine',system?.database_dialect],['Python',system?.python_version],['Private storage path',system?.private_storage_path_exists?'Available':'Missing'],['YuNet model',system?.face_models?.yunet?'Available':'Missing'],['SFace model',system?.face_models?.sface?'Available':'Missing']].map(([k,v])=><div className="system-line" key={String(k)}><span>{k}</span><strong>{v??'—'}</strong></div>)}</div><div className="dev-panel"><h2>Disk usage</h2><p className="dev-muted">Filesystem metrics for private data volume or app directory.</p><strong>{system?.disk?.free_bytes?bytes(system.disk.free_bytes)+' free':'—'}</strong><div className="dev-pre">{system?.disk?JSON.stringify(system.disk,null,2):'No disk data available'}</div></div></div>}
-      <div className="dev-footer">AttendEase · Developer console · Phase 16</div>
+      <div className="dev-footer">AtendEase · Developer console</div>
     </main>
     {companyDialog&&<Modal title={companyDialog.kind==='rename'?'Rename company':'Set subscription expiry'} subtitle={companyDialog.company.company_name} onClose={()=>!savingCompany&&setCompanyDialog(null)}>
       <form className="dialog-form" onSubmit={saveCompanyDialog}>
@@ -2215,7 +2240,7 @@ function SessionReviewPage() {
         {!staleWithoutPending.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading stale sessions…':'No unreviewed stale sessions.'}</td></tr>}
       </tbody></table></div>
     </div>
-    <p className="attendance-disclaimer">Phase 16 approvals never guess an OUT time. Every decision requires a reason and is written to the company audit trail.</p>
+    <p className="attendance-disclaimer">Every decision requires a reason and is written to the company audit trail.</p>
 
     {pendingDialog&&<Modal
       title={pendingDialog.action==='close_previous_and_start_new'?'Close previous session and start new day':'Use captured scan as previous OUT'}
@@ -2300,10 +2325,10 @@ function AdminSettingsPage() {
     { id: 'activity' as SettingsSection, label: 'Activity history', description: 'Administrator audit log', icon: History },
   ]
 
-  function changeSection(next: SettingsSection) {
+  async function changeSection(next: SettingsSection) {
     if (next === section) return
     if (hasUnsavedChanges) {
-      if (!window.confirm('You have unsaved attendance changes. Discard them and continue?')) return
+      if (!(await appConfirm('You have unsaved attendance changes. Discard them and continue?')))) return
       if (savedRules) {
         setRules({ ...savedRules })
         setRuleNotice('Unsaved attendance changes were discarded.')
@@ -2430,7 +2455,7 @@ function AdminSettingsPage() {
   }
 
   async function resetAndroidDeviceBinding(deviceId:number, username:string){
-    if(!window.confirm('Reset the Android device binding for '+username+'? The next successful Android login can register a device again.'))return
+    if (!(await appConfirm('Reset the Android device binding for '+username+'? The next successful Android login can register a device again.')))) return
     setUpdatingAndroidDeviceId(deviceId);setError('');setNotice('')
     try{const result=await adminApi.resetAndroidTerminalBinding(deviceId);setNotice(result.message);await loadAndroidDevices()}
     catch(e){setError(e instanceof Error?e.message:'Could not reset Android device binding')}
@@ -2438,7 +2463,7 @@ function AdminSettingsPage() {
   }
 
   async function revokeAndroidDevice(deviceId:number, username:string){
-    if(!window.confirm('Revoke this Android device for '+username+'? Its device-bound access will be disabled.'))return
+    if (!(await appConfirm('Revoke this Android device for '+username+'? Its device-bound access will be disabled.')))) return
     setUpdatingAndroidDeviceId(deviceId);setError('');setNotice('')
     try{const result=await adminApi.revokeAndroidTerminalDevice(deviceId);setNotice(result.message);await loadAndroidDevices()}
     catch(e){setError(e instanceof Error?e.message:'Could not revoke Android device')}
@@ -2456,7 +2481,7 @@ function AdminSettingsPage() {
   }
 
   async function renewAllTerminalSessions(){
-    if(!window.confirm('Renew every non-revoked terminal session in this company for another 30 days?'))return
+    if (!(await appConfirm('Renew every non-revoked terminal session in this company for another 30 days?')))) return
     setRenewingAllTerminals(true);setError('');setNotice('')
     try{
       const result=await adminApi.renewAllTerminalSessions()
@@ -2467,7 +2492,7 @@ function AdminSettingsPage() {
   }
 
   async function revokeTerminalSession(sessionId:string){
-    if(!window.confirm('Revoke this terminal session immediately? The device will need to sign in again.'))return
+    if (!(await appConfirm('Revoke this terminal session immediately? The device will need to sign in again.')))) return
     setRenewingTerminalId(sessionId);setError('');setNotice('')
     try{const result=await adminApi.revokeTerminalSession(sessionId);setNotice(result.message);await loadTerminalSessions()}
     catch(e){setError(e instanceof Error?e.message:'Could not revoke terminal session')}
@@ -2515,7 +2540,7 @@ function AdminSettingsPage() {
   return <section className="page-stack settings-page">
     <header className="page-heading settings-page-heading">
       <div>
-        <div className="eyebrow">ADMINISTRATION · PHASE 24</div>
+        <div className="eyebrow">ADMINISTRATION</div>
         <h1>Settings</h1>
         <p>Manage your company workspace, attendance rules, calendar and administrator access.</p>
       </div>
@@ -2822,7 +2847,7 @@ function TestingPage({employees,developerCompanyId}:{employees:Employee[];develo
   async function remove(id:number){const row=rows.find(x=>x.id===id);if(row)setDeleteCandidate(row)}
   async function confirmRemove(){if(!deleteCandidate)return;try{await (developerCompanyId?developerApi.deleteTestingPunch(developerCompanyId,deleteCandidate.id):adminApi.deleteTestingPunch(deleteCandidate.id));setDeleteCandidate(null);setNotice('Testing punch deleted.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not delete test punch')}}
   return <section>
-    <div className="page-heading"><div><div className="eyebrow">{developerCompanyId?'DEVELOPER TOOL · SELECTED COMPANY':'TEMPORARY ADMIN TOOL'}</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div><span className="phase-pill">Phase 16</span></div>
+    <div className="page-heading"><div><div className="eyebrow">{developerCompanyId?'DEVELOPER TOOL · SELECTED COMPANY':'TEMPORARY ADMIN TOOL'}</div><h1>Testing</h1><p>Create controlled attendance events to verify shift rules and Excel reports. Test punches are labelled separately from camera punches.</p></div></div>
     {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
     <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Create test punch</h2><p>Select any employee, date, time and event type. This does not require face recognition.</p></div></div>
       <form className="calendar-form" onSubmit={create}>
@@ -2911,7 +2936,6 @@ function DailyAttendanceOverview({
     {label:'Present today',value:data?.snapshot.present_today,note:'Employees with valid attendance',icon:Users,tone:'blue'},
     {label:'Currently inside',value:data?.snapshot.currently_inside,note:'Open attendance sessions',icon:Clock3,tone:'green'},
     {label:'Absent today',value:data?.snapshot.absent_today,note:'Scheduled employees not yet present',icon:AlertCircle,tone:'amber'},
-    {label:'Active employees',value:data?.snapshot.active_employees,note:'Active employee records',icon:Building2,tone:'violet'},
   ]
 
   const requiredItems=[
@@ -3419,7 +3443,6 @@ function App() {
   const [page, setPage] = useState<Page>('Overview')
   const role = sessionStorage.getItem('attendease_admin_role') || 'admin'
   const visibleNav = role === 'terminal' ? nav.filter(x=>x.label==='Face terminal') : nav.filter(x=>x.label!=='Testing')
-  const [health, setHealth] = useState<Health | null>(null)
   const [employees, setEmployees] = useState<Employee[]>([])
   const [allEmployees, setAllEmployees] = useState<Employee[]>([])
   const [departments, setDepartments] = useState<Department[]>([])
@@ -3471,10 +3494,6 @@ function App() {
     }
   }
 
-  useEffect(() => {
-    fetch('/api/health').then(r => r.json()).then(setHealth).catch(() => setHealth(null))
-  }, [])
-
   useEffect(() => { if(sessionToken && role === 'admin') refresh() }, [employeeDepartmentFilter, employeeStatusFilter, employeeFaceFilter, search, sessionToken, role])
 
   useEffect(() => {
@@ -3489,7 +3508,7 @@ function App() {
   }, [selectedEmployee?.id])
 
   if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
-  if (role === 'developer') return <DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} />
+  if (role === 'developer') return <><DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} /><AppDialogHost /></>
   if (sessionStorage.getItem('attendease_force_password_reset') === 'true') return <PasswordChangeRequired onComplete={()=>{sessionStorage.clear();setSessionToken('')}} />
   if (role === 'terminal') return <div className="app-shell terminal-app-shell"><main className="main-content"><FaceTerminal autoFullscreen onLogout={()=>{for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id','attendease_force_password_reset']){sessionStorage.removeItem(key);localStorage.removeItem(key)}setSessionToken('')}} /></main></div>
 
@@ -3573,24 +3592,22 @@ function App() {
 
   return <div className="app-shell">
     <aside className="sidebar">
-      <div className="brand"><div className="brand-mark"><ScanFace size={23}/></div><div><strong>AttendEase</strong><span>Workforce management</span></div></div>
-      <div className="nav-caption">WORKSPACE</div>
-      <nav>{visibleNav.map(item => {
-        const Icon = item.icon
-        return <button key={item.label} onClick={() => setPage(item.label)} className={`nav-item ${page === item.label ? 'selected' : ''}`}>
-          <Icon size={18}/><span>{item.label}</span>{page === item.label && <i/>}
-        </button>
-      })}</nav>
+      <div className="brand"><div className="brand-mark"><ScanFace size={23}/></div><div><strong>AtendEase</strong><span>Workforce management</span></div></div>
+      <nav className="sidebar-nav">{navGroups.map(group => <div className="nav-group" key={group.label}>
+        <div className="nav-caption">{group.label}</div>
+        {group.items.map(item => {
+          const Icon = item.icon
+          return <button key={item.label} onClick={() => setPage(item.label)} className={`nav-item ${page === item.label ? 'selected' : ''}`}>
+            <Icon size={18}/><span>{item.label}</span>{page === item.label && <i/>}
+          </button>
+        })}
+      </div>)}</nav>
       <div className="sidebar-bottom"><button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken("")}}>Sign out</button><ShieldCheck size={17}/><div><strong>Private company workspace</strong><span>Restrict access to authorized staff</span></div></div>
     </aside>
 
     <main className="main-content">
       <header className="topbar">
         <div className="breadcrumb">{sessionStorage.getItem('attendease_company_name') || 'Company workspace'} <span>/</span> {page}</div>
-        {page !== 'Overview' && <div className={`connection ${health?.status === 'ok' ? 'online' : 'offline'}`}>
-          {health?.status === 'ok' ? <Wifi size={15}/> : <WifiOff size={15}/>}
-          {health?.status === 'ok' ? 'API connected' : 'API disconnected'}
-        </div>}
       </header>
 
       {(error || notice) && <div className={error ? 'notice error-notice' : 'notice success-notice'}>
@@ -3624,9 +3641,7 @@ function App() {
           </div>
 
           <div className="employee-stat-grid">
-            <EmployeeStat label="Total employees" value={employeeStats?.total_employees} note="All employee records"/>
             <EmployeeStat label="Active employees" value={employeeStats?.active_employees} note="Eligible for attendance"/>
-            <EmployeeStat label="Inactive employees" value={employeeStats?.inactive_employees} note="Historical records retained"/>
             <EmployeeStat label="Face enrollment complete" value={employeeStats?.face_enrolled_employees} note="Recognition template exists" tone="success"/>
             <EmployeeStat label="Needs face enrollment" value={employeeStats?.employees_requiring_face_enrollment} note="Active employees not ready" tone="warning"/>
           </div>
@@ -3704,7 +3719,7 @@ function App() {
       {page === 'Session review' && <SessionReviewPage />}
       {page === 'Testing' && role === 'developer' && <TestingPage employees={[]} />}
 
-      <footer>AttendEase · Employee Attendance Management · Phase 16</footer>
+      <footer>AtendEase · Employee Attendance Management</footer>
     </main>
 
         {employeeImportModal && <EmployeeImportModal onClose={()=>setEmployeeImportModal(false)} onComplete={async()=>{await refresh();setNotice('Employee import completed.')}}/>}
@@ -3727,6 +3742,7 @@ function App() {
       <p className="dialog-copy">{confirmEmployee.is_active?'The employee will no longer be eligible for automatic attendance recognition. Existing attendance history will be retained.':'The employee will be allowed to use the attendance terminal again.'}</p>
       <div className="form-actions"><button className="secondary-btn" onClick={()=>setConfirmEmployee(null)}>Cancel</button><button className="primary-btn" onClick={confirmToggleActive}>{confirmEmployee.is_active?'Deactivate employee':'Reactivate employee'}</button></div>
     </Modal>}
+    <AppDialogHost />
   </div>
 }
 
@@ -3892,6 +3908,49 @@ function DepartmentModal({loading,onClose,onSave}:{loading:boolean;onClose:()=>v
     </form>
   </Modal>
 }
+function AppDialogHost() {
+  const [request, setRequest] = useState<AppDialogRequest | null>(null)
+  const [value, setValue] = useState('')
+
+  useEffect(() => {
+    appDialogPresenter = next => {
+      setValue('')
+      setRequest(next)
+    }
+    return () => { appDialogPresenter = null }
+  }, [])
+
+  function cancel() {
+    if (!request) return
+    if (request.kind === 'confirm') request.resolve(false)
+    else request.resolve(null)
+    setRequest(null)
+  }
+
+  function accept() {
+    if (!request) return
+    if (request.kind === 'confirm') request.resolve(true)
+    else request.resolve(value.trim())
+    setRequest(null)
+  }
+
+  if (!request) return null
+  return <Modal
+    title={request.title}
+    subtitle={request.kind === 'confirm' ? 'Please review this action before continuing.' : 'Enter the required information to continue.'}
+    onClose={cancel}
+  >
+    <p className="dialog-copy">{request.message}</p>
+    {request.kind === 'prompt' && <label>Reason<input autoFocus value={value} onChange={event => setValue(event.target.value)} placeholder="Enter a reason" /></label>}
+    <div className="form-actions">
+      <button type="button" className="secondary-btn" onClick={cancel}>Cancel</button>
+      <button type="button" className="primary-btn" onClick={accept} disabled={request.kind === 'prompt' && value.trim().length < 5}>
+        {request.kind === 'confirm' ? 'Confirm' : 'Continue'}
+      </button>
+    </div>
+  </Modal>
+}
+
 function Modal({title,subtitle,children,onClose}:{title:string;subtitle:string;children:ReactNode;onClose:()=>void}) {
   return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}><div className="modal"><div className="modal-heading"><div><h2>{title}</h2><p>{subtitle}</p></div><button className="icon-btn" onClick={onClose}><X size={18}/></button></div>{children}</div></div>
 }
