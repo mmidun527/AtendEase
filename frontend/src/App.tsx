@@ -292,6 +292,7 @@ function MonthlyReportsPage() {
     .sort((a, b) => b.work_date.localeCompare(a.work_date) || a.employee_code.localeCompare(b.employee_code))
   const dailyPageCount = Math.max(1, Math.ceil(dailyRows.length / dailyPageSize))
   const pagedDailyRows = dailyRows.slice((dailyPage - 1) * dailyPageSize, dailyPage * dailyPageSize)
+  useEffect(() => { setDailyPage(1) }, [month, departmentFilter, employeeFilter, dailyStatus, dailySearch])
   const employeeDailyRows = (report?.daily || [])
     .filter(row => row.employee_id === selectedEmployee?.employee_id)
     .filter(row => row.is_scheduled_workday || row.has_punch)
