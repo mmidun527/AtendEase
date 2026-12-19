@@ -3442,7 +3442,6 @@ function App() {
   const [sessionToken,setSessionToken] = useState(sessionStorage.getItem('attendease_admin_token') || '')
   const [page, setPage] = useState<Page>('Overview')
   const role = sessionStorage.getItem('attendease_admin_role') || 'admin'
-  const visibleNav = role === 'terminal' ? nav.filter(x=>x.label==='Face terminal') : nav.filter(x=>x.label!=='Testing')
   const [employees, setEmployees] = useState<Employee[]>([])
   const [allEmployees, setAllEmployees] = useState<Employee[]>([])
   const [departments, setDepartments] = useState<Department[]>([])
