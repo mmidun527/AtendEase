@@ -1973,3 +1973,70 @@ body:has(.terminal-app-shell:fullscreen) #root,
 .nav-item{cursor:pointer}
 .nav-item:hover{background:#1a3651;color:#fff}
 .nav-item:focus-visible{outline:2px solid #8dd9b5;outline-offset:2px}
+
+
+/* Phase 38 — fixed desktop navigation and mobile drawer */
+.app-shell{align-items:stretch}
+.app-shell>.sidebar{position:sticky;top:0;align-self:flex-start;height:100vh;height:100dvh;overflow:hidden;z-index:40}
+.app-shell>.sidebar .sidebar-nav{flex:1;overflow-y:auto;overscroll-behavior:contain}
+.app-shell>.main-content{min-width:0}
+.topbar-leading{display:flex;align-items:center;gap:12px;min-width:0}
+.topbar-menu-button{display:none;align-items:center;justify-content:center;width:38px;height:38px;border:1px solid var(--ae-line);border-radius:10px;background:var(--ae-surface);color:var(--ae-ink);cursor:pointer}
+.topbar-refresh{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;flex:0 0 38px;border:1px solid var(--ae-line);border-radius:10px;background:var(--ae-surface);color:var(--ae-muted);cursor:pointer}
+.topbar-refresh:hover{color:var(--ae-ink);background:#f4f8fc}
+.topbar-refresh:disabled{opacity:.65;cursor:wait}
+.topbar-refresh.is-refreshing svg{animation:attendease-refresh-spin .8s linear infinite}
+@keyframes attendease-refresh-spin{to{transform:rotate(360deg)}}
+.sidebar-mobile-scrim{display:none}
+@media(max-width:760px){
+  .app-shell>.sidebar,
+  .app-shell:has(.monthly-report-page)>.sidebar{position:fixed;left:0;top:0;bottom:0;width:min(290px,84vw);min-width:0;flex:0 0 auto;height:100dvh;padding:20px 14px;transform:translateX(-105%);transition:transform .22s ease;box-shadow:16px 0 40px rgba(8,24,43,.22);z-index:1001}
+  .app-shell:has(.monthly-report-page)>.main-content{width:100%;flex:1 1 auto;max-width:none;margin:0}
+  .app-shell>.sidebar.mobile-open{transform:translateX(0)}
+  .app-shell>.sidebar .brand{padding:2px 10px 24px}
+  .app-shell>.sidebar .brand>div:last-child{display:block}
+  .app-shell>.sidebar .nav-caption{display:block}
+  .app-shell>.sidebar .nav-item{justify-content:flex-start;padding:12px}
+  .app-shell>.sidebar .nav-item span{display:inline}
+  .app-shell>.sidebar .nav-item i{display:block}
+  .app-shell>.sidebar .sidebar-bottom{display:flex}
+  .sidebar-mobile-scrim{display:block;position:fixed;inset:0;background:rgba(8,20,35,.42);border:0;padding:0;z-index:1000}
+  .topbar-menu-button{display:inline-flex;flex:0 0 38px}
+  .main-content{width:100%;max-width:none;padding-left:14px;padding-right:14px}
+  .topbar{gap:10px}
+  .breadcrumb{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+}
+@media(prefers-reduced-motion:reduce){.app-shell>.sidebar{transition:none}.topbar-refresh.is-refreshing svg{animation:none}}
+
+/* Phase 38 — monthly attendance readability */
+.daily-attendance-meta{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--ae-muted);font-size:11px}
+.daily-attendance-pagination{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin-top:14px}
+.daily-attendance-pagination>span{font-size:11px;color:var(--ae-muted);font-variant-numeric:tabular-nums}
+.monthly-individual-table{min-width:1320px}
+.monthly-individual-table td:nth-child(9){white-space:normal;min-width:190px}
+.report-session-pattern{display:flex;flex-wrap:wrap;gap:5px;min-width:150px}
+.report-session-chip{display:inline-flex;align-items:center;padding:4px 7px;border-radius:7px;background:#e6f0ff;border:1px solid #c9dcfb;color:#244f86;font-size:10px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.report-session-empty{color:#8291a3}
+.monthly-punch-modal-backdrop{z-index:1100}
+.modal-backdrop{z-index:1300}
+@media(max-width:700px){.daily-attendance-meta{align-items:flex-start;flex-direction:column;gap:4px}.daily-attendance-pagination{justify-content:space-between}}
+
+
+/* Phase 38 — update mobile labels for the expanded daily attendance table */
+@media(max-width:700px){
+  .monthly-report-page .monthly-individual-table td:nth-child(1)::before{content:"Date"}
+  .monthly-report-page .monthly-individual-table td:nth-child(2)::before{content:"Day"}
+  .monthly-report-page .monthly-individual-table td:nth-child(3)::before{content:"Employee ID"}
+  .monthly-report-page .monthly-individual-table td:nth-child(4)::before{content:"Employee name"}
+  .monthly-report-page .monthly-individual-table td:nth-child(5)::before{content:"Department"}
+  .monthly-report-page .monthly-individual-table td:nth-child(6)::before{content:"Status"}
+  .monthly-report-page .monthly-individual-table td:nth-child(7)::before{content:"IN time"}
+  .monthly-report-page .monthly-individual-table td:nth-child(8)::before{content:"OUT time"}
+  .monthly-report-page .monthly-individual-table td:nth-child(9)::before{content:"Daily punch pattern"}
+  .monthly-report-page .monthly-individual-table td:nth-child(10)::before{content:"Working hours"}
+  .monthly-report-page .monthly-individual-table td:nth-child(11)::before{content:"Required hours"}
+  .monthly-report-page .monthly-individual-table td:nth-child(12)::before{content:"Extra / short"}
+  .monthly-report-page .monthly-individual-table td:nth-child(9){white-space:normal}
+  .monthly-report-page .monthly-individual-table td:nth-child(9) .report-session-pattern{justify-content:flex-end;min-width:0}
+  .monthly-report-page .monthly-individual-table td:nth-child(9) .report-session-chip{font-size:9px}
+}
