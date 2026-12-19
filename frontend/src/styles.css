@@ -1989,7 +1989,9 @@ body:has(.terminal-app-shell:fullscreen) #root,
 @keyframes attendease-refresh-spin{to{transform:rotate(360deg)}}
 .sidebar-mobile-scrim{display:none}
 @media(max-width:760px){
-  .app-shell>.sidebar{position:fixed;left:0;top:0;bottom:0;width:min(290px,84vw);height:100dvh;padding:20px 14px;transform:translateX(-105%);transition:transform .22s ease;box-shadow:16px 0 40px rgba(8,24,43,.22);z-index:1001}
+  .app-shell>.sidebar,
+  .app-shell:has(.monthly-report-page)>.sidebar{position:fixed;left:0;top:0;bottom:0;width:min(290px,84vw);min-width:0;flex:0 0 auto;height:100dvh;padding:20px 14px;transform:translateX(-105%);transition:transform .22s ease;box-shadow:16px 0 40px rgba(8,24,43,.22);z-index:1001}
+  .app-shell:has(.monthly-report-page)>.main-content{width:100%;flex:1 1 auto;max-width:none;margin:0}
   .app-shell>.sidebar.mobile-open{transform:translateX(0)}
   .app-shell>.sidebar .brand{padding:2px 10px 24px}
   .app-shell>.sidebar .brand>div:last-child{display:block}
