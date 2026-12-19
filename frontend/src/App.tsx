@@ -367,7 +367,6 @@ function MonthlyReportsPage() {
       <button className="secondary-btn" onClick={() => { setDepartmentFilter('all'); setEmployeeFilter('all'); setDailyStatus('all'); setDailySearch('') }}>
         Reset filters
       </button>
-      <button className="secondary-btn" onClick={() => void load()} disabled={loading}><RefreshCw size={14} /> Refresh</button>
     </div>
 
     {(error || notice || directoryError) && <div className={error || directoryError ? 'inline-error' : 'report-notice'}>{error || directoryError || notice}</div>}
@@ -741,7 +740,6 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
       <div className="attendance-heading-actions">
         {tab==='daily'&&<><button className="secondary-btn" onClick={()=>downloadAttendance('daily','csv')}><Download size={14}/> CSV</button><button className="secondary-btn" onClick={()=>downloadAttendance('daily','xlsx')}><FileSpreadsheet size={14}/> Excel</button></>}
         {tab==='punches'&&<><button className="secondary-btn" onClick={()=>downloadAttendance('punches','csv')}><Download size={14}/> CSV</button><button className="secondary-btn" onClick={()=>downloadAttendance('punches','xlsx')}><FileSpreadsheet size={14}/> Excel</button></>}
-        <button className="secondary-btn" onClick={()=>tab==='daily'?loadDaily():tab==='punches'?loadPunches():loadAnalytics()} disabled={loading||punchLoading||analyticsLoading}><RefreshCw size={14}/> Refresh</button>
       </div>
     </div>
     {error&&<div className="inline-error">{error}</div>}
@@ -2253,7 +2251,7 @@ function SessionReviewPage() {
 
   const staleWithoutPending=staleRows.filter(row=>!pendingRows.some(p=>p.session_id===row.id))
   return <section className="page-stack session-review-page">
-    <div className="page-heading"><div><div className="eyebrow">ATTENDANCE EXCEPTIONS</div><h1>Pending punch review</h1><p>Approve late punches using the actual recorded scan time. Choose how the captured time should be applied to the attendance sessions.</p></div><button className="secondary-btn" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button></div>
+    
     {error&&<div className="notice error-notice"><AlertCircle size={16}/><span>{error}</span></div>}
     {notice&&<div className="notice success-notice"><CheckCircle2 size={16}/><span>{notice}</span></div>}
     <div className="stats-grid">
@@ -2787,7 +2785,7 @@ function AdminSettingsPage() {
             </section>
           </div>
           <section className="settings-card settings-calendar-list">
-            <div className="settings-card-heading"><span className="settings-card-heading-icon"><CalendarDays size={17} /></span><div><h3>Calendar entries</h3><p>Special dates recorded for the selected month.</p></div><button type="button" className="secondary-btn" onClick={() => void load()} disabled={loading}><RefreshCw size={14} /> Refresh</button></div>
+            <div className="settings-card-heading"><span className="settings-card-heading-icon"><CalendarDays size={17} /></span><div><h3>Calendar entries</h3><p>Special dates recorded for the selected month.</p></div></div>
             <div className="table-wrap"><table className="attendance-table settings-calendar-table"><thead><tr><th>Date</th><th>Description</th><th>Day type</th><th>Added by</th><th></th></tr></thead><tbody>
               {calendarEntries.map(entry => <tr key={entry.id}><td><strong>{entry.calendar_date}</strong></td><td>{entry.title}</td><td><span className={'settings-calendar-pill ' + entry.day_type}>{calendarTypeLabel(entry.day_type)}</span></td><td>{entry.created_by}</td><td><button type="button" className="text-action danger" onClick={() => removeDay(entry.id)} disabled={removingCalendar}>Remove</button></td></tr>)}
               {!calendarEntries.length && <tr><td colSpan={5} className="empty-cell">{loading ? 'Loading calendar entries…' : 'No special dates recorded for this month.'}</td></tr>}
@@ -2817,7 +2815,7 @@ function AdminSettingsPage() {
         {section === 'terminals' && <>
           <div className="settings-section-heading">
             <div><span className="settings-kicker">DEVICE ACCESS</span><h2>Terminal session management</h2><p>Renew saved terminal access centrally. Renewing a session does not change its password or delete attendance data.</p></div>
-            <button type="button" className="secondary-btn" onClick={()=>void loadTerminalSessions()} disabled={terminalSessionsLoading}><RefreshCw size={14}/>{terminalSessionsLoading?'Refreshing…':'Refresh'}</button>
+            
           </div>
           <section className="settings-card settings-activity-card">
             <div className="settings-card-heading"><span className="settings-card-heading-icon"><ShieldCheck size={17}/></span><div><h3>Registered Android devices</h3><p>Manage physical Android installations registered to company Terminal accounts. Separate from browser terminal sessions.</p></div><span className="settings-event-count">{androidDevices.length} devices</span></div>
@@ -2836,7 +2834,7 @@ function AdminSettingsPage() {
               {!androidDevices.length&&<tr><td colSpan={6} className="empty-cell">{androidDevicesLoading?'Loading registered Android devices…':'No Android devices are registered yet.'}</td></tr>}
             </tbody></table></div>
             <div className="settings-info-note"><ShieldCheck size={15}/><span>Reset binding removes the existing registration so the next successful login can register a replacement. Revoke disables the registered device. Actions are restricted to this company.</span></div>
-            <div className="settings-account-actions"><span>Refresh registered Android device records.</span><button type="button" className="secondary-btn" onClick={()=>void loadAndroidDevices()} disabled={androidDevicesLoading}><RefreshCw size={14}/>{androidDevicesLoading?'Refreshing…':'Refresh devices'}</button></div>
+            
           </section>
 
           <section className="settings-card settings-activity-card">
@@ -2853,7 +2851,7 @@ function AdminSettingsPage() {
         {section === 'activity' && <>
           <div className="settings-section-heading">
             <div><span className="settings-kicker">SECURITY & REVIEW</span><h2>Administrator activity</h2><p>Review recent changes made in this company workspace.</p></div>
-            <button type="button" className="secondary-btn" onClick={() => void load()} disabled={loading}><RefreshCw size={14} /> {loading ? 'Refreshing…' : 'Refresh history'}</button>
+            
           </div>
           <section className="settings-card settings-activity-card">
             <div className="settings-card-heading"><span className="settings-card-heading-icon"><History size={17} /></span><div><h3>Recent audit entries</h3><p>Recorded administrator actions, affected records and reasons where provided.</p></div><span className="settings-event-count">{audit.length} records</span></div>
@@ -3022,7 +3020,6 @@ function DailyAttendanceOverview({
 
     <div className="overview-section-heading">
       <div><h2>Quick actions</h2><p>Common tasks for your workspace</p></div>
-      <button className="overview-refresh" onClick={loadOverview} disabled={loading}><RefreshCw size={15}/> Refresh</button>
     </div>
     <div className="overview-quick-actions">
       {quickActions.map(item=>{
