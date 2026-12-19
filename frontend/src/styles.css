@@ -1964,3 +1964,12 @@ body:has(.terminal-app-shell:fullscreen) #root,
   .session-review-page .stale-review-table td::before{flex-basis:35%;max-width:35%}
   .session-review-page .review-actions button{font-size:8px;padding:8px 6px}
 }
+
+
+/* Phase 37: clearer grouped administrator navigation */
+.sidebar-nav{display:flex;flex-direction:column;gap:14px;min-height:0;overflow-y:auto;padding-right:2px}
+.nav-group{display:flex;flex-direction:column;gap:2px}
+.nav-group .nav-caption{padding-bottom:7px}
+.nav-item{cursor:pointer}
+.nav-item:hover{background:#1a3651;color:#fff}
+.nav-item:focus-visible{outline:2px solid #8dd9b5;outline-offset:2px}
