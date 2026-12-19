@@ -168,7 +168,7 @@ function MonthlyReportsPage() {
       setError('Select an employee, enter a date/time and provide a reason of at least 5 characters.')
       return
     }
-    if (!(await appConfirm('Create this manual punch? All monthly attendance and Excel calculations will include it.')))) return
+    if (!(await appConfirm('Create this manual punch? All monthly attendance and Excel calculations will include it.'))) return
     setCreatingMonthlyPunch(true)
     setError('')
     try {
@@ -199,7 +199,7 @@ function MonthlyReportsPage() {
     if (!monthlyPunchTime || monthlyPunchReason.trim().length < 5) {
       setError('Enter a valid punch time and a correction reason of at least 5 characters.'); return
     }
-    if (!(await appConfirm('Save this punch correction? Monthly attendance, overtime and Excel calculations will use the corrected punch.')))) return
+    if (!(await appConfirm('Save this punch correction? Monthly attendance, overtime and Excel calculations will use the corrected punch.'))) return
     setSavingMonthlyPunch(true); setError('')
     try {
       await adminApi.correctEvent(editingMonthlyPunch.id, {event_type:monthlyPunchType, occurred_at:monthlyPunchTime+':00', reason:monthlyPunchReason.trim()})
@@ -213,7 +213,7 @@ function MonthlyReportsPage() {
     const reason = await appPrompt('Enter the reason for deleting this punch (minimum 5 characters):', 'Delete punch')
     if (reason === null) return
     if (reason.trim().length < 5) { setError('A deletion reason of at least 5 characters is required.'); return }
-    if (!(await appConfirm('Delete this punch from attendance calculations? It will remain visible as VOIDED for audit purposes.')))) return
+    if (!(await appConfirm('Delete this punch from attendance calculations? It will remain visible as VOIDED for audit purposes.'))) return
     setError('')
     try {
       await adminApi.deleteEvent(event.id, reason.trim())
@@ -650,7 +650,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
     e.preventDefault()
     if(!editingEvent)return
     if(!editEventTime||editReason.trim().length<5){setError('Enter the corrected time and a reason of at least 5 characters.');return}
-    if (!(await appConfirm('Save this punch correction?\n\nOriginal: '+editingEvent.occurred_at+'\nCorrected: '+editEventTime.replace('T',' ')+'\n\nThe change will be added to the audit history.')))) return
+    if (!(await appConfirm('Save this punch correction?\n\nOriginal: '+editingEvent.occurred_at+'\nCorrected: '+editEventTime.replace('T',' ')+'\n\nThe change will be added to the audit history.'))) return
     setSavingCorrection(true);setError('')
     try{
       await adminApi.correctEvent(editingEvent.id,{event_type:editingEvent.event_type,occurred_at:editEventTime+':00',reason:editReason.trim()})
@@ -1840,14 +1840,14 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   async function renewPlatformTerminals(){
     const companyId=terminalCompanyFilter?Number(terminalCompanyFilter):undefined
     const scope=companyId?'the selected company':'all active companies'
-    if (!(await appConfirm('Renew all non-revoked terminal sessions in '+scope+' for 30 days?')))) return
+    if (!(await appConfirm('Renew all non-revoked terminal sessions in '+scope+' for 30 days?'))) return
     setTerminalRenewingAll(true);setError('');setNotice('')
     try{const result=await developerApi.renewAllTerminalSessions(companyId);setNotice(result.message);await loadTerminalRows()}
     catch(e){setError(e instanceof Error?e.message:'Could not renew terminal sessions')}
     finally{setTerminalRenewingAll(false)}
   }
   async function revokePlatformTerminal(sessionId:string){
-    if (!(await appConfirm('Revoke this terminal session immediately? Its device will need to sign in again.')))) return
+    if (!(await appConfirm('Revoke this terminal session immediately? Its device will need to sign in again.'))) return
     setTerminalRenewingId(sessionId);setError('');setNotice('')
     try{const result=await developerApi.revokeTerminalSession(sessionId);setNotice(result.message);await loadTerminalRows()}
     catch(e){setError(e instanceof Error?e.message:'Could not revoke terminal session')}
@@ -2328,7 +2328,7 @@ function AdminSettingsPage() {
   async function changeSection(next: SettingsSection) {
     if (next === section) return
     if (hasUnsavedChanges) {
-      if (!(await appConfirm('You have unsaved attendance changes. Discard them and continue?')))) return
+      if (!(await appConfirm('You have unsaved attendance changes. Discard them and continue?'))) return
       if (savedRules) {
         setRules({ ...savedRules })
         setRuleNotice('Unsaved attendance changes were discarded.')
@@ -2455,7 +2455,7 @@ function AdminSettingsPage() {
   }
 
   async function resetAndroidDeviceBinding(deviceId:number, username:string){
-    if (!(await appConfirm('Reset the Android device binding for '+username+'? The next successful Android login can register a device again.')))) return
+    if (!(await appConfirm('Reset the Android device binding for '+username+'? The next successful Android login can register a device again.'))) return
     setUpdatingAndroidDeviceId(deviceId);setError('');setNotice('')
     try{const result=await adminApi.resetAndroidTerminalBinding(deviceId);setNotice(result.message);await loadAndroidDevices()}
     catch(e){setError(e instanceof Error?e.message:'Could not reset Android device binding')}
@@ -2463,7 +2463,7 @@ function AdminSettingsPage() {
   }
 
   async function revokeAndroidDevice(deviceId:number, username:string){
-    if (!(await appConfirm('Revoke this Android device for '+username+'? Its device-bound access will be disabled.')))) return
+    if (!(await appConfirm('Revoke this Android device for '+username+'? Its device-bound access will be disabled.'))) return
     setUpdatingAndroidDeviceId(deviceId);setError('');setNotice('')
     try{const result=await adminApi.revokeAndroidTerminalDevice(deviceId);setNotice(result.message);await loadAndroidDevices()}
     catch(e){setError(e instanceof Error?e.message:'Could not revoke Android device')}
@@ -2481,7 +2481,7 @@ function AdminSettingsPage() {
   }
 
   async function renewAllTerminalSessions(){
-    if (!(await appConfirm('Renew every non-revoked terminal session in this company for another 30 days?')))) return
+    if (!(await appConfirm('Renew every non-revoked terminal session in this company for another 30 days?'))) return
     setRenewingAllTerminals(true);setError('');setNotice('')
     try{
       const result=await adminApi.renewAllTerminalSessions()
@@ -2492,7 +2492,7 @@ function AdminSettingsPage() {
   }
 
   async function revokeTerminalSession(sessionId:string){
-    if (!(await appConfirm('Revoke this terminal session immediately? The device will need to sign in again.')))) return
+    if (!(await appConfirm('Revoke this terminal session immediately? The device will need to sign in again.'))) return
     setRenewingTerminalId(sessionId);setError('');setNotice('')
     try{const result=await adminApi.revokeTerminalSession(sessionId);setNotice(result.message);await loadTerminalSessions()}
     catch(e){setError(e instanceof Error?e.message:'Could not revoke terminal session')}
