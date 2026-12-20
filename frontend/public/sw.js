@@ -12,6 +12,7 @@ const APP_SHELL = [
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-maskable-512.png',
+  '/brand/fingerprint-a.svg',
 ]
 
 self.addEventListener('install', event => {
@@ -73,7 +74,7 @@ self.addEventListener('fetch', event => {
   }
 
   // Manifest and generated home-screen icons are pre-cached as install assets.
-  if (['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png', '/offline.html'].includes(url.pathname)) {
+  if (['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png', '/brand/fingerprint-a.svg', '/offline.html'].includes(url.pathname)) {
     event.respondWith(
       caches.match(request).then(cached => cached || fetch(request))
     )

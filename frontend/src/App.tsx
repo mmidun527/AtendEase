@@ -1622,7 +1622,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
   return <section ref={terminalRootRef} className={fullscreenMode?'terminal-page terminal-fullscreen-mode':'terminal-page'}>
     <header className="terminal-header">
       <div className="terminal-brand">
-        <div className="terminal-brand-mark"><ScanFace size={25}/></div>
+        <div className="terminal-brand-mark"><img src="/brand/fingerprint-a.svg" alt="AtendEase" /></div>
         <div><strong>AtendEase</strong><span>FACE ATTENDANCE TERMINAL</span></div>
       </div>
       <div className="terminal-header-actions">
@@ -1792,7 +1792,7 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
     finally {setBusy(false)}
   }
   return <div className="auth-screen"><form className="auth-card" onSubmit={submit}>
-    <div className="brand-mark auth-mark"><ScanFace size={25}/></div>
+    <div className="brand-mark auth-mark"><img src="/brand/fingerprint-a.svg" alt="AtendEase" /></div>
     <div className="eyebrow">ATENDEASE</div><h1>{registering?'Register company account':developerMode?'Developer sign in':'Sign in'}</h1>
     <p>{registering?'Create an account for your company. The first account must be Admin.':developerMode?'Authorized developer access.':'Sign in with your company account.'}</p>
     {registering&&<><label>Company name<input value={company} onChange={e=>setCompany(e.target.value)} required/></label><label>Role<select value={role} onChange={e=>setRole(e.target.value as 'admin'|'terminal')}><option value="admin">Admin</option><option value="terminal" disabled>Terminal (create from company Settings)</option></select></label></>}
@@ -2026,7 +2026,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
     catch(e){setError(e instanceof Error?e.message:'Could not update plan')}
   }
   return <div className="dev-shell">
-    <aside className="dev-sidebar"><div className="dev-brand">AtendEase<small>Legacy developer tools</small></div>{tabs.map(t=><button key={t} className={`dev-nav ${tab===t?'active':''}`} onClick={()=>setTab(t)}>{t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
+    <aside className="dev-sidebar"><div className="dev-brand"><img src="/brand/fingerprint-a.svg" alt="" />AtendEase<small>Legacy developer tools</small></div>{tabs.map(t=><button key={t} className={`dev-nav ${tab===t?'active':''}`} onClick={()=>setTab(t)}>{t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
     <main className="dev-main">
       <header className="dev-top"><span>Platform administration / {tab}</span><button className="secondary-btn" onClick={loadAll} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
       <div className="dev-title"><div className="eyebrow">ATENDEASE PLATFORM OPERATIONS</div><h1>Developer console</h1><p>Manage company accounts, subscription plans, platform activity and developer testing.</p></div>
@@ -3654,7 +3654,7 @@ function App() {
 
   return <div className="app-shell">
     <aside className={`sidebar ${mobileSidebarOpen ? 'mobile-open' : ''}`}>
-      <div className="brand"><div className="brand-mark"><ScanFace size={23}/></div><div><strong>AtendEase</strong><span>Workforce management</span></div></div>
+      <div className="brand"><div className="brand-mark"><img src="/brand/fingerprint-a.svg" alt="" /></div><div><strong>AtendEase</strong><span>Workforce management</span></div></div>
       <nav className="sidebar-nav">{navGroups.map(group => <div className="nav-group" key={group.label}>
         <div className="nav-caption">{group.label}</div>
         {group.items.map(item => {
