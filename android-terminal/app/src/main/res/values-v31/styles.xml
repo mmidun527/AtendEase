@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.AtendEaseTerminal.Splash" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+    <style name="Theme.AtendEaseTerminal" parent="Theme.MaterialComponents.DayNight.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#2563EB</item>
         <item name="android:windowLightStatusBar">true</item>
@@ -10,6 +10,5 @@
         <item name="android:windowSplashScreenBackground">#F8FAFC</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_attendease_logo</item>
         <item name="android:windowSplashScreenIconBackgroundColor">#F8FAFC</item>
-        <item name="android:postSplashScreenTheme">@style/Theme.AtendEaseTerminal</item>
     </style>
 </resources>
