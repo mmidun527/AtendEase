@@ -9,7 +9,7 @@
         android:label="AtendEase Terminal"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:theme="@style/Theme.AtendEaseTerminal.Splash"
+        android:theme="@style/Theme.AtendEaseTerminal"
         android:usesCleartextTraffic="false">
         <provider
             android:name="androidx.core.content.FileProvider"
