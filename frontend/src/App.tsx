@@ -2297,7 +2297,7 @@ function SessionReviewPage() {
             <button className="secondary-btn" onClick={()=>openPending(row,'use_pending_as_previous_out')}>Use captured time as previous OUT</button>
           </div></td>
         </tr>)}
-        {!pendingRows.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading pending punches…':'No new punches are waiting for approval.'}</td></tr>}
+        {!pendingRows.length&&!offlineRows.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading pending punches…':'No new punches are waiting for approval.'}</td></tr>}
         {offlineRows.map(row=><tr key={'offline-'+row.id}>
           <td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td>
           <td>{row.session_started_at||'—'}</td>
@@ -2308,7 +2308,7 @@ function SessionReviewPage() {
             <button className="secondary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'use_pending_as_previous_out'});setOfflineReason('');setOfflinePreviousOutAt('')}}>Use captured time as previous OUT</button>
           </div></td>
         </tr>)}
-      </tbody></table></div>}
+      </tbody></table></div>
     </div>
     <div className="panel attendance-panel">
       <div className="panel-heading"><div><h2>Stale sessions without a pending scan</h2><p>These sessions crossed the review threshold but do not yet have a new captured punch to classify.</p></div><span className="event-count">{staleWithoutPending.length} sessions</span></div>
