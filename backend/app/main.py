@@ -1473,7 +1473,7 @@ def attendance_status(employee_id: int, db: Session = Depends(get_db), user=Depe
         "employee_id": employee.id, "employee_code": employee.employee_code,
         "full_name": employee.full_name, "last_event": last.event_type if last else None,
         "last_event_at": last.occurred_at.isoformat(sep=" ", timespec="minutes") if last else None,
-        "next_punch": "OUT" if current_session and current_session.status == "open" else ("REVIEW" if current_session and current_session.status == "stale_pending_review" else "IN"),
+        "next_punch": "OUT" if current_session and current_session.status in {"open", "stale_pending_review"} else "IN",
         "session_status": current_session.status if current_session else "none",
         "session_age_hours": session_age_hours(current_session, timestamp) if current_session else None,
     }
