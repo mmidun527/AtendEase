@@ -2180,6 +2180,7 @@ function SessionReviewPage() {
   const [offlineDialog,setOfflineDialog]=useState<{row:OfflineReviewRow;action:'close_previous_and_start_new'|'use_pending_as_previous_out'}|null>(null)
   const [offlineReason,setOfflineReason]=useState('')
   const [offlinePreviousOutAt,setOfflinePreviousOutAt]=useState('')
+  const [offlineError,setOfflineError]=useState('')
 
   async function load(){
     setLoading(true);setError('')
@@ -2232,21 +2233,22 @@ function SessionReviewPage() {
   async function submitOfflineReview(e:FormEvent){
     e.preventDefault()
     if(!offlineDialog)return
-    if(offlineReason.trim().length<5){setError('Enter an approval reason of at least 5 characters.');return}
-    if(offlineDialog.action==='close_previous_and_start_new'&&!offlinePreviousOutAt){setError('Enter the actual previous session OUT time.');return}
-    setSaving(true);setError('')
+    if(offlineReason.trim().length<5){setOfflineError('Enter an approval reason of at least 5 characters.');return}
+    if(offlineDialog.action==='close_previous_and_start_new'&&!offlinePreviousOutAt){setOfflineError('Enter the actual previous session OUT time.');return}
+    if(offlineDialog.action==='close_previous_and_start_new'&&offlineDialog.row.captured_at&&offlinePreviousOutAt>=offlineDialog.row.captured_at.replace(' ','T').slice(0,16)){setOfflineError('The missing OUT must be earlier than the Android scan captured at '+offlineDialog.row.captured_at+'. Please choose an earlier date and time.');return}
+    setSaving(true);setOfflineError('');setError('')
     try{
       await adminApi.resolveOfflinePunchReview(offlineDialog.row.id,{
         action:offlineDialog.action,
         previous_out_at:offlineDialog.action==='close_previous_and_start_new'?offlinePreviousOutAt+':00':undefined,
         reason:offlineReason.trim(),
       })
-      setOfflineDialog(null);setOfflineReason('');setOfflinePreviousOutAt('')
+      setOfflineDialog(null);setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')
       setNotice(offlineDialog.action==='close_previous_and_start_new'
         ? 'Previous session closed. Android captured punch has been recorded as the next IN.'
         : 'Android captured punch has been recorded as the previous session OUT.')
       await load()
-    }catch(e){setError(e instanceof Error?e.message:'Could not resolve Android punch review')}
+    }catch(e){setOfflineError(e instanceof Error?e.message:'Could not resolve Android punch review')}
     finally{setSaving(false)}
   }
 
@@ -2304,8 +2306,8 @@ function SessionReviewPage() {
           <td><strong>{row.event_type} · {row.captured_at||'Timestamp unavailable'}</strong><small>Android terminal · Recognition: {(row.confidence*100).toFixed(1)}%</small></td>
           <td><span className="attendance-status absent">{row.session_age_hours!==null?row.session_age_hours.toFixed(1)+' hours':'—'}</span></td>
           <td><div className="review-actions">
-            <button className="primary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'close_previous_and_start_new'});setOfflineReason('');setOfflinePreviousOutAt('')}}>Enter missed OUT + start new day</button>
-            <button className="secondary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'use_pending_as_previous_out'});setOfflineReason('');setOfflinePreviousOutAt('')}}>Use captured time as previous OUT</button>
+            <button className="primary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'close_previous_and_start_new'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Enter missed OUT + start new day</button>
+            <button className="secondary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'use_pending_as_previous_out'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Use captured time as previous OUT</button>
           </div></td>
         </tr>)}
       </tbody></table></div>
@@ -2329,6 +2331,7 @@ function SessionReviewPage() {
       onClose={()=>!saving&&setOfflineDialog(null)}
     >
       <form className="dialog-form" onSubmit={submitOfflineReview}>
+        {offlineError&&<div className="notice error-notice"><AlertCircle size={16}/><span>{offlineError}</span></div>}
         <div className="dialog-info"><span>Original Android scan</span><strong>{offlineDialog.row.event_type} · {offlineDialog.row.captured_at}</strong></div>
         {offlineDialog.action==='close_previous_and_start_new'
           ? <label>Actual missing OUT date and time<input type="datetime-local" required value={offlinePreviousOutAt} onChange={e=>setOfflinePreviousOutAt(e.target.value)}/><small>The captured Android scan will automatically become the next day's IN at its original timestamp.</small></label>
