@@ -3269,7 +3269,7 @@ def list_pending_attendance_punches(db: Session = Depends(get_db), user=Depends(
 
 @app.get("/api/admin/attendance/offline-punch-reviews")
 def list_offline_punch_reviews(db: Session = Depends(get_db), user=Depends(require_admin)):
-    """List native-terminal events held for administrator review."""
+    """List native-terminal review events with the same session context as browser pending punches."""
     rows = db.query(models.OfflinePunchReceipt, models.Employee).join(
         models.Employee, models.Employee.id == models.OfflinePunchReceipt.employee_id
     ).filter(
@@ -3277,10 +3277,16 @@ def list_offline_punch_reviews(db: Session = Depends(get_db), user=Depends(requi
         models.OfflinePunchReceipt.status == "pending_review",
         models.Employee.company_id == user.company_id,
         models.Employee.is_active.is_(True),
-    ).order_by(models.OfflinePunchReceipt.received_at.asc()).all()
-    return {
-        "count": len(rows),
-        "offline_punches": [{
+    ).order_by(models.OfflinePunchReceipt.captured_at.asc()).all()
+    now = now_ist_naive()
+    offline_punches = []
+    for receipt, employee in rows:
+        session = db.query(models.AttendanceSession).filter(
+            models.AttendanceSession.company_id == user.company_id,
+            models.AttendanceSession.employee_id == employee.id,
+            models.AttendanceSession.status.in_(["open", "stale_pending_review"]),
+        ).order_by(models.AttendanceSession.started_at.desc()).first()
+        offline_punches.append({
             "id": receipt.id,
             "employee_id": employee.id,
             "employee_code": employee.employee_code,
@@ -3290,8 +3296,10 @@ def list_offline_punch_reviews(db: Session = Depends(get_db), user=Depends(requi
             "confidence": receipt.confidence,
             "reason": receipt.reason,
             "received_at": receipt.received_at.isoformat(sep=" "),
-        } for receipt, employee in rows],
-    }
+            "session_started_at": session.started_at.isoformat(sep=" ", timespec="seconds") if session else None,
+            "session_age_hours": round((now - session.started_at).total_seconds() / 3600, 2) if session else None,
+        })
+    return {"count": len(offline_punches), "offline_punches": offline_punches}
 
 
 @app.post("/api/admin/attendance/offline-punch-reviews/{receipt_id}/resolve")
