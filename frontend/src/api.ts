@@ -868,6 +868,19 @@ export const adminApi = {
     }[];
   }>('/api/admin/attendance/pending-punches'),
 
+  offlinePunchReviews: () => request<{
+    count:number; offline_punches:{
+      id:number;employee_id:number;employee_code:string;full_name:string;
+      event_type:'IN'|'OUT';captured_at:string|null;confidence:number;reason:string|null;received_at:string;
+    }[];
+  }>('/api/admin/attendance/offline-punch-reviews'),
+
+  resolveOfflinePunchReview: (id:number,payload:{reason:string}) => request<{
+    message:string;receipt_id:number;punch_event_id:number;
+  }>(`/api/admin/attendance/offline-punch-reviews/${id}/resolve`,{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),
+  }),
+
   resolvePendingPunch: (id:number,payload:{
     action:'close_previous_and_start_new'|'use_pending_as_previous_out';
     previous_out_at?:string;reason:string;

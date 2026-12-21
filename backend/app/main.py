@@ -3267,6 +3267,102 @@ def list_pending_attendance_punches(db: Session = Depends(get_db), user=Depends(
     }
 
 
+@app.get("/api/admin/attendance/offline-punch-reviews")
+def list_offline_punch_reviews(db: Session = Depends(get_db), user=Depends(require_admin)):
+    """List native-terminal events held for administrator review."""
+    rows = db.query(models.OfflinePunchReceipt, models.Employee).join(
+        models.Employee, models.Employee.id == models.OfflinePunchReceipt.employee_id
+    ).filter(
+        models.OfflinePunchReceipt.company_id == user.company_id,
+        models.OfflinePunchReceipt.status == "pending_review",
+        models.Employee.company_id == user.company_id,
+        models.Employee.is_active.is_(True),
+    ).order_by(models.OfflinePunchReceipt.received_at.asc()).all()
+    return {
+        "count": len(rows),
+        "offline_punches": [{
+            "id": receipt.id,
+            "employee_id": employee.id,
+            "employee_code": employee.employee_code,
+            "full_name": employee.full_name,
+            "event_type": receipt.event_type,
+            "captured_at": receipt.captured_at.isoformat(sep=" ") if receipt.captured_at else None,
+            "confidence": receipt.confidence,
+            "reason": receipt.reason,
+            "received_at": receipt.received_at.isoformat(sep=" "),
+        } for receipt, employee in rows],
+    }
+
+
+@app.post("/api/admin/attendance/offline-punch-reviews/{receipt_id}/resolve")
+def resolve_offline_punch_review(
+    receipt_id: int,
+    payload: dict,
+    db: Session = Depends(get_db),
+    user=Depends(require_admin),
+):
+    """Approve a native OUT captured against an existing stale session."""
+    receipt = db.query(models.OfflinePunchReceipt).filter(
+        models.OfflinePunchReceipt.id == receipt_id,
+        models.OfflinePunchReceipt.company_id == user.company_id,
+    ).with_for_update().first()
+    if receipt is None or receipt.status != "pending_review":
+        raise HTTPException(status_code=404, detail="Offline punch review was not found or was already resolved.")
+    if receipt.event_type != "OUT" or receipt.captured_at is None:
+        raise HTTPException(status_code=409, detail="This offline event cannot be approved as a captured OUT. Use the attendance correction workflow.")
+    reason = str(payload.get("reason") or "").strip()
+    if len(reason) < 5:
+        raise HTTPException(status_code=422, detail="A meaningful approval reason of at least 5 characters is required.")
+
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == receipt.employee_id,
+        models.Employee.company_id == user.company_id,
+        models.Employee.is_active.is_(True),
+    ).with_for_update().first()
+    if employee is None:
+        raise HTTPException(status_code=404, detail="Active employee not found.")
+    session = db.query(models.AttendanceSession).filter(
+        models.AttendanceSession.company_id == user.company_id,
+        models.AttendanceSession.employee_id == employee.id,
+        models.AttendanceSession.status.in_(["open", "stale_pending_review"]),
+    ).with_for_update().first()
+    if session is None:
+        raise HTTPException(status_code=409, detail="No open attendance session is available for this offline OUT.")
+    if receipt.captured_at < session.started_at or receipt.captured_at > now_ist_naive():
+        raise HTTPException(status_code=422, detail="Captured OUT time is outside the valid session range.")
+
+    out_event = models.PunchEvent(
+        company_id=user.company_id,
+        employee_id=employee.id,
+        event_type="OUT",
+        occurred_at=receipt.captured_at,
+        source="android_offline_face_admin_approved",
+        confidence=receipt.confidence,
+    )
+    db.add(out_event)
+    db.flush()
+    session.out_event_id = out_event.id
+    session.ended_at = receipt.captured_at
+    session.status = "closed"
+    session.resolved_by = user.username
+    session.resolved_at = now_ist_naive()
+    session.resolution_reason = reason
+    session.updated_at = now_ist_naive()
+    receipt.status = "accepted"
+    receipt.punch_event_id = out_event.id
+    receipt.reason = reason
+    _audit(
+        db, user.username, "attendance.offline_punch_approved", "offline_punch_receipt",
+        str(receipt.id), reason,
+        {"employee_id": employee.id, "event_type": "OUT",
+         "captured_at": receipt.captured_at.isoformat(sep=" "),
+         "punch_event_id": out_event.id, "device_id": receipt.device_id},
+    )
+    db.commit()
+    refresh_daily_record(db, employee, attendance_work_date(db, receipt.captured_at))
+    return {"message": "Offline OUT approved and attendance session closed.", "receipt_id": receipt.id, "punch_event_id": out_event.id}
+
+
 @app.post("/api/admin/attendance/pending-punches/{pending_punch_id}/resolve")
 def resolve_pending_attendance_punch(
     pending_punch_id: int, payload: PendingPunchResolutionPayload,

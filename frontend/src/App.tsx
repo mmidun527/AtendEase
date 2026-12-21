@@ -2161,7 +2161,9 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
 function SessionReviewPage() {
   type PendingRow = Awaited<ReturnType<typeof adminApi.pendingPunches>>['pending_punches'][number]
   type StaleRow = Awaited<ReturnType<typeof adminApi.staleSessions>>['sessions'][number]
+  type OfflineReviewRow = Awaited<ReturnType<typeof adminApi.offlinePunchReviews>>['offline_punches'][number]
   const [pendingRows,setPendingRows]=useState<PendingRow[]>([])
+  const [offlineRows,setOfflineRows]=useState<OfflineReviewRow[]>([])
   const [staleRows,setStaleRows]=useState<StaleRow[]>([])
   const [threshold,setThreshold]=useState(20)
   const [loading,setLoading]=useState(false)
@@ -2175,12 +2177,15 @@ function SessionReviewPage() {
   const [staleOutAt,setStaleOutAt]=useState('')
   const [staleReason,setStaleReason]=useState('')
   const [confirmVoid,setConfirmVoid]=useState(false)
+  const [offlineDialog,setOfflineDialog]=useState<OfflineReviewRow|null>(null)
+  const [offlineReason,setOfflineReason]=useState('')
 
   async function load(){
     setLoading(true);setError('')
     try{
-      const [pending,stale]=await Promise.all([adminApi.pendingPunches(),adminApi.staleSessions()])
+      const [pending,stale,offline]=await Promise.all([adminApi.pendingPunches(),adminApi.staleSessions(),adminApi.offlinePunchReviews()])
       setPendingRows(pending.pending_punches)
+      setOfflineRows(offline.offline_punches)
       setStaleRows(stale.sessions)
       setThreshold(stale.threshold_hours)
     }catch(e){setError(e instanceof Error?e.message:'Could not load attendance review')}
@@ -2223,6 +2228,20 @@ function SessionReviewPage() {
     finally{setSaving(false)}
   }
 
+  async function submitOfflineReview(e:FormEvent){
+    e.preventDefault()
+    if(!offlineDialog)return
+    if(offlineReason.trim().length<5){setError('Enter an approval reason of at least 5 characters.');return}
+    setSaving(true);setError('')
+    try{
+      await adminApi.resolveOfflinePunchReview(offlineDialog.id,{reason:offlineReason.trim()})
+      setOfflineDialog(null);setOfflineReason('')
+      setNotice('Android terminal OUT approved and attendance session closed.')
+      await load()
+    }catch(e){setError(e instanceof Error?e.message:'Could not approve Android offline punch')}
+    finally{setSaving(false)}
+  }
+
   function openStale(row:StaleRow,action:'record_out'|'void_in'){
     setStaleOutAt('')
     setStaleReason('')
@@ -2255,11 +2274,11 @@ function SessionReviewPage() {
     {error&&<div className="notice error-notice"><AlertCircle size={16}/><span>{error}</span></div>}
     {notice&&<div className="notice success-notice"><CheckCircle2 size={16}/><span>{notice}</span></div>}
     <div className="stats-grid">
-      <Stat icon={<AlertCircle size={20}/>} label="Pending punch approvals" value={String(pendingRows.length)} note="New scans waiting for Admin" tone="amber"/>
+      <Stat icon={<AlertCircle size={20}/>} label="Pending punch approvals" value={String(pendingRows.length+offlineRows.length)} note="Browser and Android scans waiting for Admin" tone="amber"/>
       <Stat icon={<Clock3 size={20}/>} label="Stale sessions" value={String(staleRows.length)} note={`Review threshold: ${threshold} hours`} tone="violet"/>
     </div>
     <div className="panel attendance-panel">
-      <div className="panel-heading"><div><h2>New punches awaiting approval</h2><p>Each captured scan stores its original timestamp. It is not added to attendance totals until you approve it.</p></div><span className="event-count">{pendingRows.length} pending</span></div>
+      <div className="panel-heading"><div><h2>New punches awaiting approval</h2><p>Browser and Android terminal scans requiring administrator review. Captured timestamps are preserved until approval.</p></div><span className="event-count">{pendingRows.length+offlineRows.length} pending</span></div>
       <div className="table-wrap"><table className="attendance-table review-table pending-review-table"><thead><tr><th>Employee</th><th>Original IN</th><th>Scan captured at</th><th>Open session age</th><th>Actions</th></tr></thead><tbody>
         {pendingRows.map(row=><tr key={row.id}>
           <td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td>
@@ -2272,6 +2291,18 @@ function SessionReviewPage() {
         </tr>)}
         {!pendingRows.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading pending punches…':'No new punches are waiting for approval.'}</td></tr>}
       </tbody></table></div>
+      {offlineRows.length>0&&<div className="table-wrap" style={{marginTop:16}}><table className="attendance-table review-table pending-review-table"><thead><tr><th>Employee</th><th>Source</th><th>Captured punch</th><th>Recognition</th><th>Review reason</th><th>Actions</th></tr></thead><tbody>
+        {offlineRows.map(row=><tr key={'offline-'+row.id}>
+          <td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td>
+          <td><span className="attendance-status">Android terminal</span></td>
+          <td><strong>{row.event_type} · {row.captured_at||'Timestamp unavailable'}</strong></td>
+          <td>{(row.confidence*100).toFixed(1)}%</td>
+          <td>{row.reason||'Administrator review required'}</td>
+          <td>{row.event_type==='OUT'&&row.captured_at
+            ? <button className="primary-btn" onClick={()=>{setOfflineDialog(row);setOfflineReason('')}}>Approve captured OUT</button>
+            : <span>Manual review required</span>}</td>
+        </tr>)}
+      </tbody></table></div>}
     </div>
     <div className="panel attendance-panel">
       <div className="panel-heading"><div><h2>Stale sessions without a pending scan</h2><p>These sessions crossed the review threshold but do not yet have a new captured punch to classify.</p></div><span className="event-count">{staleWithoutPending.length} sessions</span></div>
@@ -2285,6 +2316,19 @@ function SessionReviewPage() {
       </tbody></table></div>
     </div>
     <p className="attendance-disclaimer">Every decision requires a reason and is written to the company audit trail.</p>
+
+    {offlineDialog&&<Modal
+      title="Approve Android terminal OUT"
+      subtitle={offlineDialog.full_name+' · '+offlineDialog.employee_code}
+      onClose={()=>!saving&&setOfflineDialog(null)}
+    >
+      <form className="dialog-form" onSubmit={submitOfflineReview}>
+        <div className="dialog-info"><span>Captured by Android terminal</span><strong>{offlineDialog.captured_at}</strong></div>
+        <div className="notice warning-notice"><Clock3 size={16}/><span>Approval records this captured timestamp as the employee's OUT and closes the existing open session. It will then be included in attendance calculations.</span></div>
+        <label>Approval reason<textarea rows={3} minLength={5} required value={offlineReason} onChange={e=>setOfflineReason(e.target.value)} placeholder="Confirm why this Android punch is being approved."/></label>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setOfflineDialog(null)} disabled={saving}>Cancel</button><button className="primary-btn" disabled={saving}>{saving?'Approving…':'Approve captured OUT'}</button></div>
+      </form>
+    </Modal>}
 
     {pendingDialog&&<Modal
       title={pendingDialog.action==='close_previous_and_start_new'?'Close previous session and start new day':'Use captured scan as previous OUT'}
