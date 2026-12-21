@@ -2181,6 +2181,8 @@ function SessionReviewPage() {
   const [offlineReason,setOfflineReason]=useState('')
   const [offlinePreviousOutAt,setOfflinePreviousOutAt]=useState('')
   const [offlineError,setOfflineError]=useState('')
+  const [reviewSearch,setReviewSearch]=useState('')
+  const [reviewFilter,setReviewFilter]=useState<'all'|'pending'|'stale'>('all')
 
   async function load(){
     setLoading(true);setError('')
@@ -2279,51 +2281,54 @@ function SessionReviewPage() {
   }
 
   const staleWithoutPending=staleRows.filter(row=>!pendingRows.some(p=>p.session_id===row.id))
-  return <section className="page-stack session-review-page">
-    
+  const matchesReviewSearch=(name:string,code:string)=>!reviewSearch.trim()||(name+' '+code).toLowerCase().includes(reviewSearch.trim().toLowerCase())
+  const visiblePending=pendingRows.filter(row=>matchesReviewSearch(row.full_name,row.employee_code))
+  const visibleOffline=offlineRows.filter(row=>matchesReviewSearch(row.full_name,row.employee_code))
+  const visibleStale=staleWithoutPending.filter(row=>matchesReviewSearch(row.full_name,row.employee_code))
+  const pendingCount=pendingRows.length+offlineRows.length
+  return <section className="page-stack session-review-page session-review-v2">
+    <div className="session-review-hero">
+      <div><div className="eyebrow">ATTENDANCE CONTROL CENTRE</div><h1>Session review</h1><p>Investigate attendance exceptions, review captured scans and correct incomplete sessions.</p></div>
+      <button className="secondary-btn" onClick={()=>void load()} disabled={loading}><RefreshCw size={15}/> {loading?'Refreshing…':'Refresh records'}</button>
+    </div>
     {error&&<div className="notice error-notice"><AlertCircle size={16}/><span>{error}</span></div>}
     {notice&&<div className="notice success-notice"><CheckCircle2 size={16}/><span>{notice}</span></div>}
-    <div className="stats-grid">
-      <Stat icon={<AlertCircle size={20}/>} label="Pending punch approvals" value={String(pendingRows.length+offlineRows.length)} note="Browser and Android scans waiting for Admin" tone="amber"/>
-      <Stat icon={<Clock3 size={20}/>} label="Stale sessions" value={String(staleRows.length)} note={`Review threshold: ${threshold} hours`} tone="violet"/>
+    <div className="session-review-metrics">
+      <div className="session-review-metric"><span className="metric-icon amber"><AlertCircle size={19}/></span><div><span>Pending approvals</span><strong>{pendingCount}</strong><small>Browser and Android scans</small></div></div>
+      <div className="session-review-metric"><span className="metric-icon violet"><Clock3 size={19}/></span><div><span>Stale sessions</span><strong>{staleRows.length}</strong><small>Threshold: {threshold} hours</small></div></div>
+      <div className="session-review-metric"><span className="metric-icon blue"><History size={19}/></span><div><span>Needs attention</span><strong>{pendingCount+staleWithoutPending.length}</strong><small>Open review items</small></div></div>
     </div>
-    <div className="panel attendance-panel">
-      <div className="panel-heading"><div><h2>New punches awaiting approval</h2><p>Browser and Android terminal scans requiring administrator review. Captured timestamps are preserved until approval.</p></div><span className="event-count">{pendingRows.length+offlineRows.length} pending</span></div>
-      <div className="table-wrap"><table className="attendance-table review-table pending-review-table"><thead><tr><th>Employee</th><th>Original IN</th><th>Scan captured at</th><th>Open session age</th><th>Actions</th></tr></thead><tbody>
-        {pendingRows.map(row=><tr key={row.id}>
-          <td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td>
-          <td>{row.session_started_at}</td><td><strong>{row.captured_at}</strong><small>Recognition: {(row.confidence*100).toFixed(1)}%</small></td>
-          <td><span className="attendance-status absent">{row.session_age_hours.toFixed(1)} hours</span></td>
-          <td><div className="review-actions">
-            <button className="primary-btn" onClick={()=>openPending(row,'close_previous_and_start_new')}>Enter missed OUT + start new day</button>
-            <button className="secondary-btn" onClick={()=>openPending(row,'use_pending_as_previous_out')}>Use captured time as previous OUT</button>
-          </div></td>
-        </tr>)}
-        {!pendingRows.length&&!offlineRows.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading pending punches…':'No new punches are waiting for approval.'}</td></tr>}
-        {offlineRows.map(row=><tr key={'offline-'+row.id}>
-          <td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td>
-          <td>{row.session_started_at||'—'}</td>
-          <td><strong>{row.event_type} · {row.captured_at||'Timestamp unavailable'}</strong><small>Android terminal · Recognition: {(row.confidence*100).toFixed(1)}%{row.additional_pending_count>0?` · ${row.additional_pending_count} later scan(s) queued; review in order`:``}</small></td>
-          <td><span className="attendance-status absent">{row.session_age_hours!==null?row.session_age_hours.toFixed(1)+' hours':'—'}</span></td>
-          <td><div className="review-actions">
-            <button className="primary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'close_previous_and_start_new'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Enter missed OUT + start new day</button>
-            <button className="secondary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'use_pending_as_previous_out'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Use captured time as previous OUT</button>
-          </div></td>
-        </tr>)}
-      </tbody></table></div>
+    <div className="panel session-review-workspace">
+      <div className="session-review-toolbar">
+        <div><h2>Attendance exceptions</h2><p>All pending scans and stale sessions are brought together in one review workspace.</p></div>
+        <label className="session-review-search"><Search size={16}/><input value={reviewSearch} onChange={e=>setReviewSearch(e.target.value)} placeholder="Search employee or ID"/></label>
+      </div>
+      <div className="session-review-tabs">
+        <button className={reviewFilter==='all'?'active':''} onClick={()=>setReviewFilter('all')}>All issues <span>{pendingCount+staleWithoutPending.length}</span></button>
+        <button className={reviewFilter==='pending'?'active':''} onClick={()=>setReviewFilter('pending')}>Pending approvals <span>{pendingCount}</span></button>
+        <button className={reviewFilter==='stale'?'active':''} onClick={()=>setReviewFilter('stale')}>Stale sessions <span>{staleWithoutPending.length}</span></button>
+      </div>
+      <div className="session-review-list">
+        {(reviewFilter==='all'||reviewFilter==='pending')&&visiblePending.map(row=><article className="session-review-item" key={'browser-'+row.id}>
+          <div className="review-item-main"><div className="review-item-identity"><span className="review-avatar"><UserRound size={18}/></span><div><strong>{row.full_name}</strong><small>{row.employee_code} · Browser scan</small></div></div><span className="review-state pending">Pending approval</span></div>
+          <div className="review-item-details"><div><small>Original IN</small><strong>{row.session_started_at}</strong></div><div><small>Scan captured</small><strong>{row.captured_at}</strong><small>Recognition {(row.confidence*100).toFixed(1)}%</small></div><div><small>Session age</small><strong>{row.session_age_hours.toFixed(1)} hours</strong></div></div>
+          <div className="review-item-actions"><button className="primary-btn" onClick={()=>openPending(row,'close_previous_and_start_new')}>Enter missed OUT + start new day</button><button className="secondary-btn" onClick={()=>openPending(row,'use_pending_as_previous_out')}>Use captured time as previous OUT</button></div>
+        </article>)}
+        {(reviewFilter==='all'||reviewFilter==='pending')&&visibleOffline.map(row=><article className="session-review-item" key={'android-'+row.id}>
+          <div className="review-item-main"><div className="review-item-identity"><span className="review-avatar android"><ScanFace size={18}/></span><div><strong>{row.full_name}</strong><small>{row.employee_code} · Android terminal</small></div></div><span className="review-state pending">Pending approval</span></div>
+          <div className="review-item-details"><div><small>Original IN</small><strong>{row.session_started_at||'Unavailable'}</strong></div><div><small>Captured {row.event_type}</small><strong>{row.captured_at||'Timestamp unavailable'}</strong><small>Recognition {(row.confidence*100).toFixed(1)}%{row.additional_pending_count>0?' · '+row.additional_pending_count+' later scan(s) queued':''}</small></div><div><small>Session age</small><strong>{row.session_age_hours!==null?row.session_age_hours.toFixed(1)+' hours':'Unavailable'}</strong></div></div>
+          <div className="review-item-actions"><button className="primary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'close_previous_and_start_new'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Enter missed OUT + start new day</button><button className="secondary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'use_pending_as_previous_out'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Use captured time as previous OUT</button></div>
+        </article>)}
+        {(reviewFilter==='all'||reviewFilter==='stale')&&visibleStale.map(row=><article className="session-review-item" key={'stale-'+row.id}>
+          <div className="review-item-main"><div className="review-item-identity"><span className="review-avatar stale"><Clock3 size={18}/></span><div><strong>{row.full_name}</strong><small>{row.employee_code} · Open attendance session</small></div></div><span className="review-state stale">Stale · Review required</span></div>
+          <div className="review-item-details"><div><small>Original IN</small><strong>{row.started_at}</strong></div><div><small>Open duration</small><strong>{row.age_hours.toFixed(1)} hours</strong><small>Configured threshold: {threshold} hours</small></div><div className="review-timeline"><small>Recent activity</small>{row.recent_activity.length?row.recent_activity.slice(-3).map(x=><span key={x.id}>{x.event_type} · {x.occurred_at} · {x.source}</span>):<span>No later punch events</span>}</div></div>
+          <div className="review-item-actions"><button className="primary-btn" onClick={()=>openStale(row,'record_out')}>Record missing OUT</button><button className="secondary-btn danger-outline" onClick={()=>openStale(row,'void_in')}>Void incorrect IN</button></div>
+        </article>)}
+        {!loading&&visiblePending.length===0&&visibleOffline.length===0&&visibleStale.length===0&&<div className="session-review-empty"><CheckCircle2 size={24}/><strong>No matching attendance exceptions</strong><span>Try another employee search or review filter.</span></div>}
+        {loading&&<div className="session-review-empty"><RefreshCw size={20}/>Loading attendance review records…</div>}
+      </div>
     </div>
-    <div className="panel attendance-panel">
-      <div className="panel-heading"><div><h2>Stale sessions without a pending scan</h2><p>These sessions crossed the review threshold but do not yet have a new captured punch to classify.</p></div><span className="event-count">{staleWithoutPending.length} sessions</span></div>
-      <div className="table-wrap"><table className="attendance-table stale-review-table"><thead><tr><th>Employee</th><th>Original IN</th><th>Open for</th><th>Recent activity</th><th>Actions</th></tr></thead><tbody>
-        {staleWithoutPending.map(row=><tr key={row.id}>
-          <td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td><td>{row.started_at}</td><td><span className="attendance-status absent">{row.age_hours.toFixed(1)} hours</span></td>
-          <td>{row.recent_activity.length?row.recent_activity.map(x=><small key={x.id}>{x.event_type} · {x.occurred_at} · {x.source}</small>):'No later punch events'}</td>
-          <td><div className="review-actions"><button className="secondary-btn" onClick={()=>openStale(row,'record_out')}>Record missing OUT</button><button className="text-btn danger" onClick={()=>openStale(row,'void_in')}>Void IN</button></div></td>
-        </tr>)}
-        {!staleWithoutPending.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading stale sessions…':'No unreviewed stale sessions.'}</td></tr>}
-      </tbody></table></div>
-    </div>
-    <p className="attendance-disclaimer">Every decision requires a reason and is written to the company audit trail.</p>
+    <p className="attendance-disclaimer">Every decision requires an administrator reason and is recorded in the company audit trail. Physical scan timestamps remain preserved.</p>
 
     {offlineDialog&&<Modal
       title={offlineDialog.action==='close_previous_and_start_new'?'Close previous session and start new day':'Use captured scan as previous OUT'}
