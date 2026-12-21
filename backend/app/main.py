@@ -3411,7 +3411,7 @@ def resolve_offline_punch_review(
     )
     db.commit()
 
-    work_dates = {attendance_work_date(db, employee, session.started_at) if False else attendance_work_date(db, session.started_at)}
+    work_dates = {attendance_work_date(db, session.started_at)}
     work_dates.add(attendance_work_date(db, captured_at))
     if previous_out is not None:
         work_dates.add(attendance_work_date(db, previous_out))
