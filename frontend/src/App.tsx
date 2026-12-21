@@ -2298,17 +2298,14 @@ function SessionReviewPage() {
           </div></td>
         </tr>)}
         {!pendingRows.length&&<tr><td colSpan={5} className="empty-cell">{loading?'Loading pending punches…':'No new punches are waiting for approval.'}</td></tr>}
-      </tbody></table></div>
-      {offlineRows.length>0&&<div className="table-wrap" style={{marginTop:16}}><table className="attendance-table review-table pending-review-table"><thead><tr><th>Employee</th><th>Source</th><th>Captured punch</th><th>Recognition</th><th>Review reason</th><th>Actions</th></tr></thead><tbody>
         {offlineRows.map(row=><tr key={'offline-'+row.id}>
           <td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td>
-          <td><span className="attendance-status">Android terminal</span></td>
-          <td><strong>{row.event_type} · {row.captured_at||'Timestamp unavailable'}</strong></td>
-          <td>{(row.confidence*100).toFixed(1)}%</td>
-          <td>{row.reason||'Administrator review required'}</td>
+          <td>{row.session_started_at||'—'}</td>
+          <td><strong>{row.event_type} · {row.captured_at||'Timestamp unavailable'}</strong><small>Android terminal · Recognition: {(row.confidence*100).toFixed(1)}%</small></td>
+          <td><span className="attendance-status absent">{row.session_age_hours!==null?row.session_age_hours.toFixed(1)+' hours':'—'}</span></td>
           <td><div className="review-actions">
-            <button className="primary-btn" disabled={!row.captured_at} onClick={()=>{setOfflineDialog({row,action:'close_previous_and_start_new'});setOfflineReason('');setOfflinePreviousOutAt('')}}>Enter missed OUT + start new day</button>
-            <button className="secondary-btn" disabled={!row.captured_at} onClick={()=>{setOfflineDialog({row,action:'use_pending_as_previous_out'});setOfflineReason('');setOfflinePreviousOutAt('')}}>Use captured time as previous OUT</button>
+            <button className="primary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'close_previous_and_start_new'});setOfflineReason('');setOfflinePreviousOutAt('')}}>Enter missed OUT + start new day</button>
+            <button className="secondary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'use_pending_as_previous_out'});setOfflineReason('');setOfflinePreviousOutAt('')}}>Use captured time as previous OUT</button>
           </div></td>
         </tr>)}
       </tbody></table></div>}
