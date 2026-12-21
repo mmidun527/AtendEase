@@ -3409,7 +3409,7 @@ def resolve_offline_punch_review(
 
         correction_out = models.PunchEvent(
             company_id=user.company_id, employee_id=employee.id, event_type="OUT",
-            occurred_at=previous_out, source="admin_android_pending_approval", confidence=None,
+            occurred_at=previous_out, source="admin_android_pending_out", confidence=None,
         )
         db.add(correction_out)
         db.flush()
@@ -3426,7 +3426,7 @@ def resolve_offline_punch_review(
         # after an unresolved old session is the employee's new-day arrival.
         new_in = models.PunchEvent(
             company_id=user.company_id, employee_id=employee.id, event_type="IN",
-            occurred_at=captured_at, source="admin_approved_android_pending_in",
+            occurred_at=captured_at, source="admin_android_pending_in",
             confidence=receipt.confidence,
         )
         db.add(new_in)
@@ -3446,7 +3446,7 @@ def resolve_offline_punch_review(
             raise HTTPException(status_code=422, detail="Only an Android OUT scan can be used directly as the previous session's OUT.")
         captured_out = models.PunchEvent(
             company_id=user.company_id, employee_id=employee.id, event_type="OUT",
-            occurred_at=captured_at, source="admin_approved_android_pending_out",
+            occurred_at=captured_at, source="admin_android_pending_out",
             confidence=receipt.confidence,
         )
         db.add(captured_out)
