@@ -3297,22 +3297,19 @@ def list_offline_punch_reviews(db: Session = Depends(get_db), user=Depends(requi
 @app.post("/api/admin/attendance/offline-punch-reviews/{receipt_id}/resolve")
 def resolve_offline_punch_review(
     receipt_id: int,
-    payload: dict,
+    payload: PendingPunchResolutionPayload,
     db: Session = Depends(get_db),
     user=Depends(require_admin),
 ):
-    """Approve a native OUT captured against an existing stale session."""
+    """Resolve an Android terminal scan using the same two choices as browser pending punches."""
     receipt = db.query(models.OfflinePunchReceipt).filter(
         models.OfflinePunchReceipt.id == receipt_id,
         models.OfflinePunchReceipt.company_id == user.company_id,
     ).with_for_update().first()
     if receipt is None or receipt.status != "pending_review":
-        raise HTTPException(status_code=404, detail="Offline punch review was not found or was already resolved.")
-    if receipt.event_type != "OUT" or receipt.captured_at is None:
-        raise HTTPException(status_code=409, detail="This offline event cannot be approved as a captured OUT. Use the attendance correction workflow.")
-    reason = str(payload.get("reason") or "").strip()
-    if len(reason) < 5:
-        raise HTTPException(status_code=422, detail="A meaningful approval reason of at least 5 characters is required.")
+        raise HTTPException(status_code=404, detail="Android punch was not found or has already been resolved.")
+    if receipt.captured_at is None:
+        raise HTTPException(status_code=409, detail="This Android punch has no captured timestamp and requires manual attendance correction.")
 
     employee = db.query(models.Employee).filter(
         models.Employee.id == receipt.employee_id,
@@ -3327,40 +3324,108 @@ def resolve_offline_punch_review(
         models.AttendanceSession.status.in_(["open", "stale_pending_review"]),
     ).with_for_update().first()
     if session is None:
-        raise HTTPException(status_code=409, detail="No open attendance session is available for this offline OUT.")
+        raise HTTPException(status_code=409, detail="No open attendance session is available for this Android punch.")
     if receipt.captured_at < session.started_at or receipt.captured_at > now_ist_naive():
-        raise HTTPException(status_code=422, detail="Captured OUT time is outside the valid session range.")
+        raise HTTPException(status_code=422, detail="Captured punch time is outside the valid session range.")
 
-    out_event = models.PunchEvent(
-        company_id=user.company_id,
-        employee_id=employee.id,
-        event_type="OUT",
-        occurred_at=receipt.captured_at,
-        source="android_offline_face_admin_approved",
-        confidence=receipt.confidence,
-    )
-    db.add(out_event)
-    db.flush()
-    session.out_event_id = out_event.id
-    session.ended_at = receipt.captured_at
-    session.status = "closed"
-    session.resolved_by = user.username
-    session.resolved_at = now_ist_naive()
-    session.resolution_reason = reason
-    session.updated_at = now_ist_naive()
+    reason = payload.reason.strip()
+    if len(reason) < 5:
+        raise HTTPException(status_code=422, detail="A meaningful approval reason of at least 5 characters is required.")
+    now = now_ist_naive()
+    captured_at = receipt.captured_at
+    previous_out = None
+    new_in = None
+
+    if payload.action == "close_previous_and_start_new":
+        if payload.previous_out_at is None:
+            raise HTTPException(status_code=422, detail="Enter the actual missing OUT date and time.")
+        previous_out = payload.previous_out_at
+        if previous_out.tzinfo is not None:
+            previous_out = previous_out.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+        if previous_out < session.started_at:
+            raise HTTPException(status_code=422, detail="The missing OUT cannot be earlier than the original IN.")
+        if previous_out >= captured_at:
+            raise HTTPException(status_code=422, detail="The previous session's OUT must be earlier than the captured new-day punch.")
+
+        correction_out = models.PunchEvent(
+            employee_id=employee.id, event_type="OUT", occurred_at=previous_out,
+            source="admin_android_pending_approval", confidence=None,
+        )
+        db.add(correction_out)
+        db.flush()
+        session.out_event_id = correction_out.id
+        session.ended_at = previous_out
+        session.status = "resolved"
+        session.resolved_by = user.username
+        session.resolved_at = now
+        session.resolution_reason = reason
+        session.updated_at = now
+        db.flush()
+
+        new_in = models.PunchEvent(
+            employee_id=employee.id, event_type="IN", occurred_at=captured_at,
+            source="admin_approved_android_pending_in", confidence=receipt.confidence,
+        )
+        db.add(new_in)
+        db.flush()
+        db.add(models.AttendanceSession(
+            employee_id=employee.id, in_event_id=new_in.id,
+            started_at=captured_at, status="open", updated_at=now,
+        ))
+        receipt.punch_event_id = new_in.id
+        action_details = {
+            "action": payload.action, "previous_out_event_id": correction_out.id,
+            "previous_out_at": previous_out.isoformat(sep=" "),
+            "new_in_event_id": new_in.id, "new_in_at": captured_at.isoformat(sep=" "),
+        }
+    elif payload.action == "use_pending_as_previous_out":
+        captured_out = models.PunchEvent(
+            employee_id=employee.id, event_type="OUT", occurred_at=captured_at,
+            source="admin_approved_android_pending_out", confidence=receipt.confidence,
+        )
+        db.add(captured_out)
+        db.flush()
+        session.out_event_id = captured_out.id
+        session.ended_at = captured_at
+        session.status = "resolved"
+        session.resolved_by = user.username
+        session.resolved_at = now
+        session.resolution_reason = reason
+        session.updated_at = now
+        receipt.punch_event_id = captured_out.id
+        action_details = {
+            "action": payload.action, "out_event_id": captured_out.id,
+            "out_at": captured_at.isoformat(sep=" "),
+        }
+    else:
+        raise HTTPException(status_code=422, detail="Unsupported Android punch review action.")
+
     receipt.status = "accepted"
-    receipt.punch_event_id = out_event.id
     receipt.reason = reason
     _audit(
-        db, user.username, "attendance.offline_punch_approved", "offline_punch_receipt",
-        str(receipt.id), reason,
-        {"employee_id": employee.id, "event_type": "OUT",
-         "captured_at": receipt.captured_at.isoformat(sep=" "),
-         "punch_event_id": out_event.id, "device_id": receipt.device_id},
+        db, user.username, "attendance.android_punch_resolved",
+        "offline_punch_receipt", str(receipt.id), reason,
+        {"employee_id": employee.id, "event_type": receipt.event_type,
+         "captured_at": captured_at.isoformat(sep=" "), "device_id": receipt.device_id,
+         **action_details},
     )
     db.commit()
-    refresh_daily_record(db, employee, attendance_work_date(db, receipt.captured_at))
-    return {"message": "Offline OUT approved and attendance session closed.", "receipt_id": receipt.id, "punch_event_id": out_event.id}
+
+    work_dates = {attendance_work_date(db, session.started_at)}
+    work_dates.add(attendance_work_date(db, captured_at))
+    if previous_out is not None:
+        work_dates.add(attendance_work_date(db, previous_out))
+    for work_date in work_dates:
+        refresh_daily_record(db, employee, work_date)
+
+    return {
+        "message": "Android punch review resolved.",
+        "receipt_id": receipt.id,
+        "action": payload.action,
+        "captured_at": captured_at.isoformat(sep=" "),
+        "previous_out_at": previous_out.isoformat(sep=" ") if previous_out else captured_at.isoformat(sep=" "),
+        "new_in_at": new_in.occurred_at.isoformat(sep=" ") if new_in else None,
+    }
 
 
 @app.post("/api/admin/attendance/pending-punches/{pending_punch_id}/resolve")

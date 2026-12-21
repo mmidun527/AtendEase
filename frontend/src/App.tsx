@@ -2177,8 +2177,9 @@ function SessionReviewPage() {
   const [staleOutAt,setStaleOutAt]=useState('')
   const [staleReason,setStaleReason]=useState('')
   const [confirmVoid,setConfirmVoid]=useState(false)
-  const [offlineDialog,setOfflineDialog]=useState<OfflineReviewRow|null>(null)
+  const [offlineDialog,setOfflineDialog]=useState<{row:OfflineReviewRow;action:'close_previous_and_start_new'|'use_pending_as_previous_out'}|null>(null)
   const [offlineReason,setOfflineReason]=useState('')
+  const [offlinePreviousOutAt,setOfflinePreviousOutAt]=useState('')
 
   async function load(){
     setLoading(true);setError('')
@@ -2232,13 +2233,20 @@ function SessionReviewPage() {
     e.preventDefault()
     if(!offlineDialog)return
     if(offlineReason.trim().length<5){setError('Enter an approval reason of at least 5 characters.');return}
+    if(offlineDialog.action==='close_previous_and_start_new'&&!offlinePreviousOutAt){setError('Enter the actual previous session OUT time.');return}
     setSaving(true);setError('')
     try{
-      await adminApi.resolveOfflinePunchReview(offlineDialog.id,{reason:offlineReason.trim()})
-      setOfflineDialog(null);setOfflineReason('')
-      setNotice('Android terminal OUT approved and attendance session closed.')
+      await adminApi.resolveOfflinePunchReview(offlineDialog.row.id,{
+        action:offlineDialog.action,
+        previous_out_at:offlineDialog.action==='close_previous_and_start_new'?offlinePreviousOutAt+':00':undefined,
+        reason:offlineReason.trim(),
+      })
+      setOfflineDialog(null);setOfflineReason('');setOfflinePreviousOutAt('')
+      setNotice(offlineDialog.action==='close_previous_and_start_new'
+        ? 'Previous session closed. Android captured punch has been recorded as the next IN.'
+        : 'Android captured punch has been recorded as the previous session OUT.')
       await load()
-    }catch(e){setError(e instanceof Error?e.message:'Could not approve Android offline punch')}
+    }catch(e){setError(e instanceof Error?e.message:'Could not resolve Android punch review')}
     finally{setSaving(false)}
   }
 
@@ -2298,9 +2306,10 @@ function SessionReviewPage() {
           <td><strong>{row.event_type} · {row.captured_at||'Timestamp unavailable'}</strong></td>
           <td>{(row.confidence*100).toFixed(1)}%</td>
           <td>{row.reason||'Administrator review required'}</td>
-          <td>{row.event_type==='OUT'&&row.captured_at
-            ? <button className="primary-btn" onClick={()=>{setOfflineDialog(row);setOfflineReason('')}}>Approve captured OUT</button>
-            : <span>Manual review required</span>}</td>
+          <td><div className="review-actions">
+            <button className="primary-btn" disabled={!row.captured_at} onClick={()=>{setOfflineDialog({row,action:'close_previous_and_start_new'});setOfflineReason('');setOfflinePreviousOutAt('')}}>Enter missed OUT + start new day</button>
+            <button className="secondary-btn" disabled={!row.captured_at} onClick={()=>{setOfflineDialog({row,action:'use_pending_as_previous_out'});setOfflineReason('');setOfflinePreviousOutAt('')}}>Use captured time as previous OUT</button>
+          </div></td>
         </tr>)}
       </tbody></table></div>}
     </div>
@@ -2318,15 +2327,17 @@ function SessionReviewPage() {
     <p className="attendance-disclaimer">Every decision requires a reason and is written to the company audit trail.</p>
 
     {offlineDialog&&<Modal
-      title="Approve Android terminal OUT"
-      subtitle={offlineDialog.full_name+' · '+offlineDialog.employee_code}
+      title={offlineDialog.action==='close_previous_and_start_new'?'Close previous session and start new day':'Use captured scan as previous OUT'}
+      subtitle={offlineDialog.row.full_name+' · '+offlineDialog.row.employee_code}
       onClose={()=>!saving&&setOfflineDialog(null)}
     >
       <form className="dialog-form" onSubmit={submitOfflineReview}>
-        <div className="dialog-info"><span>Captured by Android terminal</span><strong>{offlineDialog.captured_at}</strong></div>
-        <div className="notice warning-notice"><Clock3 size={16}/><span>Approval records this captured timestamp as the employee's OUT and closes the existing open session. It will then be included in attendance calculations.</span></div>
-        <label>Approval reason<textarea rows={3} minLength={5} required value={offlineReason} onChange={e=>setOfflineReason(e.target.value)} placeholder="Confirm why this Android punch is being approved."/></label>
-        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setOfflineDialog(null)} disabled={saving}>Cancel</button><button className="primary-btn" disabled={saving}>{saving?'Approving…':'Approve captured OUT'}</button></div>
+        <div className="dialog-info"><span>Original Android scan</span><strong>{offlineDialog.row.event_type} · {offlineDialog.row.captured_at}</strong></div>
+        {offlineDialog.action==='close_previous_and_start_new'
+          ? <label>Actual missing OUT date and time<input type="datetime-local" required value={offlinePreviousOutAt} onChange={e=>setOfflinePreviousOutAt(e.target.value)}/><small>The captured Android scan will automatically become the next day's IN at its original timestamp.</small></label>
+          : <div className="notice warning-notice"><Clock3 size={16}/><span>The captured Android scan time itself will be recorded as the previous session's OUT. No new IN will be created.</span></div>}
+        <label>Approval reason<textarea rows={3} minLength={5} required value={offlineReason} onChange={e=>setOfflineReason(e.target.value)} placeholder="Record the employee's explanation and your approval reason."/></label>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setOfflineDialog(null)} disabled={saving}>Cancel</button><button className="primary-btn" disabled={saving}>{saving?'Saving approval…':'Approve and apply'}</button></div>
       </form>
     </Modal>}
 
