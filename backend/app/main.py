@@ -3278,36 +3278,62 @@ def list_pending_attendance_punches(db: Session = Depends(get_db), user=Depends(
 
 @app.get("/api/admin/attendance/offline-punch-reviews")
 def list_offline_punch_reviews(db: Session = Depends(get_db), user=Depends(require_admin)):
-    """List native-terminal review events with the same session context as browser pending punches."""
-    rows = db.query(models.OfflinePunchReceipt, models.Employee).join(
-        models.Employee, models.Employee.id == models.OfflinePunchReceipt.employee_id
-    ).filter(
-        models.OfflinePunchReceipt.company_id == user.company_id,
-        models.OfflinePunchReceipt.status == "pending_review",
+    """Return only the next chronological Android event that can resolve an active session.
+
+    Older queued events must never be attached to a newer session. Once the first
+    event is approved, the next eligible receipt becomes visible on refresh.
+    """
+    employees = db.query(models.Employee).filter(
         models.Employee.company_id == user.company_id,
         models.Employee.is_active.is_(True),
-    ).order_by(models.OfflinePunchReceipt.captured_at.asc()).all()
+    ).all()
     now = now_ist_naive()
     offline_punches = []
-    for receipt, employee in rows:
+
+    for employee in employees:
         session = db.query(models.AttendanceSession).filter(
             models.AttendanceSession.company_id == user.company_id,
             models.AttendanceSession.employee_id == employee.id,
             models.AttendanceSession.status.in_(["open", "stale_pending_review"]),
         ).order_by(models.AttendanceSession.started_at.desc()).first()
+        if session is None:
+            continue
+
+        # A scan captured before this IN belongs to an older attendance state.
+        # Never display it as the punch that closes this session.
+        candidates = db.query(models.OfflinePunchReceipt).filter(
+            models.OfflinePunchReceipt.company_id == user.company_id,
+            models.OfflinePunchReceipt.employee_id == employee.id,
+            models.OfflinePunchReceipt.status == "pending_review",
+            models.OfflinePunchReceipt.captured_at.is_not(None),
+            models.OfflinePunchReceipt.captured_at > session.started_at,
+        ).order_by(
+            models.OfflinePunchReceipt.captured_at.asc(),
+            models.OfflinePunchReceipt.id.asc(),
+        ).all()
+        if not candidates:
+            continue
+
+        receipt = candidates[0]
         offline_punches.append({
             "id": receipt.id,
             "employee_id": employee.id,
             "employee_code": employee.employee_code,
             "full_name": employee.full_name,
             "event_type": receipt.event_type,
-            "captured_at": receipt.captured_at.isoformat(sep=" ") if receipt.captured_at else None,
+            "captured_at": receipt.captured_at.isoformat(sep=" "),
             "confidence": receipt.confidence,
             "reason": receipt.reason,
             "received_at": receipt.received_at.isoformat(sep=" "),
-            "session_started_at": session.started_at.isoformat(sep=" ", timespec="seconds") if session else None,
-            "session_age_hours": round((now - session.started_at).total_seconds() / 3600, 2) if session else None,
+            "session_id": session.id,
+            "session_started_at": session.started_at.isoformat(sep=" ", timespec="seconds"),
+            "session_age_hours": round(
+                (receipt.captured_at - session.started_at).total_seconds() / 3600, 2
+            ),
+            "additional_pending_count": max(0, len(candidates) - 1),
         })
+
+    offline_punches.sort(key=lambda row: (row["captured_at"], row["employee_id"]))
     return {"count": len(offline_punches), "offline_punches": offline_punches}
 
 
@@ -3318,7 +3344,7 @@ def resolve_offline_punch_review(
     db: Session = Depends(get_db),
     user=Depends(require_admin),
 ):
-    """Resolve an Android terminal scan using the same two choices as browser pending punches."""
+    """Resolve the next chronological Android scan against its actual prior session."""
     receipt = db.query(models.OfflinePunchReceipt).filter(
         models.OfflinePunchReceipt.id == receipt_id,
         models.OfflinePunchReceipt.company_id == user.company_id,
@@ -3335,21 +3361,38 @@ def resolve_offline_punch_review(
     ).with_for_update().first()
     if employee is None:
         raise HTTPException(status_code=404, detail="Active employee not found.")
+
+    # Lock the currently active session and require the selected receipt to be
+    # the first pending scan captured after that session's IN.
     session = db.query(models.AttendanceSession).filter(
         models.AttendanceSession.company_id == user.company_id,
         models.AttendanceSession.employee_id == employee.id,
         models.AttendanceSession.status.in_(["open", "stale_pending_review"]),
-    ).with_for_update().first()
+        models.AttendanceSession.started_at < receipt.captured_at,
+    ).order_by(models.AttendanceSession.started_at.desc()).with_for_update().first()
     if session is None:
-        raise HTTPException(status_code=409, detail="No open attendance session is available for this Android punch.")
-    if receipt.captured_at < session.started_at or receipt.captured_at > now_ist_naive():
-        raise HTTPException(status_code=422, detail="Captured punch time is outside the valid session range.")
+        raise HTTPException(status_code=409, detail="No earlier open attendance session matches this Android scan. It may be an old queued event.")
+    first_pending = db.query(models.OfflinePunchReceipt).filter(
+        models.OfflinePunchReceipt.company_id == user.company_id,
+        models.OfflinePunchReceipt.employee_id == employee.id,
+        models.OfflinePunchReceipt.status == "pending_review",
+        models.OfflinePunchReceipt.captured_at.is_not(None),
+        models.OfflinePunchReceipt.captured_at > session.started_at,
+    ).order_by(
+        models.OfflinePunchReceipt.captured_at.asc(),
+        models.OfflinePunchReceipt.id.asc(),
+    ).first()
+    if first_pending is None or first_pending.id != receipt.id:
+        raise HTTPException(status_code=409, detail="Please review the earliest pending Android scan first. Refresh the page and try again.")
 
     reason = payload.reason.strip()
     if len(reason) < 5:
         raise HTTPException(status_code=422, detail="A meaningful approval reason of at least 5 characters is required.")
     now = now_ist_naive()
     captured_at = receipt.captured_at
+    if captured_at > now + timedelta(minutes=5):
+        raise HTTPException(status_code=422, detail="Captured punch time is in the future.")
+
     previous_out = None
     new_in = None
 
@@ -3365,8 +3408,8 @@ def resolve_offline_punch_review(
             raise HTTPException(status_code=422, detail="The previous session's OUT must be earlier than the captured new-day punch.")
 
         correction_out = models.PunchEvent(
-            employee_id=employee.id, event_type="OUT", occurred_at=previous_out,
-            source="admin_android_pending_approval", confidence=None,
+            company_id=user.company_id, employee_id=employee.id, event_type="OUT",
+            occurred_at=previous_out, source="admin_android_pending_approval", confidence=None,
         )
         db.add(correction_out)
         db.flush()
@@ -3379,14 +3422,17 @@ def resolve_offline_punch_review(
         session.updated_at = now
         db.flush()
 
+        # Regardless of the stale device's local IN/OUT toggle, the first scan
+        # after an unresolved old session is the employee's new-day arrival.
         new_in = models.PunchEvent(
-            employee_id=employee.id, event_type="IN", occurred_at=captured_at,
-            source="admin_approved_android_pending_in", confidence=receipt.confidence,
+            company_id=user.company_id, employee_id=employee.id, event_type="IN",
+            occurred_at=captured_at, source="admin_approved_android_pending_in",
+            confidence=receipt.confidence,
         )
         db.add(new_in)
         db.flush()
         db.add(models.AttendanceSession(
-            employee_id=employee.id, in_event_id=new_in.id,
+            company_id=user.company_id, employee_id=employee.id, in_event_id=new_in.id,
             started_at=captured_at, status="open", updated_at=now,
         ))
         receipt.punch_event_id = new_in.id
@@ -3396,9 +3442,12 @@ def resolve_offline_punch_review(
             "new_in_event_id": new_in.id, "new_in_at": captured_at.isoformat(sep=" "),
         }
     elif payload.action == "use_pending_as_previous_out":
+        if receipt.event_type != "OUT":
+            raise HTTPException(status_code=422, detail="Only an Android OUT scan can be used directly as the previous session's OUT.")
         captured_out = models.PunchEvent(
-            employee_id=employee.id, event_type="OUT", occurred_at=captured_at,
-            source="admin_approved_android_pending_out", confidence=receipt.confidence,
+            company_id=user.company_id, employee_id=employee.id, event_type="OUT",
+            occurred_at=captured_at, source="admin_approved_android_pending_out",
+            confidence=receipt.confidence,
         )
         db.add(captured_out)
         db.flush()
@@ -3428,8 +3477,7 @@ def resolve_offline_punch_review(
     )
     db.commit()
 
-    work_dates = {attendance_work_date(db, session.started_at)}
-    work_dates.add(attendance_work_date(db, captured_at))
+    work_dates = {attendance_work_date(db, session.started_at), attendance_work_date(db, captured_at)}
     if previous_out is not None:
         work_dates.add(attendance_work_date(db, previous_out))
     for work_date in work_dates:
