@@ -109,108 +109,74 @@ def resolve_pending(db, pending_id, action, reason, previous_out_at=None):
     )
 
 
-def test_stale_scan_is_persisted_with_original_capture_time_without_creating_punch_event():
+def test_stale_scan_automatically_closes_previous_session(monkeypatch):
     db = make_db()
-    _, employee, _ = make_employee(db)
-    started = datetime(2026, 5, 4, 8, 30)
-    stale_session, in_event = make_stale_session(db, employee, started)
-    token = add_grant(db, employee)
-    result = capture_stale_punch(db, employee, token)
-
-    pending = db.query(models.PendingAttendancePunch).one()
-    assert result["status"] == "pending_admin_review"
-    assert result["pending_punch_id"] == pending.id
-    assert pending.captured_at.isoformat(sep=" ") == result["observed_at"]
-    assert pending.employee_id == employee.id
-    assert pending.session_id == stale_session.id
-    assert pending.status == "pending_admin_review"
-    assert db.query(models.PunchEvent).filter_by(employee_id=employee.id).count() == 1
-    assert db.get(models.AttendanceSession, stale_session.id).status == "stale_pending_review"
-    db.close()
-
-
-def test_admin_sets_previous_missing_out_then_saved_scan_becomes_next_day_in():
-    db = make_db()
-    _, employee, _ = make_employee(db)
-    started = datetime(2026, 5, 4, 8, 30)
-    stale_session, original_in = make_stale_session(db, employee, started)
-    token = add_grant(db, employee)
-    pending_result = capture_stale_punch(db, employee, token)
-    captured_at = datetime.fromisoformat(pending_result["observed_at"])
-    pending_id = pending_result["pending_punch_id"]
-    previous_out = datetime(2026, 5, 4, 17, 15)
-
-    result = resolve_pending(
-        db, pending_id, "close_previous_and_start_new",
-        "Employee confirmed they left at the end of shift.",
-        previous_out,
-    )
-
-    pending = db.get(models.PendingAttendancePunch, pending_id)
-    old_session = db.get(models.AttendanceSession, stale_session.id)
-    out_event = db.get(models.PunchEvent, pending.previous_out_event_id)
-    new_in = db.get(models.PunchEvent, pending.new_in_event_id)
-    new_session = db.query(models.AttendanceSession).filter(
-        models.AttendanceSession.employee_id == employee.id,
-        models.AttendanceSession.status == "open",
-    ).one()
-
-    assert result["action"] == "close_previous_and_start_new"
-    assert pending.status == "resolved"
-    assert pending.captured_at == captured_at
-    assert out_event.event_type == "OUT" and out_event.occurred_at == previous_out
-    assert new_in.event_type == "IN" and new_in.occurred_at == captured_at
-    assert old_session.status == "resolved"
-    assert old_session.out_event_id == out_event.id
-    assert new_session.in_event_id == new_in.id
-    assert new_session.started_at == captured_at
-    assert db.query(models.PunchEvent).filter_by(employee_id=employee.id).count() == 3
-    assert db.query(models.AuditLog).filter_by(action="attendance.pending_punch_resolved").count() == 1
-    db.close()
-
-
-def test_admin_uses_pending_capture_time_as_previous_session_out_without_new_in():
-    db = make_db()
-    _, employee, _ = make_employee(db)
+    _, employee, settings = make_employee(db)
+    settings.punch_cooldown_minutes = 0
     started = datetime(2026, 5, 4, 8, 30)
     stale_session, _ = make_stale_session(db, employee, started)
     token = add_grant(db, employee)
-    pending_result = capture_stale_punch(db, employee, token)
-    captured_at = datetime.fromisoformat(pending_result["observed_at"])
 
-    result = resolve_pending(
-        db, pending_result["pending_punch_id"], "use_pending_as_previous_out",
-        "Employee confirmed this late scan is their prior shift OUT.",
-    )
+    base_time = now_ist_naive()
+    monkeypatch.setattr(api_main, "now_ist_naive", lambda: base_time + timedelta(seconds=3))
+    result = capture_stale_punch(db, employee, token)
 
-    pending = db.get(models.PendingAttendancePunch, pending_result["pending_punch_id"])
-    old_session = db.get(models.AttendanceSession, stale_session.id)
-    out_event = db.get(models.PunchEvent, pending.previous_out_event_id)
-
-    assert result["action"] == "use_pending_as_previous_out"
-    assert pending.status == "resolved"
+    closed = db.get(models.AttendanceSession, stale_session.id)
+    out_event = db.get(models.PunchEvent, result["event_id"])
+    assert result["event_type"] == "OUT"
+    assert result["next_punch"] == "IN"
     assert out_event.event_type == "OUT"
-    assert out_event.occurred_at == captured_at
-    assert old_session.status == "resolved"
-    assert old_session.ended_at == captured_at
-    assert pending.new_in_event_id is None
-    assert db.query(models.AttendanceSession).filter_by(employee_id=employee.id, status="open").count() == 0
+    assert closed.status == "closed"
+    assert closed.out_event_id == out_event.id
+    assert db.query(models.PendingAttendancePunch).count() == 0
     db.close()
 
 
-def test_second_scan_cannot_create_a_second_pending_approval():
+def test_following_physical_scan_starts_next_session_after_stale_out(monkeypatch):
     db = make_db()
-    _, employee, _ = make_employee(db)
+    _, employee, settings = make_employee(db)
+    settings.punch_cooldown_minutes = 0
     stale_session, _ = make_stale_session(db, employee, datetime(2026, 5, 4, 8, 30))
     first_token = add_grant(db, employee)
-    first = capture_stale_punch(db, employee, first_token)
-
     second_token = add_grant(db, employee)
+
+    base_time = now_ist_naive()
+    clock = iter([base_time + timedelta(seconds=3), base_time + timedelta(seconds=6)])
+    monkeypatch.setattr(api_main, "now_ist_naive", lambda: next(clock))
+
+    first = capture_stale_punch(db, employee, first_token)
     second = capture_stale_punch(db, employee, second_token)
 
-    assert second["status"] == "pending_admin_review"
-    assert second["pending_punch_id"] == first["pending_punch_id"]
-    assert db.query(models.PendingAttendancePunch).filter_by(status="pending_admin_review").count() == 1
+    assert first["event_type"] == "OUT"
+    assert second["event_type"] == "IN"
+    assert second["next_punch"] == "OUT"
+    assert db.get(models.AttendanceSession, stale_session.id).status == "closed"
+    new_session = db.query(models.AttendanceSession).filter_by(
+        employee_id=employee.id, status="open"
+    ).one()
+    assert new_session.in_event_id == second["event_id"]
+    assert db.query(models.PendingAttendancePunch).count() == 0
+    db.close()
+
+
+def test_duplicate_scan_protection_remains_active_for_stale_session(monkeypatch):
+    db = make_db()
+    _, employee, settings = make_employee(db)
+    settings.punch_cooldown_minutes = 2
+    stale_session, _ = make_stale_session(db, employee, datetime(2026, 5, 4, 8, 30))
+    first_token = add_grant(db, employee)
+    second_token = add_grant(db, employee)
+
+    base_time = now_ist_naive()
+    monkeypatch.setattr(api_main, "now_ist_naive", lambda: base_time + timedelta(seconds=3))
+    first = capture_stale_punch(db, employee, first_token)
+    with pytest.raises(HTTPException) as error:
+        capture_stale_punch(db, employee, second_token)
+
+    assert first["event_type"] == "OUT"
+    assert error.value.status_code == 429
+    assert db.get(models.AttendanceSession, stale_session.id).status == "closed"
+    assert db.query(models.PendingAttendancePunch).count() == 0
     db.close()
 
 
