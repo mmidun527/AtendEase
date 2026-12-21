@@ -1473,7 +1473,7 @@ def attendance_status(employee_id: int, db: Session = Depends(get_db), user=Depe
         "employee_id": employee.id, "employee_code": employee.employee_code,
         "full_name": employee.full_name, "last_event": last.event_type if last else None,
         "last_event_at": last.occurred_at.isoformat(sep=" ", timespec="minutes") if last else None,
-        "next_punch": "OUT" if current_session and current_session.status == "open" else ("REVIEW" if current_session and current_session.status == "stale_pending_review" else "IN"),
+        "next_punch": "OUT" if current_session and current_session.status in {"open", "stale_pending_review"} else "IN",
         "session_status": current_session.status if current_session else "none",
         "session_age_hours": session_age_hours(current_session, timestamp) if current_session else None,
     }
@@ -1499,27 +1499,10 @@ def _perform_attendance_punch(db: Session, employee_id: int, confidence: float, 
         db.flush()
 
     current = get_or_reconcile_session(db, employee, settings, timestamp)
+    # A stale session remains eligible for the next physical OUT punch.
+    # The scan closes the old session automatically; the following physical
+    # scan starts the next session. The stale flag is retained for admin review.
     is_stale_session = bool(current and current.status == "stale_pending_review")
-    if is_stale_session and source != "auto_face":
-        age = round((timestamp - current.started_at).total_seconds() / 3600, 2)
-        db.commit()
-        raise HTTPException(status_code=409, detail=f"Attendance requires administrator review. This IN session has been open for {age} hours.")
-
-    if is_stale_session:
-        existing_pending = db.query(models.PendingAttendancePunch).filter(
-            models.PendingAttendancePunch.employee_id == employee.id,
-            models.PendingAttendancePunch.status == "pending_admin_review",
-        ).first()
-        if existing_pending:
-            db.commit()
-            return {
-                "status": "pending_admin_review",
-                "pending_punch_id": existing_pending.id,
-                "observed_at": existing_pending.captured_at.isoformat(sep=" "),
-                "employee_id": employee.id, "employee_code": employee.employee_code,
-                "full_name": employee.full_name,
-                "message": "Your punch is already waiting for administrator approval.",
-            }
 
     last = last_valid_punch(db, employee.id)
     cooldown_remaining = duplicate_cooldown_remaining_seconds(last, timestamp, settings.punch_cooldown_minutes)
@@ -1571,50 +1554,6 @@ def _perform_attendance_punch(db: Session, employee_id: int, confidence: float, 
     if consumed.rowcount != 1:
         db.rollback()
         raise HTTPException(status_code=409, detail="This recognition proof has already been used.")
-
-    if is_stale_session:
-        pending = models.PendingAttendancePunch(
-            employee_id=employee.id,
-            session_id=current.id,
-            recognition_grant_id=grant.id,
-            captured_at=timestamp,
-            confidence=confidence,
-            source=source,
-            status="pending_admin_review",
-        )
-        db.add(pending)
-        _audit(
-            db, "system", "attendance.pending_punch_recorded", "pending_attendance_punch",
-            None, "A touchless punch was captured during a stale open session and requires Admin approval.",
-            {"employee_id": employee.id, "session_id": current.id, "captured_at": timestamp.isoformat(sep=" "), "source": source},
-        )
-        try:
-            db.commit()
-        except IntegrityError as exc:
-            db.rollback()
-            existing = db.query(models.PendingAttendancePunch).filter(
-                models.PendingAttendancePunch.employee_id == employee.id,
-                models.PendingAttendancePunch.status == "pending_admin_review",
-            ).first()
-            if existing:
-                return {
-                    "status": "pending_admin_review", "pending_punch_id": existing.id,
-                    "observed_at": existing.captured_at.isoformat(sep=" ", timespec="seconds"),
-                    "employee_id": employee.id, "employee_code": employee.employee_code,
-                    "full_name": employee.full_name,
-                    "message": "Your punch is already waiting for administrator approval.",
-                }
-            raise HTTPException(status_code=409, detail="A pending punch could not be saved. Please try again.") from exc
-        db.refresh(pending)
-        return {
-            "status": "pending_admin_review",
-            "pending_punch_id": pending.id,
-            "observed_at": timestamp.isoformat(sep=" "),
-            "employee_id": employee.id,
-            "employee_code": employee.employee_code,
-            "full_name": employee.full_name,
-            "message": "Your punch was captured and sent to the administrator for approval.",
-        }
 
     event = models.PunchEvent(
         employee_id=employee.id, event_type=event_type, occurred_at=timestamp,

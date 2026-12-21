@@ -287,7 +287,7 @@ def test_auto_punch_endpoint_derives_in_then_out_from_server_session(monkeypatch
     db.close()
 
 
-def test_auto_punch_stale_session_persists_scan_for_admin_approval():
+def test_auto_punch_after_stale_session_closes_previous_session_automatically():
     import hashlib
     import secrets
     from types import SimpleNamespace
@@ -298,16 +298,18 @@ def test_auto_punch_stale_session_persists_scan_for_admin_approval():
     _, employee, _ = company_employee(db)
     old_in = now_ist_naive() - timedelta(hours=21)
     in_event = add_punch(db, employee, "IN", old_in)
-    db.add(models.AttendanceSession(
+    old_session = models.AttendanceSession(
         employee_id=employee.id, in_event_id=in_event.id,
         started_at=old_in, status="open",
-    ))
+    )
+    db.add(old_session)
     token = secrets.token_urlsafe(32)
+    now = now_ist_naive()
     db.add(models.FaceRecognitionGrant(
         token_hash=hashlib.sha256(token.encode()).hexdigest(),
         employee_id=employee.id,
         confidence=0.9,
-        expires_at=now_ist_naive() + timedelta(minutes=2),
+        expires_at=now + timedelta(minutes=2),
     ))
     db.commit()
 
@@ -315,12 +317,42 @@ def test_auto_punch_stale_session_persists_scan_for_admin_approval():
         api_main.AutoPunchPayload(employee_id=employee.id, confidence=0.9, punch_token=token),
         db, SimpleNamespace(username="test-admin"),
     )
-    pending = db.query(models.PendingAttendancePunch).one()
-    session = db.query(models.AttendanceSession).filter_by(in_event_id=in_event.id).one()
-    assert result["status"] == "pending_admin_review"
-    assert pending.id == result["pending_punch_id"]
-    assert pending.captured_at.isoformat(sep=" ") == result["observed_at"]
-    assert session.status == "stale_pending_review"
-    assert session.out_event_id is None
-    assert db.query(models.PunchEvent).filter(models.PunchEvent.employee_id == employee.id).count() == 1
+
+    db.refresh(old_session)
+    inferred_out = db.query(models.PunchEvent).filter(
+        models.PunchEvent.employee_id == employee.id,
+        models.PunchEvent.id == result["event_id"],
+    ).one()
+    assert result["event_type"] == "OUT"
+    assert result["next_punch"] == "IN"
+    assert inferred_out.event_type == "OUT"
+    assert inferred_out.occurred_at >= old_in
+    assert old_session.status == "closed"
+    assert old_session.out_event_id == inferred_out.id
+    assert db.query(models.PendingAttendancePunch).filter(
+        models.PendingAttendancePunch.employee_id == employee.id
+    ).count() == 0
+    db.close()
+
+
+def test_status_reports_out_for_stale_session_so_attendance_can_continue():
+    from types import SimpleNamespace
+    from app import main as api_main
+    from app.attendance_service import now_ist_naive
+
+    db = make_db()
+    _, employee, settings = company_employee(db)
+    old_in = now_ist_naive() - timedelta(hours=21)
+    in_event = add_punch(db, employee, "IN", old_in)
+    db.add(models.AttendanceSession(
+        employee_id=employee.id, in_event_id=in_event.id,
+        started_at=old_in, status="open",
+    ))
+    db.commit()
+
+    result = api_main.attendance_status(
+        employee.id, db, SimpleNamespace(company_id=employee.company_id)
+    )
+    assert result["session_status"] == "stale_pending_review"
+    assert result["next_punch"] == "OUT"
     db.close()
