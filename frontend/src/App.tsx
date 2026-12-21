@@ -2274,7 +2274,7 @@ function SessionReviewPage() {
     {error&&<div className="notice error-notice"><AlertCircle size={16}/><span>{error}</span></div>}
     {notice&&<div className="notice success-notice"><CheckCircle2 size={16}/><span>{notice}</span></div>}
     <div className="stats-grid">
-      <Stat icon={<AlertCircle size={20}/>} label="Pending punch approvals" value={String(pendingRows.length)} note="New scans waiting for Admin" tone="amber"/>
+      <Stat icon={<AlertCircle size={20}/>} label="Pending punch approvals" value={String(pendingRows.length+offlineRows.length)} note="Browser and Android scans waiting for Admin" tone="amber"/>
       <Stat icon={<Clock3 size={20}/>} label="Stale sessions" value={String(staleRows.length)} note={`Review threshold: ${threshold} hours`} tone="violet"/>
     </div>
     <div className="panel attendance-panel">
