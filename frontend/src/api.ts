@@ -875,8 +875,12 @@ export const adminApi = {
     }[];
   }>('/api/admin/attendance/offline-punch-reviews'),
 
-  resolveOfflinePunchReview: (id:number,payload:{reason:string}) => request<{
-    message:string;receipt_id:number;punch_event_id:number;
+  resolveOfflinePunchReview: (id:number,payload:{
+    action:'close_previous_and_start_new'|'use_pending_as_previous_out';
+    previous_out_at?:string;reason:string;
+  }) => request<{
+    message:string;receipt_id:number;action:string;captured_at:string;
+    previous_out_at:string;new_in_at:string|null;
   }>(`/api/admin/attendance/offline-punch-reviews/${id}/resolve`,{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),
   }),
