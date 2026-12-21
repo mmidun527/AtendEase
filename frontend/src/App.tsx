@@ -2303,7 +2303,7 @@ function SessionReviewPage() {
         {offlineRows.map(row=><tr key={'offline-'+row.id}>
           <td><strong>{row.full_name}</strong><small>{row.employee_code}</small></td>
           <td>{row.session_started_at||'—'}</td>
-          <td><strong>{row.event_type} · {row.captured_at||'Timestamp unavailable'}</strong><small>Android terminal · Recognition: {(row.confidence*100).toFixed(1)}%</small></td>
+          <td><strong>{row.event_type} · {row.captured_at||'Timestamp unavailable'}</strong><small>Android terminal · Recognition: {(row.confidence*100).toFixed(1)}%{row.additional_pending_count>0?` · ${row.additional_pending_count} later scan(s) queued; review in order`:``}</small></td>
           <td><span className="attendance-status absent">{row.session_age_hours!==null?row.session_age_hours.toFixed(1)+' hours':'—'}</span></td>
           <td><div className="review-actions">
             <button className="primary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'close_previous_and_start_new'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Enter missed OUT + start new day</button>

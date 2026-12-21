@@ -872,7 +872,7 @@ export const adminApi = {
     count:number; offline_punches:{
       id:number;employee_id:number;employee_code:string;full_name:string;
       event_type:'IN'|'OUT';captured_at:string|null;confidence:number;reason:string|null;received_at:string;
-      session_started_at:string|null;session_age_hours:number|null;
+      session_started_at:string|null;session_age_hours:number|null;additional_pending_count:number;
     }[];
   }>('/api/admin/attendance/offline-punch-reviews'),
 
