@@ -254,10 +254,19 @@ app = FastAPI(
 
 # ---------------- CORS CONFIGURATION ----------------
 
-allowed_origins = os.getenv(
+# Keep deployment-configured origins while always allowing the official AtendEase
+# production domains. This prevents a stale Render CORS_ORIGINS value from
+# blocking the current custom domain.
+configured_origins = os.getenv(
     "CORS_ORIGINS",
     "https://atend-ease.vercel.app,http://localhost:5173,http://127.0.0.1:5173"
 ).split(",")
+
+allowed_origins = configured_origins + [
+    "https://atendease.com",
+    "https://www.atendease.com",
+    "https://app.atendease.com",
+]
 
 app.add_middleware(
     CORSMiddleware,
