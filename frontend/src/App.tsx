@@ -3628,7 +3628,7 @@ function App() {
     return () => { current = false }
   }, [selectedEmployee?.id])
 
-  if (!sessionToken) return <AdminLogin onLogin={setSessionToken} developerOnly={window.location.pathname.replace(/\\/+$/, '') === '/developer'} />
+  if (!sessionToken) return <AdminLogin onLogin={setSessionToken} developerOnly={window.location.pathname.replace(/\/+$/, '') === '/developer'} />
   if (role === 'developer') return <><DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} /><AppDialogHost /></>
   if (sessionStorage.getItem('attendease_force_password_reset') === 'true') return <PasswordChangeRequired onComplete={()=>{sessionStorage.clear();setSessionToken('')}} />
   if (role === 'terminal') return <div className="app-shell terminal-app-shell"><main className="main-content"><FaceTerminal autoFullscreen onLogout={()=>{for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id','attendease_force_password_reset']){sessionStorage.removeItem(key);localStorage.removeItem(key)}setSessionToken('')}} /></main></div>
