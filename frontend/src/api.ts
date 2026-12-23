@@ -1036,6 +1036,11 @@ export const authApi = {
       '/api/auth/bootstrap-status'
     ),
 
+  registerCompany: (payload: { company_name: string; username: string; google_id_token: string; password: string }) =>
+    request<{ id: number; username: string; role: string; company_name: string; company_id: number }>('/api/auth/register-company', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    }),
+
   register: (payload: {
     company_name: string
     username: string
