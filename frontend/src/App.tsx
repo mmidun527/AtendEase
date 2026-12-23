@@ -1761,14 +1761,20 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
     if(!registering)return
     const clientId=import.meta.env.VITE_GOOGLE_CLIENT_ID
     const googleWindow=window as typeof window & {google?:any}
-    if(!clientId||!googleWindow.google?.accounts?.id||!googleButtonRef.current)return
-    googleWindow.google.accounts.id.initialize({client_id:clientId,callback:(response:{credential:string})=>{
+    if(!clientId||!googleButtonRef.current)return
+    const renderGoogleButton=()=>{
+      if(!googleWindow.google?.accounts?.id||!googleButtonRef.current)return
+      googleWindow.google.accounts.id.initialize({client_id:clientId,callback:(response:{credential:string})=>{
       setGoogleIdToken(response.credential)
       try{const payload=response.credential.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');const decoded=JSON.parse(atob(payload));setGoogleEmail(String(decoded.email||''));setError('')}
       catch{setError('Google sign-in succeeded, but the email could not be read. Please try again.')}
     }})
     googleButtonRef.current.innerHTML=''
-    googleWindow.google.accounts.id.renderButton(googleButtonRef.current,{theme:'outline',size:'large',shape:'rectangular',text:'signup_with',width:320})
+      googleWindow.google.accounts.id.renderButton(googleButtonRef.current,{theme:'outline',size:'large',shape:'rectangular',text:'signup_with',width:320})
+    }
+    if(googleWindow.google?.accounts?.id)renderGoogleButton()
+    else {const script=document.querySelector('script[src="https://accounts.google.com/gsi/client"]');script?.addEventListener('load',renderGoogleButton)}
+    return ()=>{const script=document.querySelector('script[src="https://accounts.google.com/gsi/client"]');script?.removeEventListener('load',renderGoogleButton)}
   },[registering])
   async function submit(e:FormEvent) {
     e.preventDefault();setBusy(true);setError('')
