@@ -2239,6 +2239,10 @@ class TestingPunchBulkPayload(BaseModel):
     rows: list[dict] = Field(min_length=1, max_length=500)
 
 
+class DeveloperCompanyPermanentDeletePayload(BaseModel):
+    confirm_company_name: str = Field(min_length=2, max_length=160)
+
+
 class DeveloperEmployeePermanentDeletePayload(BaseModel):
     confirm_employee_code: str = Field(min_length=1, max_length=40)
     reason: str = Field(
@@ -4252,6 +4256,167 @@ def developer_login(payload:DeveloperLoginPayload,db:Session=Depends(get_db)):
     token=issue_token(username,"developer",0)
     _dev_audit(db,username,"developer.login_succeeded","session");db.commit()
     return {"access_token":token,"token_type":"bearer","role":"developer","username":username,"expires_in":int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS","8"))*3600}
+
+@app.get("/api/developer/companies/{company_id}/permanent-delete-preview")
+def developer_company_permanent_delete_preview(
+    company_id: int,
+    developer=Depends(_require_developer),
+    db: Session = Depends(get_db),
+):
+    """Preview all company-scoped database records and biometric files before deletion."""
+    previous = _developer_unscoped(db)
+    try:
+        company = db.query(models.Company).filter(models.Company.id == company_id).first()
+        if company is None:
+            raise HTTPException(status_code=404, detail="Company not found.")
+        table_counts = {}
+        scoped_tables = [
+            table for table in reversed(models.Base.metadata.sorted_tables)
+            if table.name != models.Company.__tablename__ and "company_id" in table.c
+        ]
+        for table in scoped_tables:
+            count = db.query(func.count()).select_from(table).filter(
+                table.c.company_id == company_id
+            ).scalar()
+            if count:
+                table_counts[table.name] = int(count)
+        employee_ids = [
+            row[0] for row in db.query(models.Employee.id).filter(
+                models.Employee.company_id == company_id
+            ).all()
+        ]
+        import os as _os
+        file_count = 0
+        file_bytes = 0
+        enrollment_root = ENROLLMENT_DIR.resolve()
+        for employee_id in employee_ids:
+            folder = (enrollment_root / str(employee_id)).resolve()
+            if folder != enrollment_root and folder.is_relative_to(enrollment_root) and folder.is_dir():
+                for root, _, files in _os.walk(folder):
+                    for filename in files:
+                        try:
+                            file_bytes += (Path(root) / filename).stat().st_size
+                            file_count += 1
+                        except OSError:
+                            pass
+        return {
+            "company_id": company.id,
+            "company_name": company.name,
+            "company_email": company.email,
+            "is_active": company.is_active,
+            "counts_by_table": table_counts,
+            "total_database_records": sum(table_counts.values()) + 1,
+            "employee_count": len(employee_ids),
+            "biometric_file_count": file_count,
+            "biometric_storage_bytes": file_bytes,
+        }
+    finally:
+        _restore_scope(db, previous)
+
+
+@app.post("/api/developer/companies/{company_id}/permanent-delete")
+def developer_permanently_delete_company(
+    company_id: int,
+    payload: DeveloperCompanyPermanentDeletePayload,
+    developer=Depends(_require_developer),
+    db: Session = Depends(get_db),
+):
+    """Permanently delete one company and every company-scoped record."""
+    previous = _developer_unscoped(db)
+    try:
+        company = db.query(models.Company).filter(
+            models.Company.id == company_id
+        ).with_for_update().first()
+        if company is None:
+            raise HTTPException(status_code=404, detail="Company not found.")
+        if payload.confirm_company_name.strip() != company.name:
+            raise HTTPException(
+                status_code=422,
+                detail="Confirmation failed. Type the exact company name shown.",
+            )
+
+        company_snapshot = {
+            "company_id": company.id,
+            "company_name": company.name,
+            "company_email": company.email,
+        }
+        employee_ids = [
+            row[0] for row in db.query(models.Employee.id).filter(
+                models.Employee.company_id == company_id
+            ).all()
+        ]
+        enrollment_root = ENROLLMENT_DIR.resolve()
+        employee_folders = []
+        for employee_id in employee_ids:
+            folder = (enrollment_root / str(employee_id)).resolve()
+            if folder != enrollment_root and folder.is_relative_to(enrollment_root):
+                employee_folders.append(folder)
+
+        deleted_counts = {}
+        # SQLAlchemy metadata provides a dependency order. Reverse it so child
+        # rows are deleted before their referenced parent rows. Only tables with
+        # a company_id column are included; global plans and developer audit
+        # history are deliberately retained.
+        scoped_tables = [
+            table for table in reversed(models.Base.metadata.sorted_tables)
+            if table.name != models.Company.__tablename__ and "company_id" in table.c
+        ]
+        for table in scoped_tables:
+            result = db.execute(
+                table.delete().where(table.c.company_id == company_id)
+            )
+            if result.rowcount:
+                deleted_counts[table.name] = int(result.rowcount)
+
+        _dev_audit(
+            db,
+            developer["sub"],
+            "developer.company_permanently_deleted",
+            "company",
+            str(company_id),
+            {
+                "company": company_snapshot,
+                "deleted_related_records": deleted_counts,
+                "reason": "Permanent company deletion confirmed by typing the exact company name.",
+            },
+        )
+        db.delete(company)
+        db.commit()
+
+        files_removed = True
+        import shutil as _shutil
+        for folder in employee_folders:
+            if folder.exists():
+                try:
+                    _shutil.rmtree(folder)
+                except OSError:
+                    files_removed = False
+                    logger.exception(
+                        "Company %s was deleted but enrollment folder could not be removed: %s",
+                        company_id,
+                        folder,
+                    )
+
+        return {
+            "message": "Company and all company-scoped database records were permanently deleted.",
+            "company": company_snapshot,
+            "deleted_related_records": deleted_counts,
+            "biometric_files_removed": files_removed,
+            "audit_recorded": True,
+        }
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Developer permanent company deletion failed for company %s", company_id)
+        raise HTTPException(
+            status_code=409,
+            detail="Company could not be permanently deleted. No database changes were committed.",
+        ) from exc
+    finally:
+        _restore_scope(db, previous)
+
 
 @app.get("/api/developer/overview")
 def developer_overview(_developer=Depends(_require_developer),db:Session=Depends(get_db)):
