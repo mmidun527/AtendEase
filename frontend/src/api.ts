@@ -1193,6 +1193,15 @@ export const developerApi = {
     return data as {access_token:string;token_type:string;role:string;username:string;expires_in:number}
   },
   overview:()=>developerRequest<DeveloperOverviewData>('/api/developer/overview'),
+  companyDeletePreview:(id:number)=>developerRequest<{
+    company_id:number;company_name:string;company_email:string|null;is_active:boolean;
+    counts_by_table:Record<string,number>;total_database_records:number;employee_count:number;
+    biometric_file_count:number;biometric_storage_bytes:number;
+  }>(`/api/developer/companies/${id}/permanent-delete-preview`),
+  permanentlyDeleteCompany:(id:number,confirm_company_name:string)=>developerRequest<{
+    message:string;company:{company_id:number;company_name:string;company_email:string|null};
+    deleted_related_records:Record<string,number>;biometric_files_removed:boolean;audit_recorded:boolean;
+  }>(`/api/developer/companies/${id}/permanent-delete`,{method:'POST',body:JSON.stringify({confirm_company_name})}),
   updateCompany:(id:number,payload:Record<string,unknown>)=>developerRequest<{message:string}>(`/api/developer/companies/${id}`,{method:'PATCH',body:JSON.stringify(payload)}),
   plans:()=>developerRequest<SubscriptionPlan[]>('/api/developer/plans'),
   createPlan:(payload:Omit<SubscriptionPlan,'id'>)=>developerRequest<SubscriptionPlan>('/api/developer/plans',{method:'POST',body:JSON.stringify(payload)}),
