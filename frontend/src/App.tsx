@@ -12,6 +12,7 @@ import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyRep
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
 import { getInstallPrompt, isPwaInstalled, pwaEvents } from './pwa'
 import { saveOfflineDirectory, readOfflineDirectory, countPendingOfflinePunches } from './offlineAttendanceStore.js'
+import { formatAtendeaseDate, formatAtendeaseTime, formatAtendeaseDateTime } from './dateTimeUtils'
 
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
 
@@ -246,11 +247,7 @@ function MonthlyReportsPage() {
     const sign = difference > 0 ? '+' : difference < 0 ? '−' : ''
     return sign + Math.abs(difference).toFixed(1) + suffix
   }
-  const displayDate = (value: string, weekday = false) => new Date(value + 'T00:00:00').toLocaleDateString(undefined, {
-    weekday: weekday ? 'short' : undefined,
-    day: '2-digit',
-    month: 'short',
-  })
+  const displayDate = (value: string, _weekday = false) => formatAtendeaseDate(value)
   const statusLabel = (status: string) => ({
     completed: 'Completed',
     in_progress: 'In progress',
@@ -531,7 +528,7 @@ function MonthlyReportsPage() {
           <div className="punch-group-heading"><strong>{group}</strong><span>{events.length} events</span></div>
           <div className="table-wrap"><table className="attendance-table monthly-punch-table"><thead><tr><th>Date</th><th>Time</th><th>Employee ID</th><th>Employee Name</th><th>Event</th><th>Match Score (%)</th><th>Source</th><th>Record Status</th><th>Actions</th></tr></thead><tbody>
             {events.slice().sort((a, b) => b.occurred_at.localeCompare(a.occurred_at)).map(event => <tr key={event.id}>
-              <td>{event.occurred_at.slice(0, 10)}</td><td>{event.occurred_at.slice(11, 19)}</td><td>{event.employee_code}</td><td>{event.full_name}</td>
+              <td>{formatAtendeaseDate(event.occurred_at)}</td><td>{formatAtendeaseTime(event.occurred_at)}</td><td>{event.employee_code}</td><td>{event.full_name}</td>
               <td><span className={'punch-pill ' + event.event_type.toLowerCase()}>{event.event_type}</span></td>
               <td>{event.confidence === null ? '—' : (event.confidence * 100).toFixed(1)}</td><td>{event.source}</td><td>{event.is_voided ? 'VOIDED' : 'Valid'}</td>
               <td>{!event.is_voided ? <div className="monthly-punch-actions"><button className="secondary-btn" onClick={() => openMonthlyPunchEditor(event)}><Pencil size={13}/> Edit</button><button className="secondary-btn danger-btn" onClick={() => void deleteMonthlyPunch(event)}><Trash2 size={13}/> Delete</button></div> : '—'}</td>
@@ -611,7 +608,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
 
   const hhmm=(n:number)=>{const value=Math.max(0,Math.round(n||0));return String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0')}
   const signedMinutes=(n:number)=>n>0?'+'+n+' min':n<0?'−'+Math.abs(n)+' min':'0 min'
-  const displayDate=(value:string)=>new Date(value+'T00:00:00').toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'short',year:'numeric'})
+  const displayDate=(value:string)=>formatAtendeaseDate(value)
   const statusLabel=(value:string)=>({
     completed:'Completed',
     in_progress:'In progress',
@@ -816,7 +813,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
                     </div>
                   </section>
                   <section className="attendance-related-events"><h3>Related punch events</h3>
-                    {dailyEvents.filter(event=>event.employee_id===row.employee_id).map(event=><div key={event.id}><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span><strong>{event.occurred_at.slice(11,19)}</strong><small>{event.source}{event.is_voided?' · Voided':''}</small></div>)}
+                    {dailyEvents.filter(event=>event.employee_id===row.employee_id).map(event=><div key={event.id}><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span><strong>{formatAtendeaseTime(event.occurred_at)}</strong><small>{event.source}{event.is_voided?' · Voided':''}</small></div>)}
                     {!dailyEvents.some(event=>event.employee_id===row.employee_id)&&<p className="attendance-muted">No punch events recorded for this date.</p>}
                   </section>
                 </div>
@@ -856,7 +853,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
                 <div><small>Calendar</small><strong>{row.calendar_title||statusLabel(row.calendar_day_type)}</strong></div>
               </div></section>
               <section className="attendance-related-events"><h3>Related punch events</h3>
-                {dailyEvents.filter(event=>event.employee_id===row.employee_id).map(event=><div key={'mobile-event-'+event.id}><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span><strong>{event.occurred_at.slice(11,19)}</strong><small>{event.source}{event.is_voided?' · Voided':''}</small></div>)}
+                {dailyEvents.filter(event=>event.employee_id===row.employee_id).map(event=><div key={'mobile-event-'+event.id}><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span><strong>{formatAtendeaseTime(event.occurred_at)}</strong><small>{event.source}{event.is_voided?' · Voided':''}</small></div>)}
                 {!dailyEvents.some(event=>event.employee_id===row.employee_id)&&<p className="attendance-muted">No punch events recorded for this date.</p>}
               </section>
             </div>}
@@ -887,7 +884,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
         <thead><tr><th>DATE & TIME</th><th>EMPLOYEE</th><th>DEPARTMENT</th><th>EVENT</th><th>SOURCE</th><th>MATCH SCORE</th><th>RECORD STATUS</th><th>ADMIN ACTIONS</th></tr></thead>
         {punchEvents.map(event=><tbody key={event.id}>
           <tr className={event.is_voided?'voided-event-row':''}>
-            <td><strong>{event.occurred_at.slice(0,10)}</strong><small>{event.occurred_at.slice(11,19)}</small></td>
+            <td><strong>{formatAtendeaseDate(event.occurred_at)}</strong><small>{formatAtendeaseTime(event.occurred_at)}</small></td>
             <td><strong>{event.full_name}</strong><small>{event.employee_code}</small></td><td>{event.department||'Unassigned'}</td>
             <td><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span></td>
             <td>{event.source.replace(/_/g,' ')}</td><td>{event.confidence===null?'—':(event.confidence*100).toFixed(1)+'%'}</td>
@@ -897,7 +894,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
           {historyEventId===event.id&&<tr className="punch-audit-row"><td colSpan={8}>
             <div className="punch-audit-panel"><div><strong>Correction audit history</strong><button className="text-action" onClick={()=>setHistoryEventId(null)}>Close</button></div>
               {historyLoading?<p>Loading audit history…</p>:!correctionHistory.length?<p>No correction audit entries were found.</p>:correctionHistory.map((entry,index)=><article key={index}>
-                <span>Corrected by {entry.actor} · {entry.created_at}</span><p><b>Original:</b> {entry.before.occurred_at||'—'} <b>Corrected:</b> {entry.after.occurred_at||'—'}</p><small>Reason: {entry.reason||'Not recorded'}</small>
+                <span>Corrected by {entry.actor} · {formatAtendeaseDateTime(entry.created_at)}</span><p><b>Original:</b> {entry.before.occurred_at?formatAtendeaseDateTime(entry.before.occurred_at):'—'} <b>Corrected:</b> {entry.after.occurred_at?formatAtendeaseDateTime(entry.after.occurred_at):'—'}</p><small>Reason: {entry.reason||'Not recorded'}</small>
               </article>)}
             </div>
           </td></tr>}
@@ -908,10 +905,10 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
       <div className="punch-mobile-list">
         {punchEvents.map(event=><article className={'punch-mobile-card '+(event.is_voided?'voided-event-row':'')} key={'mobile-punch-'+event.id}>
           <div className="punch-mobile-card-top"><div><strong>{event.full_name}</strong><small>{event.employee_code} · {event.department||'Unassigned'}</small></div><span className={'punch-record-status '+(event.is_voided?'voided':'valid')}>{event.is_voided?'Voided':'Valid'}</span></div>
-          <div className="punch-mobile-card-meta"><div><small>Date & time</small><strong>{event.occurred_at.slice(0,10)} · {event.occurred_at.slice(11,19)}</strong></div><div><small>Event</small><strong><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span></strong></div><div><small>Source</small><strong>{event.source.replace(/_/g,' ')}</strong></div><div><small>Match score</small><strong>{event.confidence===null?'—':(event.confidence*100).toFixed(1)+'%'}</strong></div></div>
+          <div className="punch-mobile-card-meta"><div><small>Date & time</small><strong>{formatAtendeaseDateTime(event.occurred_at)}</strong></div><div><small>Event</small><strong><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span></strong></div><div><small>Source</small><strong>{event.source.replace(/_/g,' ')}</strong></div><div><small>Match score</small><strong>{event.confidence===null?'—':(event.confidence*100).toFixed(1)+'%'}</strong></div></div>
           <div className="punch-mobile-actions">{!event.is_voided&&<button className="text-action" onClick={()=>openCorrection(event)}>Correct time</button>}{event.source==='admin_correction'&&<button className="text-action" onClick={()=>showCorrectionHistory(event.id)}>{historyEventId===event.id?'Hide audit history':'Audit history'}</button>}</div>
           {historyEventId===event.id&&<div className="punch-audit-panel"><div><strong>Correction audit history</strong><button className="text-action" onClick={()=>setHistoryEventId(null)}>Close</button></div>
-            {historyLoading?<p>Loading audit history…</p>:!correctionHistory.length?<p>No correction audit entries were found.</p>:correctionHistory.map((entry,index)=><article key={index}><span>Corrected by {entry.actor} · {entry.created_at}</span><p><b>Original:</b> {entry.before.occurred_at||'—'} <b>Corrected:</b> {entry.after.occurred_at||'—'}</p><small>Reason: {entry.reason||'Not recorded'}</small></article>)}
+            {historyLoading?<p>Loading audit history…</p>:!correctionHistory.length?<p>No correction audit entries were found.</p>:correctionHistory.map((entry,index)=><article key={index}><span>Corrected by {entry.actor} · {formatAtendeaseDateTime(entry.created_at)}</span><p><b>Original:</b> {entry.before.occurred_at?formatAtendeaseDateTime(entry.before.occurred_at):'—'} <b>Corrected:</b> {entry.after.occurred_at?formatAtendeaseDateTime(entry.after.occurred_at):'—'}</p><small>Reason: {entry.reason||'Not recorded'}</small></article>)}
           </div>}
         </article>)}
         {punchLoading&&<div className="attendance-mobile-empty">Loading punch records…</div>}
@@ -974,9 +971,9 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
 
     {editingEvent&&<Modal title="Correct punch timestamp" subtitle={editingEvent.full_name+' · '+editingEvent.event_type+' · '+editingEvent.employee_code} onClose={()=>!savingCorrection&&setEditingEvent(null)}>
       <form className="dialog-form" onSubmit={saveCorrection}>
-        <div className="dialog-info"><span>Original timestamp · retained in audit history</span><strong>{editingEvent.occurred_at}</strong></div>
+        <div className="dialog-info"><span>Original timestamp · retained in audit history</span><strong>{formatAtendeaseDateTime(editingEvent.occurred_at)}</strong></div>
         <label>Corrected local date and time<input type="datetime-local" value={editEventTime} onChange={e=>setEditEventTime(e.target.value)} required/></label>
-        <div className="dialog-info"><span>New timestamp</span><strong>{editEventTime?editEventTime.replace('T',' '):'Choose a corrected timestamp'}</strong></div>
+        <div className="dialog-info"><span>New timestamp</span><strong>{editEventTime?formatAtendeaseDateTime(editEventTime):'Choose a corrected timestamp'}</strong></div>
         <label>Reason for correction<textarea value={editReason} onChange={e=>setEditReason(e.target.value)} minLength={5} rows={3} required placeholder="Explain why this timestamp needs correction."/></label>
         <p className="field-hint">The IN/OUT event type cannot be changed when linked to a managed session. Saving requires confirmation and writes the original timestamp, corrected timestamp, administrator and correction time to the audit trail.</p>
         <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setEditingEvent(null)} disabled={savingCorrection}>Cancel</button><button className="primary-btn" disabled={savingCorrection||editReason.trim().length<5}>{savingCorrection?'Saving…':'Review and save correction'}</button></div>
@@ -1614,8 +1611,8 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
   const backendLabel = backendStatus==='connected' ? 'Backend connected'
     : backendStatus==='auth' ? 'Login expired'
     : backendStatus==='offline' ? 'Backend offline' : 'Checking backend'
-  const dateLabel = currentTime.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Kolkata'})
-  const timeLabel = currentTime.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Kolkata'})
+  const dateLabel = formatAtendeaseDate(currentTime)
+  const timeLabel = formatAtendeaseTime(currentTime)
   const isCameraReady = cameraStatus==='ready'
   const terminalUnavailable = !isCameraReady || backendStatus!=='connected'
 
@@ -2231,7 +2228,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
                 <td>{employee.full_name}<small>Record #{employee.id}</small></td>
                 <td>{employee.department_name||'Unassigned'}</td>
                 <td><span className={`dev-pill ${employee.is_active?'':'off'}`}>{employee.is_active?'Active':'Inactive'}</span></td>
-                <td>{employee.created_at?new Date(employee.created_at).toLocaleDateString():'—'}</td>
+                <td>{employee.created_at?formatAtendeaseDate(employee.created_at):'—'}</td>
                 <td><button className="text-btn danger" onClick={()=>void openEmployeePermanentDelete(employee)} disabled={savingEmployeeDelete}><Trash2 size={13}/> Delete permanently</button></td>
               </tr>)}
               {!employeeDirectoryRows.length&&<tr><td colSpan={6} className="empty-cell">{loadingEmployees?'Loading employees…':employeeCompanyId?'No employees found for this company and search.':'Select a company to load employees.'}</td></tr>}
@@ -2247,7 +2244,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
       {tab==='Plans'&&<><div className="dev-panel"><h2>Create subscription plan</h2><p className="dev-muted">Prices and entitlements are metadata only; billing and payment collection are not connected in this phase.</p><form className="dev-form" onSubmit={savePlan}>
         <label>Plan name<input value={planName} onChange={e=>setPlanName(e.target.value)} required minLength={2}/></label><label>Monthly price (₹)<input type="number" min="0" value={monthly} onChange={e=>setMonthly(e.target.value)} required/></label><label>Annual price (₹)<input type="number" min="0" value={annual} onChange={e=>setAnnual(e.target.value)} required/></label><label>Max employees<input type="number" min="1" value={maxEmployees} onChange={e=>setMaxEmployees(e.target.value)} required/></label><label>Max admins<input type="number" min="1" value={maxAdmins} onChange={e=>setMaxAdmins(e.target.value)} required/></label><label>Storage limit (MB)<input type="number" min="1" value={storage} onChange={e=>setStorage(e.target.value)} required/></label><button className="primary-btn">Create plan</button>
       </form></div><div className="dev-panel"><h2>Subscription plans</h2><div className="dev-table"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Annual</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>{plans.map(p=><tr key={p.id}><td><strong>{p.name}</strong></td><td>₹{p.monthly_price.toLocaleString('en-IN')}</td><td>₹{p.annual_price.toLocaleString('en-IN')}</td><td>{p.max_employees}</td><td>{p.max_admins}</td><td>{p.storage_limit_mb} MB</td><td><span className={`dev-pill ${p.is_active?'':'off'}`}>{p.is_active?'Active':'Disabled'}</span></td><td><button className="secondary-btn" onClick={()=>togglePlan(p)}>{p.is_active?'Disable':'Enable'}</button></td></tr>)}</tbody></table></div></div></>}
-      {tab==='Audit'&&<div className="dev-panel"><h2>Developer audit log</h2><p className="dev-muted">Authentication outcomes and developer changes to company and plan configuration.</p><div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>{audit.map(x=><tr key={x.id}><td>{new Date(x.created_at).toLocaleString()}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td><small>{x.details||'—'}</small></td></tr>)}</tbody></table></div>{!audit.length&&<p className="dev-muted">No developer audit events yet.</p>}</div>}
+      {tab==='Audit'&&<div className="dev-panel"><h2>Developer audit log</h2><p className="dev-muted">Authentication outcomes and developer changes to company and plan configuration.</p><div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>{audit.map(x=><tr key={x.id}><td>{formatAtendeaseDateTime(x.created_at)}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td><small>{x.details||'—'}</small></td></tr>)}</tbody></table></div>{!audit.length&&<p className="dev-muted">No developer audit events yet.</p>}</div>}
       {tab==='Testing'&&<div className="dev-panel"><h2>Developer attendance testing</h2><p className="dev-muted">Choose a company workspace to create and remove isolated test punches. These operations are developer-authorized and scoped to the selected company.</p><label>Company workspace<select className="date-input" value={testingCompanyId} onChange={e=>setTestingCompanyId(e.target.value)}><option value="">Select company</option>{(data?.companies||[]).map(company=><option key={company.company_id} value={company.company_id}>{company.company_name} · ID {company.company_id}</option>)}</select></label>{testingCompanyId?<TestingPage employees={[]} developerCompanyId={Number(testingCompanyId)}/>:<p className="dev-muted">Select a company to load its active employees and testing punches.</p>}</div>}
       {tab==='Terminal sessions'&&<div className="dev-panel">
         <h2>Platform terminal session management</h2>
@@ -2267,7 +2264,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
           {[{label:'Listed sessions',value:terminalRows.length},{label:'Active',value:terminalRows.filter(x=>x.status==='Active').length},{label:'Expired',value:terminalRows.filter(x=>x.status==='Expired').length},{label:'Revoked',value:terminalRows.filter(x=>x.status==='Revoked').length}].map(x=><div className="dev-kpi" key={x.label}><span>{x.label}</span><strong>{x.value}</strong></div>)}
         </div>
         <div className="dev-table"><table><thead><tr><th>Company / Terminal</th><th>Status</th><th>Last activity</th><th>Valid until</th><th>IP address</th><th>Action</th></tr></thead><tbody>
-          {terminalRows.map(row=><tr key={row.session_id}><td><strong>{row.company_name}</strong><small>{row.username} · Company ID {row.company_id}</small></td><td><span className={'dev-pill '+(row.status==='Active'?'':'off')}>{row.status}</span></td><td>{row.last_activity_at?new Date(row.last_activity_at).toLocaleString():'—'}</td><td>{row.expires_at?new Date(row.expires_at).toLocaleString():'—'}</td><td>{row.ip_address||'—'}</td><td><div className="dev-actions"><button className="small-btn" disabled={terminalRenewingId===row.session_id||row.status==='Revoked'||!row.user_active||!row.company_active} onClick={()=>void renewOneTerminal(row.session_id)}>Renew 30 days</button><button className="secondary-btn" disabled={terminalRenewingId===row.session_id||row.status==='Revoked'} onClick={()=>void revokePlatformTerminal(row.session_id)}>Revoke</button></div></td></tr>)}
+          {terminalRows.map(row=><tr key={row.session_id}><td><strong>{row.company_name}</strong><small>{row.username} · Company ID {row.company_id}</small></td><td><span className={'dev-pill '+(row.status==='Active'?'':'off')}>{row.status}</span></td><td>{row.last_activity_at?formatAtendeaseDateTime(row.last_activity_at):'—'}</td><td>{row.expires_at?formatAtendeaseDateTime(row.expires_at):'—'}</td><td>{row.ip_address||'—'}</td><td><div className="dev-actions"><button className="small-btn" disabled={terminalRenewingId===row.session_id||row.status==='Revoked'||!row.user_active||!row.company_active} onClick={()=>void renewOneTerminal(row.session_id)}>Renew 30 days</button><button className="secondary-btn" disabled={terminalRenewingId===row.session_id||row.status==='Revoked'} onClick={()=>void revokePlatformTerminal(row.session_id)}>Revoke</button></div></td></tr>)}
           {!terminalRows.length&&<tr><td colSpan={6} className="empty-cell">{terminalLoading?'Loading terminal sessions…':'No terminal login sessions match this filter.'}</td></tr>}
         </tbody></table></div>
         <p className="dev-muted">Security: renewal is restricted to non-revoked sessions for active terminal accounts in active companies. All renewal actions are recorded in the developer audit log. For a revoked session, sign in on the terminal device again.</p>
@@ -2509,17 +2506,17 @@ function SessionReviewPage() {
       <div className="session-review-list">
         {(reviewFilter==='all'||reviewFilter==='pending')&&visiblePending.map(row=><article className="session-review-item" key={'browser-'+row.id}>
           <div className="review-item-main"><div className="review-item-identity"><span className="review-avatar"><UserRound size={18}/></span><div><strong>{row.full_name}</strong><small>{row.employee_code} · Browser scan</small></div></div><span className="review-state pending">Pending approval</span></div>
-          <div className="review-item-details"><div><small>Original IN</small><strong>{row.session_started_at}</strong></div><div><small>Scan captured</small><strong>{row.captured_at}</strong><small>Recognition {(row.confidence*100).toFixed(1)}%</small></div><div><small>Session age</small><strong>{row.session_age_hours.toFixed(1)} hours</strong></div></div>
+          <div className="review-item-details"><div><small>Original IN</small><strong>{formatAtendeaseDateTime(row.session_started_at)}</strong></div><div><small>Scan captured</small><strong>{formatAtendeaseDateTime(row.captured_at)}</strong><small>Recognition {(row.confidence*100).toFixed(1)}%</small></div><div><small>Session age</small><strong>{row.session_age_hours.toFixed(1)} hours</strong></div></div>
           <div className="review-item-actions"><button className="primary-btn" onClick={()=>openPending(row,'close_previous_and_start_new')}>Enter missed OUT + start new day</button><button className="secondary-btn" onClick={()=>openPending(row,'use_pending_as_previous_out')}>Use captured time as previous OUT</button></div>
         </article>)}
         {(reviewFilter==='all'||reviewFilter==='pending')&&visibleOffline.map(row=><article className="session-review-item" key={'android-'+row.id}>
           <div className="review-item-main"><div className="review-item-identity"><span className="review-avatar android"><ScanFace size={18}/></span><div><strong>{row.full_name}</strong><small>{row.employee_code} · Android terminal</small></div></div><span className="review-state pending">Pending approval</span></div>
-          <div className="review-item-details"><div><small>Original IN</small><strong>{row.session_started_at||'Unavailable'}</strong></div><div><small>Captured {row.event_type}</small><strong>{row.captured_at||'Timestamp unavailable'}</strong><small>Recognition {(row.confidence*100).toFixed(1)}%{row.additional_pending_count>0?' · '+row.additional_pending_count+' later scan(s) queued':''}</small></div><div><small>Session age</small><strong>{row.session_age_hours!==null?row.session_age_hours.toFixed(1)+' hours':'Unavailable'}</strong></div></div>
+          <div className="review-item-details"><div><small>Original IN</small><strong>{row.session_started_at?formatAtendeaseDateTime(row.session_started_at):'Unavailable'}</strong></div><div><small>Captured {row.event_type}</small><strong>{row.captured_at?formatAtendeaseDateTime(row.captured_at):'Timestamp unavailable'}</strong><small>Recognition {(row.confidence*100).toFixed(1)}%{row.additional_pending_count>0?' · '+row.additional_pending_count+' later scan(s) queued':''}</small></div><div><small>Session age</small><strong>{row.session_age_hours!==null?row.session_age_hours.toFixed(1)+' hours':'Unavailable'}</strong></div></div>
           <div className="review-item-actions"><button className="primary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'close_previous_and_start_new'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Enter missed OUT + start new day</button><button className="secondary-btn" disabled={!row.captured_at||!row.session_started_at||row.event_type!=='OUT'} title={row.event_type!=='OUT'?'Only a captured Android OUT scan can be used as the previous session OUT.':''} onClick={()=>{setOfflineDialog({row,action:'use_pending_as_previous_out'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Use captured time as previous OUT</button></div>
         </article>)}
         {(reviewFilter==='all'||reviewFilter==='stale')&&visibleStale.map(row=><article className="session-review-item" key={'stale-'+row.id}>
           <div className="review-item-main"><div className="review-item-identity"><span className="review-avatar stale"><Clock3 size={18}/></span><div><strong>{row.full_name}</strong><small>{row.employee_code} · Open attendance session</small></div></div><span className="review-state stale">Stale · Review required</span></div>
-          <div className="review-item-details"><div><small>Original IN</small><strong>{row.started_at}</strong></div><div><small>Open duration</small><strong>{row.age_hours.toFixed(1)} hours</strong><small>Configured threshold: {threshold} hours</small></div><div className="review-timeline"><small>Recent activity</small>{row.recent_activity.length?row.recent_activity.slice(-3).map(x=><span key={x.id}>{x.event_type} · {x.occurred_at} · {x.source}</span>):<span>No later punch events</span>}</div></div>
+          <div className="review-item-details"><div><small>Original IN</small><strong>{formatAtendeaseDateTime(row.started_at)}</strong></div><div><small>Open duration</small><strong>{row.age_hours.toFixed(1)} hours</strong><small>Configured threshold: {threshold} hours</small></div><div className="review-timeline"><small>Recent activity</small>{row.recent_activity.length?row.recent_activity.slice(-3).map(x=><span key={x.id}>{x.event_type} · {formatAtendeaseDateTime(x.occurred_at)} · {x.source}</span>):<span>No later punch events</span>}</div></div>
           <div className="review-item-actions"><button className="primary-btn" onClick={()=>openStale(row,'record_out')}>Record missing OUT</button><button className="secondary-btn danger-outline" onClick={()=>openStale(row,'void_in')}>Void incorrect IN</button></div>
         </article>)}
         {!loading&&visiblePending.length===0&&visibleOffline.length===0&&visibleStale.length===0&&<div className="session-review-empty"><CheckCircle2 size={24}/><strong>No matching attendance exceptions</strong><span>Try another employee search or review filter.</span></div>}
@@ -2535,7 +2532,7 @@ function SessionReviewPage() {
     >
       <form className="dialog-form" onSubmit={submitOfflineReview}>
         {offlineError&&<div className="notice error-notice"><AlertCircle size={16}/><span>{offlineError}</span></div>}
-        <div className="dialog-info"><span>Original Android scan</span><strong>{offlineDialog.row.event_type} · {offlineDialog.row.captured_at}</strong></div>
+        <div className="dialog-info"><span>Original Android scan</span><strong>{offlineDialog.row.event_type} · {formatAtendeaseDateTime(offlineDialog.row.captured_at)}</strong></div>
         {offlineDialog.action==='close_previous_and_start_new'
           ? <label>Actual missing OUT date and time<input type="datetime-local" required value={offlinePreviousOutAt} onChange={e=>setOfflinePreviousOutAt(e.target.value)}/><small>The captured Android scan will automatically become the next day's IN at its original timestamp.</small></label>
           : <div className="notice warning-notice"><Clock3 size={16}/><span>The captured Android scan time itself will be recorded as the previous session's OUT. No new IN will be created.</span></div>}
@@ -2550,8 +2547,8 @@ function SessionReviewPage() {
       onClose={()=>!saving&&setPendingDialog(null)}
     >
       <form className="dialog-form" onSubmit={submitPending}>
-        <div className="dialog-info"><span>Original IN</span><strong>{pendingDialog.row.session_started_at}</strong></div>
-        <div className="dialog-info"><span>New scan captured (locked by server)</span><strong>{pendingDialog.row.captured_at}</strong></div>
+        <div className="dialog-info"><span>Original IN</span><strong>{formatAtendeaseDateTime(pendingDialog.row.session_started_at)}</strong></div>
+        <div className="dialog-info"><span>New scan captured (locked by server)</span><strong>{formatAtendeaseDateTime(pendingDialog.row.captured_at)}</strong></div>
         {pendingDialog.action==='close_previous_and_start_new'
           ? <label>Actual missing OUT date and time<input type="datetime-local" required value={previousOutAt} onChange={e=>setPreviousOutAt(e.target.value)}/><small>The captured scan will automatically become the next day's IN at its original timestamp.</small></label>
           : <div className="notice warning-notice"><Clock3 size={16}/><span>The captured scan time itself will be recorded as the previous session's OUT. No new IN will be created.</span></div>}
@@ -2566,7 +2563,7 @@ function SessionReviewPage() {
       onClose={()=>!saving&&setStaleDialog(null)}
     >
       <form className="dialog-form" onSubmit={submitStale}>
-        <div className="dialog-info"><span>Original IN</span><strong>{staleDialog.row.started_at}</strong></div>
+        <div className="dialog-info"><span>Original IN</span><strong>{formatAtendeaseDateTime(staleDialog.row.started_at)}</strong></div>
         {staleDialog.action==='record_out'
           ? <label>Actual OUT date and time<input type="datetime-local" required value={staleOutAt} onChange={e=>setStaleOutAt(e.target.value)}/></label>
           : <label className="check-field"><input type="checkbox" checked={confirmVoid} onChange={e=>setConfirmVoid(e.target.checked)}/> I confirm this original IN punch is erroneous.</label>}
@@ -3082,8 +3079,8 @@ function AdminSettingsPage() {
                 <td><strong>{device.username}</strong><small>Device ID #{device.id}</small></td>
                 <td>{device.device_name||'Android device'}</td>
                 <td><span className={'dev-pill '+(device.is_active?'':'off')}>{device.is_active?'Registered':'Revoked'}</span></td>
-                <td>{device.registered_at?new Date(device.registered_at).toLocaleString():'—'}</td>
-                <td>{device.last_seen_at?new Date(device.last_seen_at).toLocaleString():'—'}</td>
+                <td>{device.registered_at?formatAtendeaseDateTime(device.registered_at):'—'}</td>
+                <td>{device.last_seen_at?formatAtendeaseDateTime(device.last_seen_at):'—'}</td>
                 <td><div className="dev-actions">
                   <button type="button" className="small-btn" disabled={updatingAndroidDeviceId===device.id} onClick={()=>void resetAndroidDeviceBinding(device.id,device.username)}>{updatingAndroidDeviceId===device.id?'Updating…':'Reset binding'}</button>
                   <button type="button" className="secondary-btn" disabled={updatingAndroidDeviceId===device.id||!device.is_active} onClick={()=>void revokeAndroidDevice(device.id,device.username)}>Revoke</button>
@@ -3099,7 +3096,7 @@ function AdminSettingsPage() {
             <div className="settings-card-heading"><span className="settings-card-heading-icon"><ScanFace size={17}/></span><div><h3>Company terminals</h3><p>Only terminal accounts in this company are shown. Renewal extends the selected non-revoked session for 30 days.</p></div><span className="settings-event-count">{terminalSessions.length} sessions</span></div>
             <div className="settings-account-actions"><span>Renew all active and expired, non-revoked terminal sessions in this company.</span><button type="button" className="primary-btn" onClick={()=>void renewAllTerminalSessions()} disabled={renewingAllTerminals}>{renewingAllTerminals?'Renewing…':'Authenticate all terminals · 30 days'}</button></div>
             <div className="table-wrap"><table className="attendance-table settings-audit-table"><thead><tr><th>Terminal account</th><th>Status</th><th>Last activity</th><th>Valid until</th><th>Device / IP</th><th>Action</th></tr></thead><tbody>
-              {terminalSessions.map(row=><tr key={row.session_id}><td><strong>{row.username}</strong><small>Created {row.created_at?new Date(row.created_at).toLocaleString():'—'}</small></td><td><span className={'dev-pill '+(row.status==='Active'?'': 'off')}>{row.status}</span></td><td>{row.last_activity_at?new Date(row.last_activity_at).toLocaleString():'—'}</td><td>{row.expires_at?new Date(row.expires_at).toLocaleString():'—'}</td><td>{row.ip_address||'Not recorded'}</td><td><div className="dev-actions"><button type="button" className="small-btn" disabled={renewingTerminalId===row.session_id||row.status==='Revoked'||!row.is_active} onClick={()=>void renewTerminalSession(row.session_id)}>Renew 30 days</button><button type="button" className="secondary-btn" disabled={renewingTerminalId===row.session_id||row.status==='Revoked'} onClick={()=>void revokeTerminalSession(row.session_id)}>Revoke</button></div></td></tr>)}
+              {terminalSessions.map(row=><tr key={row.session_id}><td><strong>{row.username}</strong><small>Created {row.created_at?formatAtendeaseDateTime(row.created_at):'—'}</small></td><td><span className={'dev-pill '+(row.status==='Active'?'': 'off')}>{row.status}</span></td><td>{row.last_activity_at?formatAtendeaseDateTime(row.last_activity_at):'—'}</td><td>{row.expires_at?formatAtendeaseDateTime(row.expires_at):'—'}</td><td>{row.ip_address||'Not recorded'}</td><td><div className="dev-actions"><button type="button" className="small-btn" disabled={renewingTerminalId===row.session_id||row.status==='Revoked'||!row.is_active} onClick={()=>void renewTerminalSession(row.session_id)}>Renew 30 days</button><button type="button" className="secondary-btn" disabled={renewingTerminalId===row.session_id||row.status==='Revoked'} onClick={()=>void revokeTerminalSession(row.session_id)}>Revoke</button></div></td></tr>)}
               {!terminalSessions.length&&<tr><td colSpan={6} className="empty-cell">{terminalSessionsLoading?'Loading terminal sessions…':'No terminal login sessions found. A terminal appears here after its first successful login.'}</td></tr>}
             </tbody></table></div>
             <div className="settings-info-note"><ShieldCheck size={15}/><span>Expired sessions can be renewed without re-entering terminal credentials, provided the session has not been revoked and the terminal account remains active. Revoked sessions require a fresh login.</span></div>
@@ -3114,7 +3111,7 @@ function AdminSettingsPage() {
           <section className="settings-card settings-activity-card">
             <div className="settings-card-heading"><span className="settings-card-heading-icon"><History size={17} /></span><div><h3>Recent audit entries</h3><p>Recorded administrator actions, affected records and reasons where provided.</p></div><span className="settings-event-count">{audit.length} records</span></div>
             <div className="table-wrap"><table className="attendance-table settings-audit-table"><thead><tr><th>When</th><th>Administrator</th><th>Action</th><th>Record</th><th>Reason</th></tr></thead><tbody>
-              {audit.map(entry => <tr key={entry.id}><td>{entry.created_at}</td><td><strong>{entry.actor_username}</strong></td><td><span className="settings-action-label">{entry.action}</span></td><td>{entry.entity_type} · {entry.entity_id || '—'}</td><td>{entry.reason || '—'}</td></tr>)}
+              {audit.map(entry => <tr key={entry.id}><td>{formatAtendeaseDateTime(entry.created_at)}</td><td><strong>{entry.actor_username}</strong></td><td><span className="settings-action-label">{entry.action}</span></td><td>{entry.entity_type} · {entry.entity_id || '—'}</td><td>{entry.reason || '—'}</td></tr>)}
               {!audit.length && <tr><td colSpan={5} className="empty-cell">{loading ? 'Loading activity…' : 'No administrator activity has been recorded yet.'}</td></tr>}
             </tbody></table></div>
           </section>
@@ -3172,13 +3169,13 @@ function TestingPage({employees,developerCompanyId}:{employees:Employee[];develo
     <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Bulk test vector</h2><p>Paste one punch per line in chronological or reverse order. Format: YYYY-MM-DD HH:MM,IN or OUT.</p></div></div><label>Test vector<textarea rows={7} value={vector} onChange={e=>setVector(e.target.value)} placeholder="2026-11-05 23:00,IN&#10;2026-11-06 09:00,OUT" /></label><button className="primary-btn" disabled={busy||!employeeId||!vector.trim()} onClick={importVector}>{busy?'Importing…':'Validate & import vector'}</button><p className="attendance-disclaimer">All rows are assigned to the selected employee. Review the text carefully before importing; imported events affect attendance calculations and reports.</p></div>
     <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Test punches</h2><p>Only events created from this page are listed here. You can remove them without touching real camera punches.</p></div><input className="date-input" type="month" value={month} onChange={e=>setMonth(e.target.value)}/></div>
       <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date & time</th><th>Employee</th><th>Event</th><th></th></tr></thead><tbody>
-        {rows.map(x=><tr key={x.id}><td>{x.occurred_at}</td><td><strong>{x.full_name}</strong><small>{x.employee_code}</small></td><td><span className={`punch-pill ${x.event_type.toLowerCase()}`}>{x.event_type}</span></td><td><button className="text-action danger" onClick={()=>remove(x.id)}>Delete</button></td></tr>)}
+        {rows.map(x=><tr key={x.id}><td>{formatAtendeaseDateTime(x.occurred_at)}</td><td><strong>{x.full_name}</strong><small>{x.employee_code}</small></td><td><span className={`punch-pill ${x.event_type.toLowerCase()}`}>{x.event_type}</span></td><td><button className="text-action danger" onClick={()=>remove(x.id)}>Delete</button></td></tr>)}
         {!rows.length&&<tr><td colSpan={4} className="empty-cell">No testing punches for this month.</td></tr>}
       </tbody></table></div>
     </div>
     <p className="attendance-disclaimer">Testing punches affect attendance summaries and exports just like other punch events. They are marked with source “testing” and can be deleted here. Do not use this page for live employee attendance.</p>
     {deleteCandidate&&<Modal title="Delete testing punch?" subtitle={`${deleteCandidate.employee_code} · ${deleteCandidate.full_name}`} onClose={()=>setDeleteCandidate(null)}>
-      <div className="dialog-info"><span>Event</span><strong>{deleteCandidate.event_type} · {deleteCandidate.occurred_at}</strong></div>
+      <div className="dialog-info"><span>Event</span><strong>{deleteCandidate.event_type} · {formatAtendeaseDateTime(deleteCandidate.occurred_at)}</strong></div>
       <p className="dialog-copy">This removes only the temporary test punch. Real camera attendance events are not affected.</p>
       <div className="form-actions"><button className="secondary-btn" onClick={()=>setDeleteCandidate(null)}>Cancel</button><button className="primary-btn danger-btn" onClick={confirmRemove}>Delete test punch</button></div>
     </Modal>}
@@ -3224,25 +3221,10 @@ function DailyAttendanceOverview({
     hour:'2-digit',hourCycle:'h23',timeZone:'Asia/Kolkata',
   }).format(new Date()))
   const greeting=hour<12?'Good morning':hour<17?'Good afternoon':'Good evening'
-  const todayLabel=data?.work_date
-    ?new Date(data.work_date+'T12:00:00+05:30').toLocaleDateString('en-IN',{
-      weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Kolkata',
-    })
-    :'Today'
+  const todayLabel=data?.work_date?formatAtendeaseDate(data.work_date):'Today'
 
-  function formattedDate(value:string){
-    const datePart=value.slice(0,10)
-    return new Date(datePart+'T12:00:00+05:30').toLocaleDateString('en-IN',{
-      day:'2-digit',month:'short',timeZone:'Asia/Kolkata',
-    })
-  }
-  function formattedTime(value:string){
-    const datePart=value.slice(0,10)
-    const timePart=value.slice(11,19)||'00:00:00'
-    return new Date(datePart+'T'+timePart+'+05:30').toLocaleTimeString('en-IN',{
-      hour:'numeric',minute:'2-digit',hour12:true,timeZone:'Asia/Kolkata',
-    })
-  }
+  function formattedDate(value:string){return formatAtendeaseDate(value)}
+  function formattedTime(value:string){return formatAtendeaseTime(value)}
 
   const quickActions=[
     {label:'Add employee',description:'Register a team member',icon:Plus,action:onAddEmployee},
@@ -4084,9 +4066,7 @@ function App() {
 }
 
 function formatEmployeeDate(value: string) {
-  if (!value) return '—'
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? value.slice(0,10) : parsed.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})
+  return value ? formatAtendeaseDate(value) : '—'
 }
 
 function formatMinutes(value: number) {
@@ -4143,7 +4123,7 @@ function EmployeeProfilePanel({profile,loading,onBack,onEdit,onEnroll,onToggleSt
         {profile.history.map(row=><tr key={row.work_date}>
           <td>{formatEmployeeDate(row.work_date)}</td>
           <td><span className={`attendance-status ${row.status}`}>{row.status.replace(/_/g,' ')}</span></td>
-          <td>{row.first_in?.slice(11,16)||'—'}</td><td>{row.last_out?.slice(11,16)|| (row.open_session?'Open':'—')}</td>
+          <td>{row.first_in?formatAtendeaseTime(row.first_in):'—'}</td><td>{row.last_out?formatAtendeaseTime(row.last_out):(row.open_session?'Open':'—')}</td>
           <td>{formatMinutes(row.worked_minutes)}</td><td>{formatMinutes(row.required_minutes)}</td><td className={row.extra_minutes<0?'short-hours-value':''}>{row.extra_minutes>0?'+':''}{row.extra_minutes}</td><td>{row.sessions}</td>
         </tr>)}
         {!profile.history.length&&<tr><td colSpan={8} className="empty-cell">No attendance history found.</td></tr>}
