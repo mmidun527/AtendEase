@@ -2182,3 +2182,29 @@ body:has(.terminal-app-shell:fullscreen) #root,
 .session-review-empty svg{color:#39a477}.session-review-empty strong{color:#34465b;font-size:13px}
 @media(max-width:900px){.session-review-metrics{grid-template-columns:1fr 1fr}.session-review-metric:last-child{grid-column:1/-1}}
 @media(max-width:650px){.session-review-hero,.session-review-toolbar{align-items:stretch;flex-direction:column}.session-review-search{min-width:0;width:100%}.session-review-metrics{grid-template-columns:1fr}.session-review-metric:last-child{grid-column:auto}.session-review-item-details{grid-template-columns:1fr 1fr;padding-left:0}.review-item-actions{padding-left:0}.review-item-main{align-items:flex-start;flex-direction:column}.session-review-tabs{padding:0 12px;overflow-x:auto}.session-review-tabs button{white-space:nowrap}.session-review-list{padding-left:16px;padding-right:16px}}
+
+/* Guided company registration */
+.guided-registration-card{width:min(500px,100%);gap:17px}
+.guided-progress{display:flex;align-items:center;gap:12px;margin:2px 0 5px}
+.guided-progress-track{height:5px;flex:1;background:#e9eef5;border-radius:99px;overflow:hidden}
+.guided-progress-track span{display:block;height:100%;background:#2871df;border-radius:99px;transition:width .25s ease}
+.guided-progress small{font-size:9px!important;font-weight:700;letter-spacing:.8px;color:#71839a;white-space:nowrap}
+.guided-step-copy{display:flex;flex-direction:column;gap:7px;min-height:108px}
+.guided-step-copy .eyebrow{font-size:9px;letter-spacing:1.2px;color:#4778b5;font-weight:700}
+.guided-step-copy h1{font-size:27px;line-height:1.2}
+.guided-step-copy p{font-size:13px!important;color:#74849a;margin:0!important}
+.guided-registration-card label{gap:8px}
+.guided-registration-card label input{width:100%;padding:13px 14px;font-size:13px}
+.guided-registration-card .field-hint{font-weight:400}
+.guided-registration-card .google-signup-field{display:flex;flex-direction:column;gap:9px}
+.guided-registration-card .google-signup-field>label{font-size:11px;font-weight:600;color:#53677d}
+.guided-registration-card .google-button-area{min-height:42px;display:flex;align-items:center}
+.guided-registration-card .google-email-confirmed{padding:13px;border:1px solid #cfe5d7;background:#f1faf4;border-radius:9px;color:#246c46;font-size:12px;overflow-wrap:anywhere}
+.guided-registration-card .google-email-confirmed span{display:block;font-size:10px;color:#43815d;margin-top:4px}
+.guided-summary{display:flex;flex-direction:column;gap:6px;padding:13px;border:1px solid #e5ebf2;border-radius:10px;background:#f8fafc;color:#53677d;font-size:11px;overflow-wrap:anywhere}
+.guided-summary strong{color:#263d57;font-size:12px;margin-bottom:2px}
+.guided-actions{display:flex;gap:10px;margin-top:3px}
+.guided-actions>button{flex:1;min-width:0;justify-content:center}
+.guided-actions .auth-submit{margin-top:0}
+.guided-footer{text-align:center;font-size:10px!important;color:#91a0b1!important;margin:0!important}
+@media(max-width:480px){.auth-screen{padding:14px}.guided-registration-card{padding:23px}.guided-step-copy h1{font-size:24px}.guided-actions{flex-direction:column-reverse}}
