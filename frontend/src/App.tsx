@@ -1754,6 +1754,8 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
   const [company,setCompany]=useState('')
   const [googleEmail,setGoogleEmail]=useState('')
   const [googleIdToken,setGoogleIdToken]=useState('')
+  const [usernameAvailability,setUsernameAvailability]=useState<{status:'idle'|'checking'|'available'|'taken'|'error';message:string}>({status:'idle',message:''})
+  const [emailAvailability,setEmailAvailability]=useState<{status:'idle'|'checking'|'available'|'taken'|'error';message:string}>({status:'idle',message:''})
   const [registrationStep,setRegistrationStep]=useState(0)
   const googleButtonRef=useRef<HTMLDivElement|null>(null)
 
@@ -1766,12 +1768,21 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
       if(!googleWindow.google?.accounts?.id||!googleButtonRef.current)return
       googleWindow.google.accounts.id.initialize({client_id:clientId,callback:(response:{credential:string})=>{
         setGoogleIdToken(response.credential)
+        setEmailAvailability({status:'checking',message:'Checking whether this email is already registered…'})
         try{
           const payload=response.credential.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')
           const decoded=JSON.parse(atob(payload))
-          setGoogleEmail(String(decoded.email||''))
+          const email=String(decoded.email||'')
+          setGoogleEmail(email)
           setError('')
-        }catch{setError('Google sign-in succeeded, but the email could not be read. Please try again.')}
+          void authApi.checkCompanyEmail(response.credential).then(result=>{
+            setEmailAvailability({status:result.available?'available':'taken',message:result.message})
+          }).catch(err=>{
+            setEmailAvailability({status:'error',message:err instanceof Error?err.message:'Could not check this email. Please try again.'})
+          })
+        }catch{
+          setEmailAvailability({status:'error',message:'Google sign-in succeeded, but the email could not be read. Please try again.'})
+        }
       }})
       googleButtonRef.current.innerHTML=''
       googleWindow.google.accounts.id.renderButton(googleButtonRef.current,{theme:'outline',size:'large',shape:'rectangular',text:'signup_with',width:320})
@@ -1784,9 +1795,25 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
     }
   },[registering,registrationStep])
 
+  useEffect(()=>{
+    if(!registering||registrationStep!==1)return
+    const candidate=username.trim()
+    if(candidate.length<3){setUsernameAvailability({status:'idle',message:candidate?'Enter at least 3 characters.':''});return}
+    setUsernameAvailability({status:'checking',message:'Checking username availability…'})
+    let active=true
+    const timer=window.setTimeout(()=>{
+      void authApi.checkCompanyUsername(candidate).then(result=>{
+        if(active)setUsernameAvailability({status:result.available?'available':'taken',message:result.message})
+      }).catch(err=>{
+        if(active)setUsernameAvailability({status:'error',message:err instanceof Error?err.message:'Could not check username availability.'})
+      })
+    },350)
+    return ()=>{active=false;window.clearTimeout(timer)}
+  },[registering,registrationStep,username])
+
   function startRegistration(){
     setError('');setCompany('');setUsername('');setPassword('');setConfirmPassword('')
-    setGoogleEmail('');setGoogleIdToken('');setRegistrationStep(0);setRegistering(true)
+    setGoogleEmail('');setGoogleIdToken('');setUsernameAvailability({status:'idle',message:''});setEmailAvailability({status:'idle',message:''});setRegistrationStep(0);setRegistering(true)
   }
   function goBack(){
     if(registrationStep===0){setRegistering(false);setError('');return}
@@ -1815,10 +1842,12 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
       }
       if(registrationStep===1){
         if(username.trim().length<3){setError('Your username must contain at least 3 characters.');return}
+        if(usernameAvailability.status!=='available'){setError('Please choose a username that is available.');return}
         setRegistrationStep(2);return
       }
       if(registrationStep===2){
         if(!googleIdToken){setError('Please sign up with Google to verify your company email.');return}
+        if(emailAvailability.status!=='available'){setError('Please use a Google email address that is available.');return}
         setRegistrationStep(3);return
       }
       if(registrationStep===3){
@@ -1875,14 +1904,14 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
         <p>{stepContent.question}</p>
       </div>
       {registrationStep===0&&<label>Company name<input autoFocus value={company} onChange={e=>setCompany(e.target.value)} minLength={2} maxLength={160} placeholder="e.g. Acme Engineering" required/></label>}
-      {registrationStep===1&&<label>Company username<input autoFocus autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} minLength={3} maxLength={80} placeholder="Choose a unique username" required/><small className="field-hint">This username must be unique across AtendEase.</small></label>}
-      {registrationStep===2&&<div className="google-signup-field"><label>Company email</label>{googleEmail?<div className="google-email-confirmed">{googleEmail} <span>Verified with Google</span></div>:<div className="google-button-area" ref={googleButtonRef}/>}<small>{stepContent.hint}</small>{googleEmail&&<button type="button" className="text-action" onClick={()=>{setGoogleEmail('');setGoogleIdToken('')}}>Use another Google account</button>}</div>}
+      {registrationStep===1&&<label>Company username<input autoFocus autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} minLength={3} maxLength={80} placeholder="Choose a unique username" required/><small className="field-hint">This username must be unique across AtendEase.</small>{usernameAvailability.message&&<span className={'availability-message '+usernameAvailability.status}>{usernameAvailability.message}</span>}</label>}
+      {registrationStep===2&&<div className="google-signup-field"><label>Company email</label>{googleEmail?<div className="google-email-confirmed">{googleEmail} <span>Verified with Google</span></div>:<div className="google-button-area" ref={googleButtonRef}/>}<small>{stepContent.hint}</small>{emailAvailability.message&&<span className={'availability-message '+emailAvailability.status}>{emailAvailability.message}</span>}{googleEmail&&<button type="button" className="text-action" onClick={()=>{setGoogleEmail('');setGoogleIdToken('');setEmailAvailability({status:'idle',message:''})}}>Use another Google account</button>}</div>}
       {registrationStep===3&&<label>Password<input autoFocus type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={12} maxLength={200} placeholder="At least 12 characters" required/><small className="field-hint">{stepContent.hint}</small></label>}
       {registrationStep===4&&<><label>Confirm password<input autoFocus type="password" autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} minLength={12} maxLength={200} placeholder="Enter your password again" required/></label><div className="guided-summary"><strong>Company setup summary</strong><span>{company}</span><span>@{username}</span><span>{googleEmail}</span></div></>}
       {error&&<div className="inline-error">{error}</div>}
       <div className="guided-actions">
         <button type="button" className="secondary-btn" onClick={goBack} disabled={busy}>{registrationStep===0?'Back to sign in':'Back'}</button>
-        <button className="primary-btn auth-submit" disabled={busy||(registrationStep===2&&!googleIdToken)}>{busy?'Creating company…':registrationStep===4?'Create company account':'Continue'}</button>
+        <button className="primary-btn auth-submit" disabled={busy||(registrationStep===1&&usernameAvailability.status!=='available')||(registrationStep===2&&(!googleIdToken||emailAvailability.status!=='available'))}>{busy?'Creating company…':registrationStep===4?'Create company account':'Continue'}</button>
       </div>
       <p className="guided-footer">Your information is saved as you move through each step.</p>
     </>:<>
