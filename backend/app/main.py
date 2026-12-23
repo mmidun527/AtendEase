@@ -116,6 +116,7 @@ async def lifespan(app: FastAPI):
             for column, definition in additions.items():
                 if column not in company_columns:
                     connection.execute(text(f"ALTER TABLE companies ADD COLUMN {column} {definition}"))
+            connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_companies_email ON companies (email)"))
         if "company_suspension_history" in tables:
             history_columns = {c["name"] for c in inspect(engine).get_columns("company_suspension_history")}
             history_additions = {
