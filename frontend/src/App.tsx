@@ -1754,39 +1754,90 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
   const [company,setCompany]=useState('')
   const [googleEmail,setGoogleEmail]=useState('')
   const [googleIdToken,setGoogleIdToken]=useState('')
-  const [registrationOpen,setRegistrationOpen]=useState(false)
+  const [registrationStep,setRegistrationStep]=useState(0)
   const googleButtonRef=useRef<HTMLDivElement|null>(null)
-  useEffect(()=>{authApi.bootstrap().then(x=>setRegistrationOpen(x.registration_open)).catch(()=>{})},[])
+
   useEffect(()=>{
-    if(!registering)return
+    if(!registering||registrationStep!==2)return
     const clientId=import.meta.env.VITE_GOOGLE_CLIENT_ID
     const googleWindow=window as typeof window & {google?:any}
     if(!clientId||!googleButtonRef.current)return
     const renderGoogleButton=()=>{
       if(!googleWindow.google?.accounts?.id||!googleButtonRef.current)return
       googleWindow.google.accounts.id.initialize({client_id:clientId,callback:(response:{credential:string})=>{
-      setGoogleIdToken(response.credential)
-      try{const payload=response.credential.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');const decoded=JSON.parse(atob(payload));setGoogleEmail(String(decoded.email||''));setError('')}
-      catch{setError('Google sign-in succeeded, but the email could not be read. Please try again.')}
-    }})
-    googleButtonRef.current.innerHTML=''
+        setGoogleIdToken(response.credential)
+        try{
+          const payload=response.credential.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')
+          const decoded=JSON.parse(atob(payload))
+          setGoogleEmail(String(decoded.email||''))
+          setError('')
+        }catch{setError('Google sign-in succeeded, but the email could not be read. Please try again.')}
+      }})
+      googleButtonRef.current.innerHTML=''
       googleWindow.google.accounts.id.renderButton(googleButtonRef.current,{theme:'outline',size:'large',shape:'rectangular',text:'signup_with',width:320})
     }
     if(googleWindow.google?.accounts?.id)renderGoogleButton()
-    else {const script=document.querySelector('script[src="https://accounts.google.com/gsi/client"]');script?.addEventListener('load',renderGoogleButton)}
-    return ()=>{const script=document.querySelector('script[src="https://accounts.google.com/gsi/client"]');script?.removeEventListener('load',renderGoogleButton)}
-  },[registering])
+    else {
+      const script=document.querySelector('script[src="https://accounts.google.com/gsi/client"]')
+      script?.addEventListener('load',renderGoogleButton)
+      return ()=>script?.removeEventListener('load',renderGoogleButton)
+    }
+  },[registering,registrationStep])
+
+  function startRegistration(){
+    setError('');setCompany('');setUsername('');setPassword('');setConfirmPassword('')
+    setGoogleEmail('');setGoogleIdToken('');setRegistrationStep(0);setRegistering(true)
+  }
+  function goBack(){
+    if(registrationStep===0){setRegistering(false);setError('');return}
+    setError('')
+    setRegistrationStep(step=>step-1)
+  }
   async function submit(e:FormEvent) {
-    e.preventDefault();setBusy(true);setError('')
-    try {
-      if(developerMode){const data=await developerApi.login(username,password);sessionStorage.setItem('attendease_admin_token',data.access_token);sessionStorage.setItem('attendease_admin_username',data.username);sessionStorage.setItem('attendease_admin_role','developer');onLogin(data.access_token);return}
-      if(registering){
-        if(!googleIdToken){setError('Please continue with Google to verify your company email.');return}
-        if(password!==confirmPassword){setError('Passwords do not match.');return}
-        await authApi.registerCompany({company_name:company,username,google_id_token:googleIdToken,password})
-        setRegistering(false);setGoogleEmail('');setGoogleIdToken('');setPassword('');setConfirmPassword('')
-        setError('Company account created. Please sign in with your company username and password.');return
+    e.preventDefault()
+    setError('')
+    if(developerMode){
+      setBusy(true)
+      try{
+        const data=await developerApi.login(username,password)
+        sessionStorage.setItem('attendease_admin_token',data.access_token)
+        sessionStorage.setItem('attendease_admin_username',data.username)
+        sessionStorage.setItem('attendease_admin_role','developer')
+        onLogin(data.access_token)
+      }catch(err){setError(err instanceof Error?err.message:'Login failed')}
+      finally{setBusy(false)}
+      return
+    }
+    if(registering){
+      if(registrationStep===0){
+        if(company.trim().length<2){setError('Please enter a company name with at least 2 characters.');return}
+        setRegistrationStep(1);return
       }
+      if(registrationStep===1){
+        if(username.trim().length<3){setError('Your username must contain at least 3 characters.');return}
+        setRegistrationStep(2);return
+      }
+      if(registrationStep===2){
+        if(!googleIdToken){setError('Please sign up with Google to verify your company email.');return}
+        setRegistrationStep(3);return
+      }
+      if(registrationStep===3){
+        if(password.length<12){setError('Your password must contain at least 12 characters.');return}
+        setRegistrationStep(4);return
+      }
+      if(password!==confirmPassword){setError('Passwords do not match.');return}
+      setBusy(true)
+      try{
+        await authApi.registerCompany({company_name:company.trim(),username:username.trim(),google_id_token:googleIdToken,password})
+        setRegistering(false);setRegistrationStep(0);setGoogleEmail('');setGoogleIdToken('')
+        setPassword('');setConfirmPassword('')
+        setError('Company account created. Please sign in with your company username and password.')
+      }catch(err){setError(err instanceof Error?err.message:'Could not create company account')}
+      finally{setBusy(false)}
+      return
+    }
+    setBusy(true)
+    try{
       const fullscreenRoot=document.documentElement as HTMLElement & {requestFullscreen?:()=>Promise<void>}
       if(!document.fullscreenElement&&fullscreenRoot.requestFullscreen)fullscreenRoot.requestFullscreen().catch(()=>{})
       const result=await adminApi.login(username,password)
@@ -1798,21 +1849,51 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
       else{for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id','attendease_force_password_reset'])localStorage.removeItem(key)}
       if(result.force_password_reset)sessionStorage.setItem('attendease_force_password_reset','true');else sessionStorage.removeItem('attendease_force_password_reset')
       onLogin(result.access_token)
-    } catch(err){setError(err instanceof Error?err.message:'Login failed')} finally{setBusy(false)}
+    }catch(err){setError(err instanceof Error?err.message:'Login failed')}
+    finally{setBusy(false)}
   }
-  return <div className="auth-screen"><form className="auth-card" onSubmit={submit}>
+
+  const stepContent=[
+    {eyebrow:'YOUR COMPANY',title:"Let's get to know your company.",question:'First, what is your company called?',hint:'Use the name your employees and customers know.'},
+    {eyebrow:'YOUR SIGN-IN',title:'Choose your company username.',question:'What username would you like to use?',hint:'You will use this username whenever you sign in to AtendEase.'},
+    {eyebrow:'EMAIL VERIFICATION',title:'Which email should we connect?',question:'Verify your company email with Google.',hint:'This confirms that you own or can access this email address.'},
+    {eyebrow:'SECURE YOUR ACCOUNT',title:'Create a password.',question:'Choose a strong password for your company account.',hint:'Use at least 12 characters.'},
+    {eyebrow:'ALMOST THERE',title:'One last check.',question:'Please enter your password again.',hint:'This makes sure there are no typing mistakes.'},
+  ][registrationStep]
+
+  return <div className="auth-screen"><form className="auth-card guided-registration-card" onSubmit={submit}>
     <div className="brand-mark auth-mark"><img src="/brand/fingerprint-a.svg" alt="AtendEase" /></div>
-    <div className="eyebrow">ATENDEASE</div><h1>{registering?'Register your company':developerMode?'Developer sign in':'Sign in'}</h1>
-    <p>{registering?'Create your company workspace and owner account.':'Sign in with your company username and password.'}</p>
-    {registering&&<label>Company name<input value={company} onChange={e=>setCompany(e.target.value)} minLength={2} maxLength={160} required/></label>}
-    <label>{registering?'Company username':'Username'}<input autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} minLength={registering?3:1} maxLength={80} required/></label>
-    {registering&&<div className="google-signup-field"><label>Company email</label>{googleEmail?<div className="google-email-confirmed">{googleEmail} <span>Verified with Google</span></div>:<div className="google-button-area" ref={googleButtonRef}/>}<small>Use Google to verify the company email address.</small>{googleEmail&&<button type="button" className="text-action" onClick={()=>{setGoogleEmail('');setGoogleIdToken('')}}>Use another Google account</button>}</div>}
-    <label>Password<input type="password" autoComplete={registering?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} minLength={registering?12:1} maxLength={200} required/></label>
-    {registering&&<label>Confirm password<input type="password" autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} minLength={12} maxLength={200} required/></label>}
-    {error&&<div className={error.startsWith('Company account created')?'inline-success':'inline-error'}>{error}</div>}
-    <button className="primary-btn auth-submit" disabled={busy}>{busy?(registering?'Creating company…':'Signing in…'):(registering?'Create company account':'Sign in securely')}</button>
-    {!registering&&!developerMode&&!developerOnly&&<button type="button" className="secondary-btn" onClick={()=>{setError('');setCompany('');setUsername('');setPassword('');setConfirmPassword('');setGoogleEmail('');setGoogleIdToken('');setRegistering(true)}}>Register a new company</button>}
-    {registering&&<button type="button" className="text-action" onClick={()=>{setRegistering(false);setError('')}}>Back to sign in</button>}
+    <div className="eyebrow">ATENDEASE</div>
+    {registering?<>
+      <div className="guided-progress" aria-label={`Step ${registrationStep+1} of 5`}>
+        <div className="guided-progress-track"><span style={{width:`${(registrationStep+1)*20}%`}}/></div>
+        <small>STEP {registrationStep+1} OF 5</small>
+      </div>
+      <div className="guided-step-copy">
+        <div className="eyebrow">{stepContent.eyebrow}</div>
+        <h1>{stepContent.title}</h1>
+        <p>{stepContent.question}</p>
+      </div>
+      {registrationStep===0&&<label>Company name<input autoFocus value={company} onChange={e=>setCompany(e.target.value)} minLength={2} maxLength={160} placeholder="e.g. Acme Engineering" required/></label>}
+      {registrationStep===1&&<label>Company username<input autoFocus autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} minLength={3} maxLength={80} placeholder="Choose a unique username" required/><small className="field-hint">This username must be unique across AtendEase.</small></label>}
+      {registrationStep===2&&<div className="google-signup-field"><label>Company email</label>{googleEmail?<div className="google-email-confirmed">{googleEmail} <span>Verified with Google</span></div>:<div className="google-button-area" ref={googleButtonRef}/>}<small>{stepContent.hint}</small>{googleEmail&&<button type="button" className="text-action" onClick={()=>{setGoogleEmail('');setGoogleIdToken('')}}>Use another Google account</button>}</div>}
+      {registrationStep===3&&<label>Password<input autoFocus type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={12} maxLength={200} placeholder="At least 12 characters" required/><small className="field-hint">{stepContent.hint}</small></label>}
+      {registrationStep===4&&<><label>Confirm password<input autoFocus type="password" autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} minLength={12} maxLength={200} placeholder="Enter your password again" required/></label><div className="guided-summary"><strong>Company setup summary</strong><span>{company}</span><span>@{username}</span><span>{googleEmail}</span></div></>}
+      {error&&<div className="inline-error">{error}</div>}
+      <div className="guided-actions">
+        <button type="button" className="secondary-btn" onClick={goBack} disabled={busy}>{registrationStep===0?'Back to sign in':'Back'}</button>
+        <button className="primary-btn auth-submit" disabled={busy||(registrationStep===2&&!googleIdToken)}>{busy?'Creating company…':registrationStep===4?'Create company account':'Continue'}</button>
+      </div>
+      <p className="guided-footer">Your information is saved as you move through each step.</p>
+    </>:<>
+      <h1>{developerMode?'Developer sign in':'Sign in'}</h1>
+      <p>{developerMode?'Authorized developer access.':'Sign in with your company username and password.'}</p>
+      <label>Username<input autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} required/></label>
+      <label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label>
+      {error&&<div className={error.startsWith('Company account created')?'inline-success':'inline-error'}>{error}</div>}
+      <button className="primary-btn auth-submit" disabled={busy}>{busy?'Signing in…':'Sign in securely'}</button>
+      {!developerMode&&!developerOnly&&<button type="button" className="secondary-btn" onClick={startRegistration}>Register a new company</button>}
+    </>}
   </form></div>
 }
 function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
