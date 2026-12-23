@@ -1743,13 +1743,13 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
     </Modal>}
   </section>
 }
-function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
+function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;developerOnly?:boolean}) {
   const [username,setUsername]=useState('')
   const [password,setPassword]=useState('')
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   const [registering,setRegistering]=useState(false)
-  const [developerMode,setDeveloperMode]=useState(false)
+  const [developerMode,setDeveloperMode]=useState(developerOnly)
   const [company,setCompany]=useState('')
   const [role,setRole]=useState<'admin'|'terminal'>('admin')
   const [registrationOpen,setRegistrationOpen]=useState(false)
@@ -1800,8 +1800,8 @@ function AdminLogin({onLogin}:{onLogin:(token:string)=>void}) {
     <label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label>
     {error&&<div className="inline-error">{error}</div>}
     <button className="primary-btn auth-submit" disabled={busy}>{busy?(registering?'Registering…':'Signing in…'):(registering?'Create account':'Sign in securely')}</button>
-    {!registering&&!developerMode&&<button type="button" className="secondary-btn" onClick={()=>{setError('');setRole('admin');setRegistering(true)}}>Register a new company</button>}
-    {!registering&&<button type="button" className="text-action" onClick={()=>{setDeveloperMode(!developerMode);setError('')}}>{developerMode?'Company sign in':'Developer sign in'}</button>}
+    {!registering&&!developerMode&&!developerOnly&&<button type="button" className="secondary-btn" onClick={()=>{setError('');setRole('admin');setRegistering(true)}}>Register a new company</button>}
+    {!registering&&!developerOnly&&<></>}
     {registering&&<button type="button" className="text-action" onClick={()=>setRegistering(false)}>Back to sign in</button>}
   </form></div>
 }
@@ -3629,7 +3629,7 @@ function App() {
     return () => { current = false }
   }, [selectedEmployee?.id])
 
-  if (!sessionToken) return <AdminLogin onLogin={setSessionToken} />
+  if (!sessionToken) return <AdminLogin onLogin={setSessionToken} developerOnly={window.location.pathname.replace(/\\/+$/, '') === '/developer'} />
   if (role === 'developer') return <><DeveloperOverview onLogout={()=>{sessionStorage.clear();setSessionToken('')}} /><AppDialogHost /></>
   if (sessionStorage.getItem('attendease_force_password_reset') === 'true') return <PasswordChangeRequired onComplete={()=>{sessionStorage.clear();setSessionToken('')}} />
   if (role === 'terminal') return <div className="app-shell terminal-app-shell"><main className="main-content"><FaceTerminal autoFullscreen onLogout={()=>{for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id','attendease_force_password_reset']){sessionStorage.removeItem(key);localStorage.removeItem(key)}setSessionToken('')}} /></main></div>
