@@ -1036,6 +1036,16 @@ export const authApi = {
       '/api/auth/bootstrap-status'
     ),
 
+  checkCompanyUsername: (username: string) =>
+    request<{ available: boolean; message: string }>('/api/auth/check-username', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username }),
+    }),
+
+  checkCompanyEmail: (google_id_token: string) =>
+    request<{ available: boolean; email: string; message: string }>('/api/auth/check-company-email', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ google_id_token }),
+    }),
+
   registerCompany: (payload: { company_name: string; username: string; google_id_token: string; password: string }) =>
     request<{ id: number; username: string; role: string; company_name: string; company_id: number }>('/api/auth/register-company', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),

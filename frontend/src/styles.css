@@ -2208,3 +2208,13 @@ body:has(.terminal-app-shell:fullscreen) #root,
 .guided-actions .auth-submit{margin-top:0}
 .guided-footer{text-align:center;font-size:10px!important;color:#91a0b1!important;margin:0!important}
 @media(max-width:480px){.auth-screen{padding:14px}.guided-registration-card{padding:23px}.guided-step-copy h1{font-size:24px}.guided-actions{flex-direction:column-reverse}}
+
+/* Live registration availability feedback */
+.availability-message{display:block;font-size:11px;line-height:1.45;font-weight:600;margin-top:2px}
+.availability-message.checking{color:#64748b}
+.availability-message.available{color:#18834b}
+.availability-message.taken,.availability-message.error{color:#c0392b}
+.availability-message.idle{color:#8795a7}
+.guided-registration-card .availability-message:before{display:inline-block;margin-right:6px}
+.guided-registration-card .availability-message.available:before{content:"✓"}
+.guided-registration-card .availability-message.taken:before,.guided-registration-card .availability-message.error:before{content:"!"}
