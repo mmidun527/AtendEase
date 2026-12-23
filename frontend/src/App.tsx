@@ -1945,6 +1945,12 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [companyDialog,setCompanyDialog]=useState<{company:DeveloperCompany;kind:'rename'|'expiry'}|null>(null)
   const [companyDialogValue,setCompanyDialogValue]=useState('')
   const [companyConfirm,setCompanyConfirm]=useState<DeveloperCompany|null>(null)
+  const [companyDeleteTarget,setCompanyDeleteTarget]=useState<DeveloperCompany|null>(null)
+  const [companyDeletePreview,setCompanyDeletePreview]=useState<Awaited<ReturnType<typeof developerApi.companyDeletePreview>>|null>(null)
+  const [companyDeleteConfirmName,setCompanyDeleteConfirmName]=useState('')
+  const [companyDeleteFinalStep,setCompanyDeleteFinalStep]=useState(false)
+  const [loadingCompanyDeletePreview,setLoadingCompanyDeletePreview]=useState(false)
+  const [savingCompanyDelete,setSavingCompanyDelete]=useState(false)
   const [suspensionReason,setSuspensionReason]=useState('')
   const [savingCompany,setSavingCompany]=useState(false)
   const [employeeCompanyId,setEmployeeCompanyId]=useState('')
@@ -2074,6 +2080,44 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
     }finally{setSavingEmployeeDelete(false)}
   }
   const bytes=(n:number)=>n<1048576?`${(n/1024).toFixed(1)} KB`:`${(n/1048576).toFixed(1)} MB`
+  async function openCompanyPermanentDelete(company:DeveloperCompany){
+    setError('');setNotice('')
+    setCompanyDeleteTarget(company)
+    setCompanyDeletePreview(null)
+    setCompanyDeleteConfirmName('')
+    setCompanyDeleteFinalStep(false)
+    setLoadingCompanyDeletePreview(true)
+    try{
+      const preview=await developerApi.companyDeletePreview(company.company_id)
+      setCompanyDeletePreview(preview)
+    }catch(e){
+      setError(e instanceof Error?e.message:'Could not load company deletion preview')
+      setCompanyDeleteTarget(null)
+    }finally{setLoadingCompanyDeletePreview(false)}
+  }
+  async function confirmPermanentCompanyDelete(){
+    if(!companyDeleteTarget||!companyDeletePreview||savingCompanyDelete)return
+    if(companyDeleteConfirmName.trim()!==companyDeletePreview.company_name){
+      setError('Type the exact company name to confirm permanent deletion.')
+      return
+    }
+    setSavingCompanyDelete(true);setError('')
+    try{
+      const result=await developerApi.permanentlyDeleteCompany(companyDeleteTarget.company_id,companyDeleteConfirmName.trim())
+      const deletedId=companyDeleteTarget.company_id
+      setCompanyDeleteTarget(null);setCompanyDeletePreview(null);setCompanyDeleteConfirmName('');setCompanyDeleteFinalStep(false)
+      setNotice(result.message)
+      if(!result.biometric_files_removed){
+        setError('Company database records were deleted, but some face-enrollment files could not be removed. Check backend storage logs.')
+      }
+      if(Number(employeeCompanyId)===deletedId){
+        setEmployeeCompanyId('');setEmployeeDirectoryRows([]);setEmployeeDirectoryTotal(0)
+      }
+      await loadAll()
+    }catch(e){setError(e instanceof Error?e.message:'Could not permanently delete company')}
+    finally{setSavingCompanyDelete(false)}
+  }
+
   async function status(c:DeveloperCompany){
     setError('')
     setSuspensionReason('')
@@ -2153,7 +2197,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
       {tab==='Overview'&&<><div className="dev-kpis">
         {[{label:'Companies',value:data?.company_count},{label:'Active companies',value:data?.active_company_count},{label:'Suspended',value:data?.suspended_company_count},{label:'Accounts',value:data?.account_count},{label:'Employees',value:data?.employee_count},{label:'Active employees',value:data?.active_employee_count},{label:'Punch events',value:data?.punch_event_count},{label:'Enrollment storage',value:bytes(data?.storage_bytes||0)}].map(x=><div className="dev-kpi" key={x.label}><span>{x.label}</span><strong>{x.value??'—'}</strong></div>)}
       </div><div className="dev-panel"><h2>Company usage</h2><p className="dev-muted">Cross-company totals. Biometric images and face templates are never displayed in the dashboard.</p><div className="dev-table"><table><thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Employees</th><th>Accounts</th><th>Punch events</th></tr></thead><tbody>{(data?.companies||[]).slice(0,10).map(c=><tr key={c.company_id}><td><strong>{c.company_name}</strong><small>ID {c.company_id}</small></td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td>{c.plan_name}</td><td>{c.active_employees}/{c.max_employees}</td><td>{c.accounts}</td><td>{c.punch_events}</td></tr>)}</tbody></table></div></div></>}
-      {tab==='Companies'&&<div className="dev-panel"><h2>Company management</h2><p className="dev-muted">Rename workspaces, activate or suspend access, and assign subscription plans. Plan limits are enforced by the API.</p><input className="date-input dev-search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search company name or ID"/><div className="dev-table"><table><thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Subscription expiry</th><th>Actions</th></tr></thead><tbody>{companies.map(c=><tr key={c.company_id}><td><strong>{c.company_name}</strong><small>Created {c.created_at?new Date(c.created_at).toLocaleDateString():'—'}</small></td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td><select value={c.plan_id??''} onChange={e=>assignPlan(c,e.target.value)}><option value="">Custom</option>{plans.filter(p=>p.is_active).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></td><td>{c.active_employees}/{c.max_employees}</td><td>{c.admins}/{c.max_admins}</td><td>{c.storage_mb.toFixed(1)}/{c.storage_limit_mb} MB</td><td>{c.subscription_expires_at?new Date(c.subscription_expires_at).toLocaleDateString():'No expiry'}</td><td><div className="dev-actions"><button className="secondary-btn" onClick={()=>rename(c)}>Rename</button><button className="secondary-btn" onClick={()=>setExpiry(c)}>Set expiry</button><button className="small-btn" onClick={()=>status(c)}>{c.is_active?'Suspend':'Activate'}</button></div></td></tr>)}</tbody></table></div></div>}
+      {tab==='Companies'&&<div className="dev-panel"><h2>Company management</h2><p className="dev-muted">Rename workspaces, activate or suspend access, and assign subscription plans. Plan limits are enforced by the API.</p><input className="date-input dev-search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search company name or ID"/><div className="dev-table"><table><thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Subscription expiry</th><th>Actions</th></tr></thead><tbody>{companies.map(c=><tr key={c.company_id}><td><strong>{c.company_name}</strong><small>Created {c.created_at?new Date(c.created_at).toLocaleDateString():'—'}</small></td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td><select value={c.plan_id??''} onChange={e=>assignPlan(c,e.target.value)}><option value="">Custom</option>{plans.filter(p=>p.is_active).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></td><td>{c.active_employees}/{c.max_employees}</td><td>{c.admins}/{c.max_admins}</td><td>{c.storage_mb.toFixed(1)}/{c.storage_limit_mb} MB</td><td>{c.subscription_expires_at?new Date(c.subscription_expires_at).toLocaleDateString():'No expiry'}</td><td><div className="dev-actions"><button className="secondary-btn" onClick={()=>rename(c)}>Rename</button><button className="secondary-btn" onClick={()=>setExpiry(c)}>Set expiry</button><button className="small-btn" onClick={()=>status(c)}>{c.is_active?'Suspend':'Activate'}</button><button className="text-btn danger" onClick={()=>void openCompanyPermanentDelete(c)} disabled={savingCompanyDelete}><Trash2 size={13}/> Delete permanently</button></div></td></tr>)}</tbody></table></div></div>}
       {tab==='Companies'&&<div className="dev-panel dev-employee-cleanup-panel">
         <h2>Permanent employee cleanup</h2>
         <p className="dev-muted">Developer-only tool to permanently remove an employee and free their employee code for reuse. Choose a company to inspect its employees.</p>
@@ -2267,6 +2311,41 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
       <div className="form-actions">
         <button className="secondary-btn" disabled={savingEmployeeDelete} onClick={()=>{setEmployeeDeleteTarget(null);setEmployeeDeletePreview(null)}}>Cancel</button>
         <button className="primary-btn danger-btn" disabled={loadingEmployeePreview||!employeeDeletePreview||savingEmployeeDelete||employeeDeleteConfirmCode.trim().toUpperCase()!==employeeDeleteTarget.employee_code.trim().toUpperCase()||employeeDeleteReason.trim().length<5} onClick={()=>void confirmPermanentEmployeeDelete()}>{savingEmployeeDelete?'Deleting employee…':'Permanently delete employee'}</button>
+      </div>
+    </Modal>}
+    {companyDeleteTarget&&companyDeletePreview&&!companyDeleteFinalStep&&<Modal title="Permanently delete company?" subtitle={companyDeletePreview.company_name+' · Company ID '+companyDeletePreview.company_id} onClose={()=>{if(!savingCompanyDelete){setCompanyDeleteTarget(null);setCompanyDeletePreview(null)}}}>
+      <div className="dev-delete-warning">
+        <strong>This is a permanent, irreversible action.</strong>
+        <p>All data belonging to this company will be removed, including employee records, face templates and enrollment records, punch events, attendance sessions and summaries, user accounts, terminal sessions/devices, departments, shifts, calendars, settings, and company audit history. The global Developer audit log and other companies will remain.</p>
+      </div>
+      {loadingCompanyDeletePreview?<p className="dev-muted">Loading deletion preview…</p>:<>
+        <div className="dev-delete-summary">
+          <div><span>Company ID</span><strong>{companyDeletePreview.company_id}</strong></div>
+          <div><span>Company name</span><strong>{companyDeletePreview.company_name}</strong></div>
+          <div><span>Registered Google email</span><strong>{companyDeletePreview.company_email||'—'}</strong></div>
+          <div><span>Employees</span><strong>{companyDeletePreview.employee_count}</strong></div>
+          <div><span>Database records (estimated)</span><strong>{companyDeletePreview.total_database_records}</strong></div>
+          <div><span>Face-enrollment files</span><strong>{companyDeletePreview.biometric_file_count} · {(companyDeletePreview.biometric_storage_bytes/1024).toFixed(1)} KB</strong></div>
+          {Object.entries(companyDeletePreview.counts_by_table).map(([key,count])=><div key={key}><span>{key.replace(/_/g,' ')}</span><strong>{count}</strong></div>)}
+        </div>
+        <p className="dialog-copy">First confirmation: review the company identity and the data that will be permanently removed. The next step will require typing the exact company name.</p>
+      </>}
+      <div className="form-actions">
+        <button className="secondary-btn" disabled={savingCompanyDelete} onClick={()=>{setCompanyDeleteTarget(null);setCompanyDeletePreview(null)}}>Cancel</button>
+        <button className="primary-btn danger-btn" disabled={loadingCompanyDeletePreview||!companyDeletePreview||savingCompanyDelete} onClick={()=>{setCompanyDeleteFinalStep(true);setError('')}}>I understand — continue</button>
+      </div>
+    </Modal>}
+    {companyDeleteTarget&&companyDeletePreview&&companyDeleteFinalStep&&<Modal title="Final confirmation" subtitle={companyDeletePreview.company_name+' · ID '+companyDeletePreview.company_id} onClose={()=>{if(!savingCompanyDelete){setCompanyDeleteTarget(null);setCompanyDeletePreview(null);setCompanyDeleteFinalStep(false)}}}>
+      <div className="dev-delete-warning">
+        <strong>Last chance: this cannot be undone.</strong>
+        <p>Every company-owned database record and its server-side face-enrollment files will be deleted. This action cannot be reversed or recovered from the app.</p>
+      </div>
+      <label>Type the exact company name: {companyDeletePreview.company_name}
+        <input autoComplete="off" value={companyDeleteConfirmName} onChange={e=>setCompanyDeleteConfirmName(e.target.value)} placeholder={companyDeletePreview.company_name}/>
+      </label>
+      <div className="form-actions">
+        <button className="secondary-btn" disabled={savingCompanyDelete} onClick={()=>{setCompanyDeleteFinalStep(false);setCompanyDeleteConfirmName('');setError('')}}>Back</button>
+        <button className="primary-btn danger-btn" disabled={savingCompanyDelete||companyDeleteConfirmName.trim()!==companyDeletePreview.company_name} onClick={()=>void confirmPermanentCompanyDelete()}>{savingCompanyDelete?'Deleting company…':'Permanently delete company'}</button>
       </div>
     </Modal>}
     {companyConfirm&&<Modal title={companyConfirm.is_active?'Suspend company?':'Activate company?'} subtitle={companyConfirm.company_name} onClose={()=>{if(!savingCompany){setCompanyConfirm(null);setSuspensionReason('')}}}>
