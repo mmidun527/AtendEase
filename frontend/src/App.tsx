@@ -799,7 +799,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
                     {!row.sessions.length&&<p className="attendance-muted">No valid attendance sessions for this date.</p>}
                     {row.sessions.map((session,index)=><div className="attendance-session-card" key={row.employee_id+'-'+index}>
                       <div><strong>Session {index+1}</strong><small>{session.out_at?'Completed session':'Open session · OUT punch pending'}</small></div>
-                      <span>{session.in_at.slice(11,16)} → {session.out_at?formatAtendeaseTime(session.out_at):'Not punched OUT'}</span><b>{session.out_at?hhmm(session.minutes):'In progress'}</b>
+                      <span>{formatAtendeaseTime(session.in_at)} → {session.out_at?formatAtendeaseTime(session.out_at):'Not punched OUT'}</span><b>{session.out_at?hhmm(session.minutes):'In progress'}</b>
                     </div>)}
                   </section>
                   <section><h3>Day calculation</h3>
@@ -843,7 +843,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
                 {!row.sessions.length&&<p className="attendance-muted">No valid attendance sessions for this date.</p>}
                 {row.sessions.map((session,index)=><div className="attendance-session-card" key={'mobile-session-'+row.employee_id+'-'+index}>
                   <div><strong>Session {index+1}</strong><small>{session.out_at?'Completed session':'Open session · OUT punch pending'}</small></div>
-                  <span>{session.in_at.slice(11,16)} → {session.out_at?formatAtendeaseTime(session.out_at):'Not punched OUT'}</span><b>{session.out_at?hhmm(session.minutes):'In progress'}</b>
+                  <span>{formatAtendeaseTime(session.in_at)} → {session.out_at?formatAtendeaseTime(session.out_at):'Not punched OUT'}</span><b>{session.out_at?hhmm(session.minutes):'In progress'}</b>
                 </div>)}
               </section>
               <section><h3>Day calculation</h3><div className="attendance-detail-facts">
