@@ -319,9 +319,9 @@ function MonthlyReportsPage() {
             <td><strong>{row.full_name}</strong></td>
             <td>{row.department || 'Unassigned'}</td>
             <td><span className={'attendance-status ' + row.status}>{statusLabel(row.status)}</span></td>
-            <td>{row.first_in?.slice(11, 16) || '—'}</td>
-            <td>{row.last_out?.slice(11, 16) || (row.open_session ? 'In progress' : '—')}</td>
-            <td><div className="report-session-pattern">{row.sessions.length ? row.sessions.map((session, index) => <span key={index} className="report-session-chip">{session.in_at.slice(11, 16)}–{session.out_at ? session.out_at.slice(11, 16) : 'OPEN'}</span>) : <span className="report-session-empty">—</span>}</div></td>
+            <td>{row.first_in?formatAtendeaseTime(row.first_in):'—'}</td>
+            <td>{row.last_out?formatAtendeaseTime(row.last_out):(row.open_session?'In progress':'—')}</td>
+            <td><div className="report-session-pattern">{row.sessions.length ? row.sessions.map((session, index) => <span key={index} className="report-session-chip">{formatAtendeaseTime(session.in_at)}–{session.out_at?formatAtendeaseTime(session.out_at):'OPEN'}</span>) : <span className="report-session-empty">—</span>}</div></td>
             <td>{worked(row.total_minutes)}</td>
             <td>{worked(row.required_minutes)}</td>
             <td className={row.extra_minutes < 0 ? 'short-hours-value' : ''}>{row.open_session ? '00:00' : signedTime(row.extra_minutes)}</td>
@@ -785,8 +785,8 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
               <tr className={row.status==='short_hours'?'short-hours-row':''}>
                 <td className="attendance-code">{row.employee_code}</td>
                 <td><button className="attendance-employee-link" onClick={()=>onViewEmployee(row.employee_id)}>{row.full_name}</button></td>
-                <td>{row.department||'Unassigned'}</td><td>{row.first_in?.slice(11,16)||'—'}</td>
-                <td>{row.last_out?.slice(11,16)||(row.open_session?<span className="working-now">Working</span>:'—')}</td>
+                <td>{row.department||'Unassigned'}</td><td>{row.first_in?formatAtendeaseTime(row.first_in):'—'}</td>
+                <td>{row.last_out?formatAtendeaseTime(row.last_out):(row.open_session?<span className="working-now">Working</span>:'—')}</td>
                 <td className="numeric-cell">{hhmm(row.total_minutes)}</td><td className="numeric-cell">{hhmm(row.required_minutes)}</td>
                 <td className={row.extra_minutes<0?'short-hours-value numeric-cell':'numeric-cell'}>{row.open_session?'00:00':signedMinutes(row.extra_minutes)}</td>
                 <td className="numeric-cell">{hhmm(Math.round(row.ot_hours*60))}</td>
@@ -799,13 +799,13 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
                     {!row.sessions.length&&<p className="attendance-muted">No valid attendance sessions for this date.</p>}
                     {row.sessions.map((session,index)=><div className="attendance-session-card" key={row.employee_id+'-'+index}>
                       <div><strong>Session {index+1}</strong><small>{session.out_at?'Completed session':'Open session · OUT punch pending'}</small></div>
-                      <span>{session.in_at.slice(11,16)} → {session.out_at?.slice(11,16)||'Not punched OUT'}</span><b>{session.out_at?hhmm(session.minutes):'In progress'}</b>
+                      <span>{session.in_at.slice(11,16)} → {session.out_at?formatAtendeaseTime(session.out_at):'Not punched OUT'}</span><b>{session.out_at?hhmm(session.minutes):'In progress'}</b>
                     </div>)}
                   </section>
                   <section><h3>Day calculation</h3>
                     <div className="attendance-detail-facts">
-                      <div><small>First IN</small><strong>{row.first_in?.slice(11,16)||'—'}</strong></div>
-                      <div><small>Last OUT</small><strong>{row.last_out?.slice(11,16)||(row.open_session?'Pending':'—')}</strong></div>
+                      <div><small>First IN</small><strong>{row.first_in?formatAtendeaseTime(row.first_in):'—'}</strong></div>
+                      <div><small>Last OUT</small><strong>{row.last_out?formatAtendeaseTime(row.last_out):(row.open_session?'Pending':'—')}</strong></div>
                       <div><small>Working / required</small><strong>{hhmm(row.total_minutes)} / {hhmm(row.required_minutes)}</strong></div>
                       <div><small>Extra / shortage</small><strong className={row.extra_minutes<0?'short-hours-value':''}>{signedMinutes(row.extra_minutes)}</strong></div>
                       <div><small>Overtime</small><strong>{hhmm(Math.round(row.ot_hours*60))}</strong></div>
@@ -830,8 +830,8 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
               <span className={'attendance-status '+row.status}>{statusLabel(row.status)}</span>
             </div>
             <div className="attendance-mobile-metrics">
-              <div><small>First IN</small><strong>{row.first_in?.slice(11,16)||'—'}</strong></div>
-              <div><small>Last OUT</small><strong>{row.last_out?.slice(11,16)||(row.open_session?'Working':'—')}</strong></div>
+              <div><small>First IN</small><strong>{row.first_in?formatAtendeaseTime(row.first_in):'—'}</strong></div>
+              <div><small>Last OUT</small><strong>{row.last_out?formatAtendeaseTime(row.last_out):(row.open_session?'Working':'—')}</strong></div>
               <div><small>Worked</small><strong>{hhmm(row.total_minutes)}</strong></div>
               <div><small>Required</small><strong>{hhmm(row.required_minutes)}</strong></div>
               <div><small>Extra / short</small><strong className={row.extra_minutes<0?'short-hours-value':''}>{row.open_session?'00:00':signedMinutes(row.extra_minutes)}</strong></div>
@@ -843,7 +843,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
                 {!row.sessions.length&&<p className="attendance-muted">No valid attendance sessions for this date.</p>}
                 {row.sessions.map((session,index)=><div className="attendance-session-card" key={'mobile-session-'+row.employee_id+'-'+index}>
                   <div><strong>Session {index+1}</strong><small>{session.out_at?'Completed session':'Open session · OUT punch pending'}</small></div>
-                  <span>{session.in_at.slice(11,16)} → {session.out_at?.slice(11,16)||'Not punched OUT'}</span><b>{session.out_at?hhmm(session.minutes):'In progress'}</b>
+                  <span>{session.in_at.slice(11,16)} → {session.out_at?formatAtendeaseTime(session.out_at):'Not punched OUT'}</span><b>{session.out_at?hhmm(session.minutes):'In progress'}</b>
                 </div>)}
               </section>
               <section><h3>Day calculation</h3><div className="attendance-detail-facts">
@@ -1396,7 +1396,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
                 setMessage('Your scan was captured and is waiting for administrator review.')
                 speak('Your punch was captured and sent for administrator approval')
               } else if(result.event_type && result.occurred_at) {
-                const punchTime = result.occurred_at.replace('T',' ').slice(11,16)
+                const punchTime = formatAtendeaseTime(result.occurred_at)
                 const punchDateTime = result.occurred_at.replace('T',' ')
                 setLastPunch({type:result.event_type,time:result.occurred_at})
                 setRecentPunch({
