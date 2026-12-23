@@ -2165,6 +2165,14 @@ class RegistrationPayload(BaseModel):
     password: str = Field(min_length=12, max_length=200)
 
 
+class UsernameAvailabilityPayload(BaseModel):
+    username: str = Field(min_length=3, max_length=80)
+
+
+class GoogleEmailAvailabilityPayload(BaseModel):
+    google_id_token: str = Field(min_length=20, max_length=5000)
+
+
 class CompanyRegistrationPayload(BaseModel):
     company_name: str = Field(min_length=2, max_length=160)
     username: str = Field(min_length=3, max_length=80)
@@ -2239,6 +2247,42 @@ class DeveloperEmployeePermanentDeletePayload(BaseModel):
     )
 
 
+@app.post("/api/auth/check-username")
+def check_company_username(payload: UsernameAvailabilityPayload, db: Session = Depends(get_db)):
+    """Check whether a company username is available, without creating an account."""
+    username = payload.username.strip()
+    if len(username) < 3:
+        return {"available": False, "message": "Username must contain at least 3 characters."}
+    exists = db.query(models.AdminUser).filter(
+        func.lower(func.trim(models.AdminUser.username)) == username.lower()
+    ).first()
+    if exists:
+        return {"available": False, "message": "Username already taken. Choose another one."}
+    return {"available": True, "message": "Username available."}
+
+
+@app.post("/api/auth/check-company-email")
+def check_company_email(payload: GoogleEmailAvailabilityPayload, db: Session = Depends(get_db)):
+    """Verify the Google identity and check whether its email belongs to an existing company."""
+    from google.auth.transport import requests as google_requests
+    from google.oauth2 import id_token
+
+    client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    if not client_id:
+        raise HTTPException(status_code=503, detail="Google Sign-In is not configured yet.")
+    try:
+        identity = id_token.verify_oauth2_token(payload.google_id_token, google_requests.Request(), client_id)
+    except Exception:
+        raise HTTPException(status_code=401, detail="Google sign-in could not be verified. Please try again.")
+    email = str(identity.get("email", "")).strip().lower()
+    if identity.get("email_verified") is not True or not email:
+        raise HTTPException(status_code=401, detail="Use a Google account with a verified email address.")
+    exists = db.query(models.Company).filter(func.lower(func.trim(models.Company.email)) == email).first()
+    if exists:
+        return {"available": False, "email": email, "message": "This email is already registered to a company."}
+    return {"available": True, "email": email, "message": "Email available."}
+
+
 @app.post("/api/auth/register-company", status_code=201)
 def register_company(payload: CompanyRegistrationPayload, db: Session = Depends(get_db)):
     """Create a company and its first Admin after verifying the owner Google identity."""
@@ -2263,7 +2307,7 @@ def register_company(payload: CompanyRegistrationPayload, db: Session = Depends(
         raise HTTPException(status_code=422, detail="Company username must contain at least 3 characters.")
     if db.query(models.Company).filter(models.Company.email == email).first():
         raise HTTPException(status_code=409, detail="This Google email is already registered to a company. Please sign in or contact support.")
-    if db.query(models.AdminUser).filter(models.AdminUser.username == username).first():
+    if db.query(models.AdminUser).filter(func.lower(func.trim(models.AdminUser.username)) == username.lower()).first():
         raise HTTPException(status_code=409, detail="Company username already exists. Choose another username.")
     try:
         password_hash = hash_password(payload.password)
