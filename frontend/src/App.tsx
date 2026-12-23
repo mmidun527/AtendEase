@@ -1801,7 +1801,6 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
     {error&&<div className="inline-error">{error}</div>}
     <button className="primary-btn auth-submit" disabled={busy}>{busy?(registering?'Registering…':'Signing in…'):(registering?'Create account':'Sign in securely')}</button>
     {!registering&&!developerMode&&!developerOnly&&<button type="button" className="secondary-btn" onClick={()=>{setError('');setRole('admin');setRegistering(true)}}>Register a new company</button>}
-    {!registering&&!developerOnly&&<></>}
     {registering&&<button type="button" className="text-action" onClick={()=>setRegistering(false)}>Back to sign in</button>}
   </form></div>
 }
