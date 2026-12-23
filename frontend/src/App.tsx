@@ -1385,7 +1385,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
               setServiceState('locked')
               if(result.status === 'pending_admin_review') {
                 setLastPunch(null)
-                const capturedAt = result.observed_at || ''
+                const capturedAt = result.observed_at ? formatAtendeaseDateTime(result.observed_at) : ''
                 setFeedback({
                   kind:'pending',
                   title:'Administrator review required',
@@ -1397,8 +1397,8 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
                 speak('Your punch was captured and sent for administrator approval')
               } else if(result.event_type && result.occurred_at) {
                 const punchTime = formatAtendeaseTime(result.occurred_at)
-                const punchDateTime = result.occurred_at.replace('T',' ')
-                setLastPunch({type:result.event_type,time:result.occurred_at})
+                const punchDateTime = formatAtendeaseDateTime(result.occurred_at)
+                setLastPunch({type:result.event_type,time:punchDateTime})
                 setRecentPunch({
                   name:result.full_name,
                   code:result.employee_code,
