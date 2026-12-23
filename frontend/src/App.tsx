@@ -12,7 +12,7 @@ import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyRep
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
 import { getInstallPrompt, isPwaInstalled, pwaEvents } from './pwa'
 import { saveOfflineDirectory, readOfflineDirectory, countPendingOfflinePunches } from './offlineAttendanceStore.js'
-import { formatAtendeaseDate, formatAtendeaseTime, formatAtendeaseDateTime } from './dateTimeUtils'
+import { formatAtendeaseDate, formatAtendeaseTime, formatAtendeaseDateTime } from './dateTimeUtils.js'
 
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
 
