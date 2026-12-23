@@ -112,10 +112,11 @@ async def lifespan(app: FastAPI):
                     connection.execute(text(f"ALTER TABLE {table} ADD COLUMN company_id INTEGER NOT NULL DEFAULT 1"))
         if "companies" in tables:
             company_columns = {c["name"] for c in inspect(engine).get_columns("companies")}
-            additions = {"is_active":"BOOLEAN NOT NULL DEFAULT TRUE","plan_id":"INTEGER", "max_employees":"INTEGER NOT NULL DEFAULT 25", "max_admins":"INTEGER NOT NULL DEFAULT 1", "storage_limit_mb":"INTEGER NOT NULL DEFAULT 250", "subscription_expires_at":"TIMESTAMP NULL", "suspension_reason":"TEXT NULL", "suspended_at":"TIMESTAMP NULL", "suspension_expires_at":"TIMESTAMP NULL", "suspended_by":"VARCHAR(80) NULL"}
+            additions = {"email":"VARCHAR(254) NULL","is_active":"BOOLEAN NOT NULL DEFAULT TRUE","plan_id":"INTEGER", "max_employees":"INTEGER NOT NULL DEFAULT 25", "max_admins":"INTEGER NOT NULL DEFAULT 1", "storage_limit_mb":"INTEGER NOT NULL DEFAULT 250", "subscription_expires_at":"TIMESTAMP NULL", "suspension_reason":"TEXT NULL", "suspended_at":"TIMESTAMP NULL", "suspension_expires_at":"TIMESTAMP NULL", "suspended_by":"VARCHAR(80) NULL"}
             for column, definition in additions.items():
                 if column not in company_columns:
                     connection.execute(text(f"ALTER TABLE companies ADD COLUMN {column} {definition}"))
+            connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_companies_email ON companies (email)"))
         if "company_suspension_history" in tables:
             history_columns = {c["name"] for c in inspect(engine).get_columns("company_suspension_history")}
             history_additions = {
@@ -2164,6 +2165,13 @@ class RegistrationPayload(BaseModel):
     password: str = Field(min_length=12, max_length=200)
 
 
+class CompanyRegistrationPayload(BaseModel):
+    company_name: str = Field(min_length=2, max_length=160)
+    username: str = Field(min_length=3, max_length=80)
+    google_id_token: str = Field(min_length=20, max_length=5000)
+    password: str = Field(min_length=12, max_length=200)
+
+
 class AttendanceSettingsPayload(BaseModel):
     standard_required_hours: int = Field(ge=1, le=24)
     night_required_hours: int = Field(ge=1, le=24)
@@ -2230,6 +2238,59 @@ class DeveloperEmployeePermanentDeletePayload(BaseModel):
         max_length=500,
     )
 
+
+@app.post("/api/auth/register-company", status_code=201)
+def register_company(payload: CompanyRegistrationPayload, db: Session = Depends(get_db)):
+    """Create a company and its first Admin after verifying the owner Google identity."""
+    from google.auth.transport import requests as google_requests
+    from google.oauth2 import id_token
+
+    client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    if not client_id:
+        raise HTTPException(status_code=503, detail="Google Sign-In is not configured yet.")
+    try:
+        identity = id_token.verify_oauth2_token(payload.google_id_token, google_requests.Request(), client_id)
+    except Exception:
+        raise HTTPException(status_code=401, detail="Google sign-in could not be verified. Please try again.")
+    email = str(identity.get("email", "")).strip().lower()
+    if identity.get("email_verified") is not True or not email:
+        raise HTTPException(status_code=401, detail="Use a Google account with a verified email address.")
+    company_name = payload.company_name.strip()
+    username = payload.username.strip()
+    if len(company_name) < 2:
+        raise HTTPException(status_code=422, detail="Enter a valid company name.")
+    if len(username) < 3:
+        raise HTTPException(status_code=422, detail="Company username must contain at least 3 characters.")
+    if db.query(models.Company).filter(models.Company.email == email).first():
+        raise HTTPException(status_code=409, detail="This Google email is already registered to a company. Please sign in or contact support.")
+    if db.query(models.AdminUser).filter(models.AdminUser.username == username).first():
+        raise HTTPException(status_code=409, detail="Company username already exists. Choose another username.")
+    try:
+        password_hash = hash_password(payload.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        company = models.Company(name=company_name, email=email, is_active=True)
+        db.add(company)
+        db.flush()
+        starter = db.query(models.SubscriptionPlan).filter(models.SubscriptionPlan.name == "Starter", models.SubscriptionPlan.is_active.is_(True)).first()
+        if starter:
+            company.plan_id = starter.id
+            company.max_employees = starter.max_employees
+            company.max_admins = starter.max_admins
+            company.storage_limit_mb = starter.storage_limit_mb
+        db.info["company_id"] = company.id
+        user = models.AdminUser(username=username, password_hash=password_hash, role="admin", company_name=company.name, company_id=company.id)
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        return {"id": user.id, "username": user.username, "role": user.role, "company_name": company.name, "company_id": company.id}
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="That company username or Google email is already registered.") from exc
+    except Exception:
+        db.rollback()
+        raise
 
 @app.post("/api/auth/register", status_code=201)
 def register_account(payload: RegistrationPayload, db: Session = Depends(get_db), credentials=Depends(__import__("app.auth_service", fromlist=["bearer"]).bearer)):

@@ -1746,65 +1746,75 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
 function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;developerOnly?:boolean}) {
   const [username,setUsername]=useState('')
   const [password,setPassword]=useState('')
+  const [confirmPassword,setConfirmPassword]=useState('')
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   const [registering,setRegistering]=useState(false)
-  const [developerMode,setDeveloperMode]=useState(developerOnly)
+  const [developerMode]=useState(developerOnly)
   const [company,setCompany]=useState('')
-  const [role,setRole]=useState<'admin'|'terminal'>('admin')
+  const [googleEmail,setGoogleEmail]=useState('')
+  const [googleIdToken,setGoogleIdToken]=useState('')
   const [registrationOpen,setRegistrationOpen]=useState(false)
+  const googleButtonRef=useRef<HTMLDivElement|null>(null)
   useEffect(()=>{authApi.bootstrap().then(x=>setRegistrationOpen(x.registration_open)).catch(()=>{})},[])
+  useEffect(()=>{
+    if(!registering)return
+    const clientId=import.meta.env.VITE_GOOGLE_CLIENT_ID
+    const googleWindow=window as typeof window & {google?:any}
+    if(!clientId||!googleButtonRef.current)return
+    const renderGoogleButton=()=>{
+      if(!googleWindow.google?.accounts?.id||!googleButtonRef.current)return
+      googleWindow.google.accounts.id.initialize({client_id:clientId,callback:(response:{credential:string})=>{
+      setGoogleIdToken(response.credential)
+      try{const payload=response.credential.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');const decoded=JSON.parse(atob(payload));setGoogleEmail(String(decoded.email||''));setError('')}
+      catch{setError('Google sign-in succeeded, but the email could not be read. Please try again.')}
+    }})
+    googleButtonRef.current.innerHTML=''
+      googleWindow.google.accounts.id.renderButton(googleButtonRef.current,{theme:'outline',size:'large',shape:'rectangular',text:'signup_with',width:320})
+    }
+    if(googleWindow.google?.accounts?.id)renderGoogleButton()
+    else {const script=document.querySelector('script[src="https://accounts.google.com/gsi/client"]');script?.addEventListener('load',renderGoogleButton)}
+    return ()=>{const script=document.querySelector('script[src="https://accounts.google.com/gsi/client"]');script?.removeEventListener('load',renderGoogleButton)}
+  },[registering])
   async function submit(e:FormEvent) {
     e.preventDefault();setBusy(true);setError('')
-    let fullscreenRequest:Promise<void>|null=null
     try {
       if(developerMode){const data=await developerApi.login(username,password);sessionStorage.setItem('attendease_admin_token',data.access_token);sessionStorage.setItem('attendease_admin_username',data.username);sessionStorage.setItem('attendease_admin_role','developer');onLogin(data.access_token);return}
-      if(registering){await authApi.register({company_name:company,username,role,password});setRegistering(false);setRegistrationOpen(false);setError('Account created. Please sign in.');return}
-      // Start native fullscreen synchronously from the Sign in gesture, before awaiting the network.
+      if(registering){
+        if(!googleIdToken){setError('Please continue with Google to verify your company email.');return}
+        if(password!==confirmPassword){setError('Passwords do not match.');return}
+        await authApi.registerCompany({company_name:company,username,google_id_token:googleIdToken,password})
+        setRegistering(false);setGoogleEmail('');setGoogleIdToken('');setPassword('');setConfirmPassword('')
+        setError('Company account created. Please sign in with your company username and password.');return
+      }
       const fullscreenRoot=document.documentElement as HTMLElement & {requestFullscreen?:()=>Promise<void>}
-      if(!document.fullscreenElement&&fullscreenRoot.requestFullscreen){
-        fullscreenRequest=fullscreenRoot.requestFullscreen().catch(()=>{})
-      }
+      if(!document.fullscreenElement&&fullscreenRoot.requestFullscreen)fullscreenRoot.requestFullscreen().catch(()=>{})
       const result=await adminApi.login(username,password)
-      if(result.role!=='terminal'&&document.fullscreenElement){
-        try{await document.exitFullscreen()}catch{}
-      }
-      sessionStorage.setItem('attendease_admin_token',result.access_token)
-      sessionStorage.setItem('attendease_admin_username',result.username)
-      sessionStorage.setItem('attendease_admin_role',result.role)
-      sessionStorage.setItem('attendease_company_name',result.company_name || '')
-      sessionStorage.setItem('attendease_company_id',String(result.company_id || ''))
-      if(result.role==='terminal'){
-        for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id']) {
-          const value=sessionStorage.getItem(key)
-          if(value!==null) localStorage.setItem(key,value)
-        }
-      } else {
-        for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id','attendease_force_password_reset']) localStorage.removeItem(key)
-      }
-      if (result.force_password_reset) sessionStorage.setItem('attendease_force_password_reset','true')
-      else sessionStorage.removeItem('attendease_force_password_reset')
+      if(result.role!=='terminal'&&document.fullscreenElement){try{await document.exitFullscreen()}catch{}}
+      sessionStorage.setItem('attendease_admin_token',result.access_token);sessionStorage.setItem('attendease_admin_username',result.username)
+      sessionStorage.setItem('attendease_admin_role',result.role);sessionStorage.setItem('attendease_company_name',result.company_name||'')
+      sessionStorage.setItem('attendease_company_id',String(result.company_id||''))
+      if(result.role==='terminal'){for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id']){const value=sessionStorage.getItem(key);if(value!==null)localStorage.setItem(key,value)}}
+      else{for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id','attendease_force_password_reset'])localStorage.removeItem(key)}
+      if(result.force_password_reset)sessionStorage.setItem('attendease_force_password_reset','true');else sessionStorage.removeItem('attendease_force_password_reset')
       onLogin(result.access_token)
-    } catch(err) {
-      if(document.fullscreenElement){try{await document.exitFullscreen()}catch{}}
-      setError(err instanceof Error?err.message:'Login failed')
-    }
-    finally {setBusy(false)}
+    } catch(err){setError(err instanceof Error?err.message:'Login failed')} finally{setBusy(false)}
   }
   return <div className="auth-screen"><form className="auth-card" onSubmit={submit}>
     <div className="brand-mark auth-mark"><img src="/brand/fingerprint-a.svg" alt="AtendEase" /></div>
-    <div className="eyebrow">ATENDEASE</div><h1>{registering?'Register company account':developerMode?'Developer sign in':'Sign in'}</h1>
-    <p>{registering?'Create an account for your company. The first account must be Admin.':developerMode?'Authorized developer access.':'Sign in with your company account.'}</p>
-    {registering&&<><label>Company name<input value={company} onChange={e=>setCompany(e.target.value)} required/></label><label>Role<select value={role} onChange={e=>setRole(e.target.value as 'admin'|'terminal')}><option value="admin">Admin</option><option value="terminal" disabled>Terminal (create from company Settings)</option></select></label></>}
-    <label>Username<input autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} required/></label>
-    <label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label>
-    {error&&<div className="inline-error">{error}</div>}
-    <button className="primary-btn auth-submit" disabled={busy}>{busy?(registering?'Registering…':'Signing in…'):(registering?'Create account':'Sign in securely')}</button>
-    {!registering&&!developerMode&&!developerOnly&&<button type="button" className="secondary-btn" onClick={()=>{setError('');setRole('admin');setRegistering(true)}}>Register a new company</button>}
-    {registering&&<button type="button" className="text-action" onClick={()=>setRegistering(false)}>Back to sign in</button>}
+    <div className="eyebrow">ATENDEASE</div><h1>{registering?'Register your company':developerMode?'Developer sign in':'Sign in'}</h1>
+    <p>{registering?'Create your company workspace and owner account.':'Sign in with your company username and password.'}</p>
+    {registering&&<label>Company name<input value={company} onChange={e=>setCompany(e.target.value)} minLength={2} maxLength={160} required/></label>}
+    <label>{registering?'Company username':'Username'}<input autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} minLength={registering?3:1} maxLength={80} required/></label>
+    {registering&&<div className="google-signup-field"><label>Company email</label>{googleEmail?<div className="google-email-confirmed">{googleEmail} <span>Verified with Google</span></div>:<div className="google-button-area" ref={googleButtonRef}/>}<small>Use Google to verify the company email address.</small>{googleEmail&&<button type="button" className="text-action" onClick={()=>{setGoogleEmail('');setGoogleIdToken('')}}>Use another Google account</button>}</div>}
+    <label>Password<input type="password" autoComplete={registering?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} minLength={registering?12:1} maxLength={200} required/></label>
+    {registering&&<label>Confirm password<input type="password" autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} minLength={12} maxLength={200} required/></label>}
+    {error&&<div className={error.startsWith('Company account created')?'inline-success':'inline-error'}>{error}</div>}
+    <button className="primary-btn auth-submit" disabled={busy}>{busy?(registering?'Creating company…':'Signing in…'):(registering?'Create company account':'Sign in securely')}</button>
+    {!registering&&!developerMode&&!developerOnly&&<button type="button" className="secondary-btn" onClick={()=>{setError('');setCompany('');setUsername('');setPassword('');setConfirmPassword('');setGoogleEmail('');setGoogleIdToken('');setRegistering(true)}}>Register a new company</button>}
+    {registering&&<button type="button" className="text-action" onClick={()=>{setRegistering(false);setError('')}}>Back to sign in</button>}
   </form></div>
 }
-
 function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [tab,setTab]=useState<'Overview'|'Companies'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Testing'>('Overview')
   const [testingCompanyId,setTestingCompanyId]=useState('')
