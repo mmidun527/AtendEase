@@ -9,12 +9,69 @@ import java.security.MessageDigest
 object TerminalApi {
     private const val BASE_URL = "https://atendease-api.onrender.com"
 
-    fun login(username: String, password: String, deviceId: String, deviceName: String): JSONObject {
+    fun login(
+        username: String,
+        password: String,
+        deviceId: String,
+        deviceName: String,
+        onStatus: (String) -> Unit = {}
+    ): JSONObject {
+        // Wake Render and wait for the database-backed health check before sending credentials.
+        // This avoids turning a cold-start HTML/502 response into a JSONObject parsing crash.
+        waitForBackendReady(onStatus)
+
         val body = JSONObject().apply {
             put("username", username); put("password", password)
             put("client_type", "android_terminal"); put("device_id", deviceId); put("device_name", deviceName)
         }
         return request("/api/auth/login", "POST", null, body)
+    }
+
+    private fun waitForBackendReady(onStatus: (String) -> Unit) {
+        val maxAttempts = 12
+        var lastError = "The server has not responded yet."
+
+        repeat(maxAttempts) { attempt ->
+            onStatus(
+                if (attempt == 0) "Connecting to AtendEase…"
+                else "Waking up the AtendEase server… (${attempt + 1}/$maxAttempts)"
+            )
+
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL("$BASE_URL/api/health").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 15000
+                    readTimeout = 15000
+                    setRequestProperty("Accept", "application/json")
+                    useCaches = false
+                }
+
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                if (code in 200..299) {
+                    val health = JSONObject(raw)
+                    if (health.optString("status") == "ok") {
+                        onStatus("Server is ready. Signing in securely…")
+                        return
+                    }
+                    lastError = "The server is online but not ready yet."
+                } else {
+                    lastError = "The server is starting (HTTP $code)."
+                }
+            } catch (error: Exception) {
+                lastError = error.message ?: "Waiting for the server to become available."
+            } finally {
+                connection?.disconnect()
+            }
+
+            if (attempt < maxAttempts - 1) Thread.sleep(2500)
+        }
+
+        throw IllegalStateException(
+            "AtendEase is taking longer than usual to wake up. Please check your internet connection and tap Sign In again."
+        )
     }
 
     fun me(token: String): JSONObject = request("/api/auth/me", "GET", token, null)
@@ -68,7 +125,14 @@ object TerminalApi {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            val json = if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            val json = try {
+                if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            } catch (_: Exception) {
+                if (raw.trimStart().startsWith("<")) {
+                    throw IllegalStateException("AtendEase server is still starting. Please wait a moment and try again.")
+                }
+                throw IllegalStateException("The server returned an unexpected response. Please try again.")
+            }
             if (code !in 200..299) {
                 val detail = json.opt("detail")
                 val message = if (detail is JSONObject) detail.optString("message") else detail?.toString()
