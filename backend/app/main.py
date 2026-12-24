@@ -1415,14 +1415,13 @@ async def recognize_face(image: UploadFile = File(...), issue_punch_token: bool 
 
 
 @app.post("/api/employees/{employee_id}/face-sample-check")
-async def check_employee_sample_face(
+async def check_employee_stored_face(
     employee_id: int,
-    reference_image: UploadFile = File(...),
-    test_image: UploadFile = File(...),
+    image: UploadFile = File(...),
     db: Session = Depends(get_db),
     admin=Depends(require_admin),
 ):
-    """Compare two transient captures for a newly created employee; never persist or issue a punch grant."""
+    """Run a transient live sample against this company's persisted employee face templates."""
     employee = db.query(models.Employee).filter(
         models.Employee.id == employee_id,
         models.Employee.company_id == admin.company_id,
@@ -1431,45 +1430,49 @@ async def check_employee_sample_face(
     if employee is None:
         raise HTTPException(status_code=404, detail="Active employee not found.")
 
-    uploads = (reference_image, test_image)
+    if image.content_type not in ALLOWED_CONTENT_TYPES:
+        raise HTTPException(status_code=415, detail="Upload JPEG, PNG or WEBP.")
+    content = await image.read()
+    await image.close()
+    if not content or len(content) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Sample image must be between 1 byte and 5 MB.")
+
     try:
-        contents = []
-        for upload in uploads:
-            if upload.content_type not in ALLOWED_CONTENT_TYPES:
-                raise HTTPException(status_code=415, detail="Upload JPEG, PNG or WEBP images.")
-            content = await upload.read()
-            if not content or len(content) > MAX_IMAGE_BYTES:
-                raise HTTPException(status_code=413, detail="Each sample image must be between 1 byte and 5 MB.")
-            contents.append(content)
-
-        try:
-            detector, recognizer_model = load_face_models()
-            reference = embedding_for_image(decode_image(contents[0]), detector, recognizer_model)
-            probe = embedding_for_image(decode_image(contents[1]), detector, recognizer_model)
-        except FaceModelUnavailable as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
-        except FaceProcessingError as exc:
-            return {"matched": False, "employee_id": employee.id, "employee_code": employee.employee_code,
-                    "full_name": employee.full_name, "similarity": None, "threshold": SIMILARITY_THRESHOLD,
-                    "status": "sample_invalid", "message": str(exc)}
-
-        similarity = float(np.dot(reference, probe) / max(
-            float(np.linalg.norm(reference) * np.linalg.norm(probe)), 1e-12
-        ))
-        matched = similarity >= SIMILARITY_THRESHOLD
-        return {
-            "matched": matched,
-            "employee_id": employee.id,
-            "employee_code": employee.employee_code,
-            "full_name": employee.full_name if matched else None,
-            "similarity": round(similarity, 4),
-            "threshold": SIMILARITY_THRESHOLD,
-            "status": "matched" if matched else "not_matched",
-            "message": "Sample face matched this employee." if matched else "The sample face did not match the reference capture. Try again with better lighting and positioning.",
-        }
-    finally:
-        for upload in uploads:
-            await upload.close()
+        result = recognize(db, content, company_id=admin.company_id)
+        result["expected_employee_id"] = employee.id
+        result["expected_employee_code"] = employee.employee_code
+        result["expected_full_name"] = employee.full_name
+        result["is_expected_employee"] = bool(
+            result.get("matched") and result.get("employee_id") == employee.id
+        )
+        result["punch_token"] = None
+        result["status"] = "matched" if result.get("matched") else "unknown_face"
+        return result
+    except FaceModelUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except FaceProcessingError as exc:
+        message = str(exc)
+        if "No face detected" in message:
+            return {"matched": False, "status": "no_face", "message": "No face detected.",
+                    "expected_employee_id": employee.id, "expected_employee_code": employee.employee_code,
+                    "expected_full_name": employee.full_name, "is_expected_employee": False,
+                    "punch_token": None}
+        if "Multiple faces detected" in message:
+            return {"matched": False, "status": "multiple_faces",
+                    "message": "Multiple faces detected. Please scan one person at a time.",
+                    "expected_employee_id": employee.id, "expected_employee_code": employee.employee_code,
+                    "expected_full_name": employee.full_name, "is_expected_employee": False,
+                    "punch_token": None}
+        if "No active employee face templates" in message or "No compatible face templates" in message:
+            return {"matched": False, "status": "no_templates",
+                    "message": "No stored employee face templates are available. Complete permanent face enrollment first.",
+                    "expected_employee_id": employee.id, "expected_employee_code": employee.employee_code,
+                    "expected_full_name": employee.full_name, "is_expected_employee": False,
+                    "punch_token": None}
+        return {"matched": False, "status": "processing_error", "message": message,
+                "expected_employee_id": employee.id, "expected_employee_code": employee.employee_code,
+                "expected_full_name": employee.full_name, "is_expected_employee": False,
+                "punch_token": None}
 
 
 @app.post("/api/face/detect-count")
