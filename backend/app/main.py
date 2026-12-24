@@ -30,6 +30,7 @@ from .report_service import build_monthly_report, build_advanced_monthly_report
 from .report_export import create_monthly_workbook
 from .attendance_management import build_attendance_rows, build_attendance_analytics, query_punch_events, export_rows
 from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel, Field
 from .attendance_service import now_ist_naive, next_punch_for_employee, employee_day_summary, refresh_daily_record, attendance_work_date
 from .face_service import build_template, recognize, detect_face_count, FaceModelUnavailable, FaceProcessingError, MODEL_VERSION, SIMILARITY_THRESHOLD
 from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
