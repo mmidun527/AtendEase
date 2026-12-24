@@ -3007,7 +3007,7 @@ def terminal_offline_bundle(db: Session = Depends(get_db), user=Depends(get_curr
 
 
 @app.post("/api/auth/login")
-def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depends(get_db)):
+def admin_login(payload: AdminLoginPayload, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     username = payload.username.strip()
     user = db.query(models.AdminUser).filter(models.AdminUser.username == username).first()
     now = datetime.utcnow()
