@@ -126,16 +126,19 @@ def build_template(db: Session, employee: models.Employee, private_dir: Path):
     db.commit()
     return len(vectors)
 
-def recognize(db: Session, content: bytes):
+def recognize(db: Session, content: bytes, company_id: int | None = None):
     detector, recognizer = load_face_models()
     image = decode_image(content)
     probe = embedding_for_image(image, detector, recognizer)
-    candidates = db.query(models.FaceTemplate, models.Employee).join(
+    candidates_query = db.query(models.FaceTemplate, models.Employee).join(
         models.Employee, models.FaceTemplate.employee_id == models.Employee.id
     ).filter(
         models.Employee.is_active.is_(True),
         models.FaceTemplate.model_version == MODEL_VERSION
-    ).all()
+    )
+    if company_id is not None:
+        candidates_query = candidates_query.filter(models.Employee.company_id == company_id)
+    candidates = candidates_query.all()
     if not candidates:
         raise FaceProcessingError("No active employee face templates are registered.")
 
