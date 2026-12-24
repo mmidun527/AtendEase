@@ -92,15 +92,15 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(20), dp(22), dp(20), dp(20))
         }
         val welcome = TextView(this).apply {
-            text = "Terminal sign in"; textSize = 21f; setTextColor(Color.rgb(24, 43, 69))
+            text = "Company sign in"; textSize = 21f; setTextColor(Color.rgb(24, 43, 69))
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         }
         val helper = TextView(this).apply {
-            text = "Use the terminal account provided by your company administrator."
+            text = "Sign in using your company administrator username and password."
             textSize = 13f; setTextColor(Color.rgb(100, 116, 139)); setPadding(0, dp(6), 0, dp(18))
         }
         val username = EditText(this).apply {
-            hint = "Terminal username"; setSingleLine(); textSize = 16f
+            hint = "Company username"; setSingleLine(); textSize = 16f
             setTextColor(Color.rgb(24, 43, 69)); setHintTextColor(Color.rgb(148, 163, 184))
             backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(37, 99, 235))
         }
@@ -147,7 +147,7 @@ class MainActivity : ComponentActivity() {
                 val user = username.text.toString().trim()
                 val pass = password.text.toString()
                 if (user.isBlank() || pass.isBlank()) {
-                    status.text = "Enter your Terminal username and password."; return@setOnClickListener
+                    status.text = "Enter your company username and password."; return@setOnClickListener
                 }
                 isEnabled = false
                 status.text = "Signing in securely…"
