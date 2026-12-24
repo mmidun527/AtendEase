@@ -4112,7 +4112,7 @@ function App() {
         {employeeImportModal && <EmployeeImportModal onClose={()=>setEmployeeImportModal(false)} onComplete={async()=>{await refresh();setNotice('Employee import completed.')}}/>}
     {employeeModal && <EmployeeModal departments={departments} employees={allEmployees} loading={loading} onClose={() => setEmployeeModal(false)} onSave={saveEmployee}/>} 
     {departmentModal && <DepartmentModal loading={loading} onClose={() => setDepartmentModal(false)} onSave={saveDepartment}/>}
-    {sampleScanEmployee && <EmployeeSampleScanModal employee={sampleScanEmployee} onClose={() => setSampleScanEmployee(null)}/ >}
+    {sampleScanEmployee && <EmployeeSampleScanModal employee={sampleScanEmployee} onClose={() => setSampleScanEmployee(null)} />}
         {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => setCameraEmployee(null)} onComplete={async () => {
       const employeeId=cameraEmployee.id
       const enrolledEmployee = cameraEmployee
