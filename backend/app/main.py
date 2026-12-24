@@ -112,7 +112,7 @@ async def lifespan(app: FastAPI):
                     connection.execute(text(f"ALTER TABLE {table} ADD COLUMN company_id INTEGER NOT NULL DEFAULT 1"))
         if "companies" in tables:
             company_columns = {c["name"] for c in inspect(engine).get_columns("companies")}
-            additions = {"email":"VARCHAR(254) NULL","is_active":"BOOLEAN NOT NULL DEFAULT TRUE","plan_id":"INTEGER", "max_employees":"INTEGER NOT NULL DEFAULT 25", "max_admins":"INTEGER NOT NULL DEFAULT 1", "storage_limit_mb":"INTEGER NOT NULL DEFAULT 250", "subscription_expires_at":"TIMESTAMP NULL", "suspension_reason":"TEXT NULL", "suspended_at":"TIMESTAMP NULL", "suspension_expires_at":"TIMESTAMP NULL", "suspended_by":"VARCHAR(80) NULL"}
+            additions = {"email":"VARCHAR(254) NULL","contact_number":"VARCHAR(30) NULL","address":"TEXT NULL","gstin":"VARCHAR(15) NULL","is_active":"BOOLEAN NOT NULL DEFAULT TRUE","plan_id":"INTEGER", "max_employees":"INTEGER NOT NULL DEFAULT 25", "max_admins":"INTEGER NOT NULL DEFAULT 1", "storage_limit_mb":"INTEGER NOT NULL DEFAULT 250", "subscription_expires_at":"TIMESTAMP NULL", "suspension_reason":"TEXT NULL", "suspended_at":"TIMESTAMP NULL", "suspension_expires_at":"TIMESTAMP NULL", "suspended_by":"VARCHAR(80) NULL"}
             for column, definition in additions.items():
                 if column not in company_columns:
                     connection.execute(text(f"ALTER TABLE companies ADD COLUMN {column} {definition}"))
@@ -2968,6 +2968,81 @@ def admin_logout(user=Depends(get_current_admin), db: Session = Depends(get_db))
         role=user.role, event_type="logout", result="success", actor_username=user.username, actor_role=user.role))
     db.commit()
     return {"message": "Signed out."}
+
+
+class CompanyProfileUpdatePayload(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    contact_number: str | None = Field(default=None, max_length=30)
+    address: str | None = Field(default=None, max_length=500)
+    gstin: str | None = Field(default=None, max_length=15)
+
+
+@app.get("/api/admin/company-profile")
+def read_company_profile(user=Depends(require_admin), db: Session = Depends(get_db)):
+    company = db.query(models.Company).filter(
+        models.Company.id == user.company_id
+    ).first()
+    if company is None:
+        raise HTTPException(status_code=404, detail="Company profile not found.")
+    return {
+        "name": company.name,
+        "username": user.username,
+        "email": company.email,
+        "contact_number": company.contact_number,
+        "address": company.address,
+        "gstin": company.gstin,
+        "created_at": company.created_at.isoformat() if company.created_at else None,
+    }
+
+
+@app.patch("/api/admin/company-profile")
+def update_company_profile(
+    payload: CompanyProfileUpdatePayload,
+    user=Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    company = db.query(models.Company).filter(
+        models.Company.id == user.company_id
+    ).with_for_update().first()
+    if company is None:
+        raise HTTPException(status_code=404, detail="Company profile not found.")
+
+    name = payload.name.strip()
+    contact_number = (payload.contact_number or "").strip() or None
+    address = (payload.address or "").strip() or None
+    gstin = (payload.gstin or "").strip().upper() or None
+
+    if len(name) < 2:
+        raise HTTPException(status_code=422, detail="Company name must contain at least 2 characters.")
+    if contact_number and len(contact_number) < 7:
+        raise HTTPException(status_code=422, detail="Enter a valid contact number.")
+    if gstin and not re.fullmatch(r"[0-9A-Z]{15}", gstin):
+        raise HTTPException(status_code=422, detail="GSTIN must contain exactly 15 letters and numbers.")
+
+    company.name = name
+    company.contact_number = contact_number
+    company.address = address
+    company.gstin = gstin
+    db.query(models.AdminUser).filter(
+        models.AdminUser.company_id == company.id
+    ).update({models.AdminUser.company_name: name}, synchronize_session=False)
+    _audit(
+        db, user.username, "company.profile_updated", "company", str(company.id),
+        "Company profile updated",
+        {"updated_fields": ["name", "contact_number", "address", "gstin"]},
+    )
+    db.commit()
+    db.refresh(company)
+    return {
+        "message": "Company profile updated successfully.",
+        "name": company.name,
+        "username": user.username,
+        "email": company.email,
+        "contact_number": company.contact_number,
+        "address": company.address,
+        "gstin": company.gstin,
+        "created_at": company.created_at.isoformat() if company.created_at else None,
+    }
 
 
 class ChangePasswordPayload(BaseModel):

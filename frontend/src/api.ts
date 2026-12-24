@@ -794,7 +794,24 @@ export type TestingPunch = {
   occurred_at: string
 }
 
+export type CompanyProfile = {
+  name: string
+  username: string
+  email: string | null
+  contact_number: string | null
+  address: string | null
+  gstin: string | null
+  created_at: string | null
+}
+
 export const adminApi = {
+  companyProfile: () => request<CompanyProfile>('/api/admin/company-profile'),
+  updateCompanyProfile: (payload: Pick<CompanyProfile, 'name' | 'contact_number' | 'address' | 'gstin'>) =>
+    request<CompanyProfile & { message: string }>('/api/admin/company-profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
   terminalSessions: () => request<{sessions:TerminalSessionRow[]}>('/api/admin/terminal-sessions'),
   androidTerminalDevices: () => request<AndroidTerminalDevice[]>('/api/admin/terminal-devices'),
   resetAndroidTerminalBinding: (deviceId:number) => request<{message:string;device_id:number}>(`/api/admin/terminal-devices/${deviceId}/reset-binding`,{method:'POST'}),
