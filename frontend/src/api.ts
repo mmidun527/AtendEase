@@ -329,19 +329,14 @@ export const faceApi = {
     )
   },
 
-  checkEmployeeSample: (employeeId: number, reference: Blob, test: Blob) => {
+  checkEmployeeStoredFace: (employeeId: number, image: Blob) => {
     const form = new FormData()
-    form.append('reference_image', reference, 'sample-reference.jpg')
-    form.append('test_image', test, 'sample-test.jpg')
-    return request<{
-      matched: boolean
-      employee_id: number
-      employee_code: string
-      full_name: string | null
-      similarity: number | null
-      threshold: number
-      status: 'matched' | 'not_matched' | 'sample_invalid'
-      message: string
+    form.append('image', image, 'employee-sample.jpg')
+    return request<RecognitionResult & {
+      expected_employee_id: number
+      expected_employee_code: string
+      expected_full_name: string
+      is_expected_employee: boolean
     }>(`/api/employees/${employeeId}/face-sample-check`, {
       method: 'POST', body: form,
     })
