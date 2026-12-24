@@ -1113,7 +1113,25 @@ export type NotificationConfig = {
   active_devices: number
 }
 
+export type NotificationHistoryItem = {
+  id: number
+  event_type: string
+  title: string
+  body: string
+  created_at: string
+  read_at: string | null
+}
+
+export type NotificationHistoryResponse = {
+  notifications: NotificationHistoryItem[]
+  total: number
+  unread_count: number
+}
+
 export const notificationsApi = {
+  history: () => request<NotificationHistoryResponse>('/api/admin/notifications/history'),
+  markRead: (id: number) => request<{id:number;read_at:string}>(`/api/admin/notifications/${id}/read`, { method: 'POST' }),
+  markAllRead: () => request<{updated:number;read_at:string}>('/api/admin/notifications/read-all', { method: 'POST' }),
   config: () => request<NotificationConfig>('/api/admin/notifications/config'),
   subscribe: (subscription: PushSubscriptionJSON) => request<{enabled:boolean;message:string}>(
     '/api/admin/notifications/subscriptions', {

@@ -171,6 +171,10 @@ async def lifespan(app: FastAPI):
     # Additive tenant migration: legacy data is assigned to a single legacy company.
     with engine.begin() as connection:
         tables = inspect(engine).get_table_names()
+        if "notification_events" in tables:
+            notification_columns = {c["name"] for c in inspect(engine).get_columns("notification_events")}
+            if "read_at" not in notification_columns:
+                connection.execute(text("ALTER TABLE notification_events ADD COLUMN read_at TIMESTAMP NULL"))
         if "companies" in tables and connection.execute(text("SELECT COUNT(*) FROM companies")).scalar() == 0:
             legacy_rows = 0
             for legacy_table in ("admin_users", "employees", "departments", "punch_events", "attendance_settings"):
@@ -832,6 +836,62 @@ def get_notification_config(user=Depends(require_admin), db: Session = Depends(g
         "enabled": subscriptions > 0,
         "active_devices": subscriptions,
     }
+
+
+@app.get("/api/admin/notifications/history")
+def get_notification_history(user=Depends(require_admin), db: Session = Depends(get_db)):
+    """Return the signed-in administrator's company-scoped notification history."""
+    query = db.query(models.NotificationEvent).filter(
+        models.NotificationEvent.company_id == user.company_id,
+        models.NotificationEvent.recipient_user_id == user.id,
+    )
+    notifications = query.order_by(
+        models.NotificationEvent.created_at.desc(),
+        models.NotificationEvent.id.desc(),
+    ).all()
+    unread_count = sum(1 for item in notifications if item.read_at is None)
+    return {
+        "notifications": [{
+            "id": item.id,
+            "event_type": item.event_type,
+            "title": item.title,
+            "body": item.body,
+            "created_at": item.created_at,
+            "read_at": item.read_at,
+        } for item in notifications],
+        "total": len(notifications),
+        "unread_count": unread_count,
+    }
+
+
+@app.post("/api/admin/notifications/{notification_id}/read")
+def mark_notification_read(notification_id: int, user=Depends(require_admin), db: Session = Depends(get_db)):
+    """Mark one notification as read without deleting its history."""
+    notification = db.query(models.NotificationEvent).filter(
+        models.NotificationEvent.id == notification_id,
+        models.NotificationEvent.company_id == user.company_id,
+        models.NotificationEvent.recipient_user_id == user.id,
+    ).first()
+    if notification is None:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    if notification.read_at is None:
+        notification.read_at = datetime.utcnow()
+        db.commit()
+        db.refresh(notification)
+    return {"id": notification.id, "read_at": notification.read_at}
+
+
+@app.post("/api/admin/notifications/read-all")
+def mark_all_notifications_read(user=Depends(require_admin), db: Session = Depends(get_db)):
+    """Mark all unread notifications for the signed-in administrator as read."""
+    read_at = datetime.utcnow()
+    updated = db.query(models.NotificationEvent).filter(
+        models.NotificationEvent.company_id == user.company_id,
+        models.NotificationEvent.recipient_user_id == user.id,
+        models.NotificationEvent.read_at.is_(None),
+    ).update({models.NotificationEvent.read_at: read_at}, synchronize_session=False)
+    db.commit()
+    return {"updated": updated, "read_at": read_at}
 
 
 @app.post("/api/admin/notifications/subscriptions")

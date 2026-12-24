@@ -2226,3 +2226,34 @@ body:has(.terminal-app-shell:fullscreen) #root,
 .settings-notification-status strong{font-size:11px;color:#344a63}
 .settings-notification-status small{font-size:9px;color:#8594a6;line-height:1.45}
 .settings-notification-status .status-ok,.settings-notification-status .status-wait{font-size:9px;white-space:nowrap}
+
+
+/* Phase 6: company notification history */
+.notification-history-page{display:flex;flex-direction:column;gap:18px}
+.notification-history-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;flex-wrap:wrap}
+.notification-history-heading .eyebrow{font-size:10px;font-weight:800;letter-spacing:.12em;color:#8292a6}
+.notification-history-heading h2{margin:5px 0 4px;font-size:24px;color:#182b43}
+.notification-history-heading p{margin:0;color:#718198;font-size:13px}
+.notification-history-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.notification-unread-count{padding:7px 11px;border-radius:999px;background:#eaf3ff;color:#2466b2;font-size:11px;font-weight:800}
+.notification-history-list{display:flex;flex-direction:column;border:1px solid #e5ebf2;border-radius:13px;background:#fff;overflow:hidden}
+.notification-history-item{display:flex;align-items:flex-start;gap:14px;padding:17px 18px;border-bottom:1px solid #edf1f5}
+.notification-history-item:last-child{border-bottom:0}
+.notification-history-item.unread{background:#f8fbff}
+.notification-history-icon{width:34px;height:34px;display:grid;place-items:center;flex:0 0 34px;border-radius:10px;background:#eef4fb;color:#52749c}
+.notification-history-item.unread .notification-history-icon{background:#e5f1ff;color:#246fc0}
+.notification-history-content{flex:1;min-width:0}
+.notification-history-title-row{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.notification-history-title-row h3{margin:0;color:#26384d;font-size:14px;font-weight:750}
+.notification-history-content p{margin:7px 0;color:#617187;font-size:12px;line-height:1.55}
+.notification-history-content time{font-size:11px;color:#8795a7}
+.notification-state-new,.notification-state-read{font-size:10px;font-weight:750;padding:4px 8px;border-radius:999px;white-space:nowrap}
+.notification-state-new{background:#e8f2ff;color:#2369b6}
+.notification-state-read{background:#f0f2f5;color:#778394}
+.notification-open-btn{display:inline-flex;align-items:center;gap:6px;border:1px solid #dce5ef;background:#fff;color:#426486;border-radius:8px;padding:7px 10px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap}
+.notification-open-btn:disabled{opacity:.55;cursor:wait}
+.notification-open-arrow{transform:rotate(135deg)}
+.notification-history-empty{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:9px;min-height:220px;color:#8392a5}
+.notification-history-empty strong{color:#34485f;font-size:14px}
+.notification-history-empty span{font-size:12px}
+@media(max-width:680px){.notification-history-item{padding:14px 12px;gap:10px;flex-wrap:wrap}.notification-history-content{flex-basis:calc(100% - 48px)}.notification-open-btn{margin-left:44px}.notification-history-actions{width:100%}.notification-history-actions .secondary-btn{flex:1}}

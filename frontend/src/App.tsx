@@ -14,7 +14,7 @@ import { getInstallPrompt, isPwaInstalled, pwaEvents } from './pwa'
 import { saveOfflineDirectory, readOfflineDirectory, countPendingOfflinePunches } from './offlineAttendanceStore.js'
 import { formatAtendeaseDate, formatAtendeaseTime, formatAtendeaseDateTime } from './dateTimeUtils.js'
 
-type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review'
+type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review' | 'Notifications'
 
 const navGroups = [
   { label: 'OVERVIEW', items: [
@@ -34,6 +34,7 @@ const navGroups = [
   ]},
   { label: 'ADMINISTRATION', items: [
     { label: 'Settings' as Page, icon: Settings },
+    { label: 'Notifications' as Page, icon: Bell },
   ]},
 ]
 
@@ -2581,6 +2582,110 @@ function decodeVapidPublicKey(value: string): Uint8Array {
   return Uint8Array.from(raw, char => char.charCodeAt(0))
 }
 
+function NotificationHistoryPage({onNavigate}:{onNavigate:(page:Page)=>void}) {
+  const [items,setItems] = useState<import('./api').NotificationHistoryItem[]>([])
+  const [unreadCount,setUnreadCount] = useState(0)
+  const [loading,setLoading] = useState(true)
+  const [busyId,setBusyId] = useState<number|null>(null)
+  const [markingAll,setMarkingAll] = useState(false)
+  const [error,setError] = useState('')
+
+  async function loadHistory() {
+    setError('')
+    try {
+      const result = await notificationsApi.history()
+      setItems(result.notifications)
+      setUnreadCount(result.unread_count)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load notification history.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { void loadHistory() }, [])
+
+  function destinationFor(eventType:string):Page {
+    if (eventType === 'employee_created' || eventType === 'employee_updated') return 'Employees'
+    if (eventType === 'attendance_issue') return 'Attendance'
+    if (eventType === 'session_review') return 'Session review'
+    if (eventType === 'account_security') return 'Settings'
+    return 'Overview'
+  }
+
+  async function openNotification(item:import('./api').NotificationHistoryItem) {
+    if (item.read_at === null) {
+      setBusyId(item.id)
+      try {
+        await notificationsApi.markRead(item.id)
+        setItems(current => current.map(entry => entry.id === item.id
+          ? {...entry, read_at: new Date().toISOString()} : entry))
+        setUnreadCount(count => Math.max(0,count-1))
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not mark notification as read.')
+        setBusyId(null)
+        return
+      }
+      setBusyId(null)
+    }
+    onNavigate(destinationFor(item.event_type))
+  }
+
+  async function markAllRead() {
+    if (unreadCount === 0 || markingAll) return
+    setMarkingAll(true)
+    setError('')
+    try {
+      await notificationsApi.markAllRead()
+      const now = new Date().toISOString()
+      setItems(current => current.map(item => item.read_at === null ? {...item,read_at:now} : item))
+      setUnreadCount(0)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not mark all notifications as read.')
+    } finally {
+      setMarkingAll(false)
+    }
+  }
+
+  return <section className="notification-history-page">
+    <div className="notification-history-heading">
+      <div>
+        <span className="eyebrow">COMPANY ACTIVITY</span>
+        <h2>Notifications</h2>
+        <p>Review important updates and activity across your company workspace.</p>
+      </div>
+      <div className="notification-history-actions">
+        <span className="notification-unread-count">{unreadCount} unread</span>
+        <button className="secondary-btn" type="button" onClick={markAllRead} disabled={unreadCount===0||markingAll}>
+          <CheckCircle2 size={15}/>{markingAll?'Marking…':'Mark all as read'}
+        </button>
+        <button className="secondary-btn" type="button" onClick={()=>void loadHistory()} disabled={loading}>
+          <RefreshCw size={15}/>Refresh
+        </button>
+      </div>
+    </div>
+    {error && <div className="settings-alert settings-alert-error" role="alert"><AlertCircle size={15}/>{error}</div>}
+    {loading ? <div className="panel notification-history-empty">Loading notification history…</div>
+      : items.length === 0 ? <div className="panel notification-history-empty"><Bell size={28}/><strong>No notifications yet</strong><span>New company updates will appear here.</span></div>
+      : <div className="notification-history-list">
+        {items.map(item => <article key={item.id} className={`notification-history-item ${item.read_at===null?'unread':'read'}`}>
+          <div className="notification-history-icon"><Bell size={17}/></div>
+          <div className="notification-history-content">
+            <div className="notification-history-title-row">
+              <h3>{item.title}</h3>
+              <span className={item.read_at===null?'notification-state-new':'notification-state-read'}>{item.read_at===null?'Unread':'Read'}</span>
+            </div>
+            <p>{item.body}</p>
+            <time dateTime={item.created_at}>{formatAtendeaseDateTime(item.created_at)}</time>
+          </div>
+          <button type="button" className="notification-open-btn" onClick={()=>void openNotification(item)} disabled={busyId===item.id}>
+            {busyId===item.id?'Opening…':'Open'} <ArrowLeft size={14} className="notification-open-arrow"/>
+          </button>
+        </article>)}
+      </div>}
+  </section>
+}
+
 function NotificationSettingsCard() {
   const [config,setConfig] = useState<NotificationConfig|null>(null)
   const [busy,setBusy] = useState(false)
@@ -4196,6 +4301,7 @@ function App() {
       {page === 'Attendance' && <AttendancePage onViewEmployee={(employeeId)=>{const employee=allEmployees.find(item=>item.id===employeeId);if(employee){setSelectedEmployee(employee);setPage('Employees')}}} />}
       {page === 'Monthly reports' && <MonthlyReportsPage />}
       {page === 'Settings' && <AdminSettingsPage />}
+      {page === 'Notifications' && <NotificationHistoryPage onNavigate={setPage} />}
       {page === 'Session review' && <SessionReviewPage />}
       {page === 'Testing' && role === 'developer' && <TestingPage employees={[]} />}
 
