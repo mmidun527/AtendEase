@@ -31,7 +31,7 @@ from .report_export import create_monthly_workbook
 from .attendance_management import build_attendance_rows, build_attendance_analytics, query_punch_events, export_rows
 from fastapi.responses import Response, StreamingResponse
 from .attendance_service import now_ist_naive, next_punch_for_employee, employee_day_summary, refresh_daily_record, attendance_work_date
-from .face_service import build_template, recognize, detect_face_count, FaceModelUnavailable, FaceProcessingError, MODEL_VERSION, SIMILARITY_THRESHOLD
+from .face_service import build_template, recognize, detect_face_count, embedding_for_image, decode_image, load_face_models, FaceModelUnavailable, FaceProcessingError, MODEL_VERSION, SIMILARITY_THRESHOLD
 from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
 from .department_service import ensure_initial_assignment, change_employee_department, india_business_date
 from .schemas import (
@@ -1412,6 +1412,64 @@ async def recognize_face(image: UploadFile = File(...), issue_punch_token: bool 
         # Frame-level quality/alignment problems are ordinary recognition
         # misses, not terminal outages. Return them as a non-match.
         return {"matched": False, "status": "processing_error", "message": message, "punch_token": None}
+
+
+@app.post("/api/employees/{employee_id}/face-sample-check")
+async def check_employee_sample_face(
+    employee_id: int,
+    reference_image: UploadFile = File(...),
+    test_image: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+):
+    """Compare two transient captures for a newly created employee; never persist or issue a punch grant."""
+    employee = db.query(models.Employee).filter(
+        models.Employee.id == employee_id,
+        models.Employee.company_id == admin.company_id,
+        models.Employee.is_active.is_(True),
+    ).first()
+    if employee is None:
+        raise HTTPException(status_code=404, detail="Active employee not found.")
+
+    uploads = (reference_image, test_image)
+    try:
+        contents = []
+        for upload in uploads:
+            if upload.content_type not in ALLOWED_CONTENT_TYPES:
+                raise HTTPException(status_code=415, detail="Upload JPEG, PNG or WEBP images.")
+            content = await upload.read()
+            if not content or len(content) > MAX_IMAGE_BYTES:
+                raise HTTPException(status_code=413, detail="Each sample image must be between 1 byte and 5 MB.")
+            contents.append(content)
+
+        try:
+            detector, recognizer_model = load_face_models()
+            reference = embedding_for_image(decode_image(contents[0]), detector, recognizer_model)
+            probe = embedding_for_image(decode_image(contents[1]), detector, recognizer_model)
+        except FaceModelUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except FaceProcessingError as exc:
+            return {"matched": False, "employee_id": employee.id, "employee_code": employee.employee_code,
+                    "full_name": employee.full_name, "similarity": None, "threshold": SIMILARITY_THRESHOLD,
+                    "status": "sample_invalid", "message": str(exc)}
+
+        similarity = float(np.dot(reference, probe) / max(
+            float(np.linalg.norm(reference) * np.linalg.norm(probe)), 1e-12
+        ))
+        matched = similarity >= SIMILARITY_THRESHOLD
+        return {
+            "matched": matched,
+            "employee_id": employee.id,
+            "employee_code": employee.employee_code,
+            "full_name": employee.full_name if matched else None,
+            "similarity": round(similarity, 4),
+            "threshold": SIMILARITY_THRESHOLD,
+            "status": "matched" if matched else "not_matched",
+            "message": "Sample face matched this employee." if matched else "The sample face did not match the reference capture. Try again with better lighting and positioning.",
+        }
+    finally:
+        for upload in uploads:
+            await upload.close()
 
 
 @app.post("/api/face/detect-count")
