@@ -2162,7 +2162,7 @@ class RegistrationPayload(BaseModel):
     company_name: str = Field(default="Current company", min_length=2, max_length=160)
     username: str = Field(min_length=3, max_length=80)
     role: str = Field(pattern=r"^(admin|terminal)$")
-    password: str = Field(min_length=12, max_length=200)
+    password: str = Field(min_length=8, max_length=200)
 
 
 class UsernameAvailabilityPayload(BaseModel):
@@ -2177,7 +2177,7 @@ class CompanyRegistrationPayload(BaseModel):
     company_name: str = Field(min_length=2, max_length=160)
     username: str = Field(min_length=3, max_length=80)
     google_id_token: str = Field(min_length=20, max_length=5000)
-    password: str = Field(min_length=12, max_length=200)
+    password: str = Field(min_length=8, max_length=200)
 
 
 class AttendanceSettingsPayload(BaseModel):
@@ -2314,7 +2314,7 @@ def register_company(payload: CompanyRegistrationPayload, db: Session = Depends(
     if db.query(models.AdminUser).filter(func.lower(func.trim(models.AdminUser.username)) == username.lower()).first():
         raise HTTPException(status_code=409, detail="Company username already exists. Choose another username.")
     try:
-        password_hash = hash_password(payload.password)
+        password_hash = hash_password(payload.password, min_length=8)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
@@ -2384,7 +2384,7 @@ def register_account(payload: RegistrationPayload, db: Session = Depends(get_db)
     if db.query(models.AdminUser).filter(models.AdminUser.username == username).first():
         raise HTTPException(status_code=409, detail="Username already exists. Choose a globally unique username.")
     try:
-        password_hash = hash_password(payload.password)
+        password_hash = hash_password(payload.password, min_length=8)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     user = models.AdminUser(username=username, password_hash=password_hash, role=payload.role,
@@ -4988,7 +4988,7 @@ def developer_delete_testing_punch(company_id:int,event_id:int,developer=Depends
 class DeveloperCompanyCreatePayload(BaseModel):
     company_name: str = Field(min_length=2, max_length=160)
     admin_username: str = Field(min_length=3, max_length=80)
-    admin_password: str = Field(min_length=12, max_length=200)
+    admin_password: str = Field(min_length=8, max_length=200)
 class DeveloperCompanyEditPayload(BaseModel):
     name: str = Field(min_length=2, max_length=160)
 class DeveloperCompanyStatusPayload(BaseModel):
@@ -5098,7 +5098,7 @@ def developer_create_company(payload:DeveloperCompanyCreatePayload,developer=Dep
         starter=db.query(models.SubscriptionPlan).filter(models.SubscriptionPlan.name=="Starter",models.SubscriptionPlan.is_active.is_(True)).first()
         if starter:
             company.plan_id=starter.id; company.max_employees=starter.max_employees; company.max_admins=starter.max_admins; company.storage_limit_mb=starter.storage_limit_mb
-        user=models.AdminUser(username=username,password_hash=hash_password(payload.admin_password),role="admin",company_name=name,company_id=company.id,is_active=True)
+        user=models.AdminUser(username=username,password_hash=hash_password(payload.admin_password, min_length=8),role="admin",company_name=name,company_id=company.id,is_active=True)
         db.add(user); db.flush()
         _dev_audit(db,developer["sub"],"developer.company_created","company",str(company.id),{"name":name,"admin_username":username})
         db.commit(); return {"company_id":company.id,"name":company.name,"admin_username":username}
