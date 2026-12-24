@@ -4118,9 +4118,9 @@ function App() {
       const enrolledEmployee = cameraEmployee
       setCameraEmployee(null)
       setNotice('Face template created successfully. Starting a live recognition test against the stored employee templates.')
+      setSampleScanEmployee(enrolledEmployee)
       await refresh()
       if(selectedEmployee?.id===employeeId){const profile=await api.employeeProfile(employeeId);setEmployeeProfile(profile);setSelectedEmployee(profile.employee)}
-      setSampleScanEmployee(enrolledEmployee)
     }}/>} 
     {editingEmployee&&<Modal title="Edit employee" subtitle={`${editingEmployee.employee_code} · Update employee details`} onClose={()=>!savingEmployeeEdit&&setEditingEmployee(null)}>
       <form className="dialog-form" onSubmit={saveEmployeeEdit}>
