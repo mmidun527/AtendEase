@@ -4361,8 +4361,6 @@ function EmployeeSampleScanModal({employee,onClose,onEnroll}:{employee:Employee;
     return () => {
       mounted = false
       streamRef.current?.getTracks().forEach(track=>track.stop())
-      setReference(null)
-      setResult(null)
     }
   }, [])
 
