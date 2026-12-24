@@ -329,6 +329,24 @@ export const faceApi = {
     )
   },
 
+  checkEmployeeSample: (employeeId: number, reference: Blob, test: Blob) => {
+    const form = new FormData()
+    form.append('reference_image', reference, 'sample-reference.jpg')
+    form.append('test_image', test, 'sample-test.jpg')
+    return request<{
+      matched: boolean
+      employee_id: number
+      employee_code: string
+      full_name: string | null
+      similarity: number | null
+      threshold: number
+      status: 'matched' | 'not_matched' | 'sample_invalid'
+      message: string
+    }>(`/api/employees/${employeeId}/face-sample-check`, {
+      method: 'POST', body: form,
+    })
+  },
+
   detectFaceCount: (blob: Blob) => {
     const form = new FormData()
     form.append('image', blob, 'presence-frame.jpg')
