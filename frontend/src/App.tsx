@@ -1747,6 +1747,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
   const [confirmPassword,setConfirmPassword]=useState('')
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
+  const [loginStatus,setLoginStatus]=useState('')
   const [registering,setRegistering]=useState(false)
   const [developerMode]=useState(developerOnly)
   const [company,setCompany]=useState('')
@@ -1821,10 +1822,11 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
   async function submit(e:FormEvent) {
     e.preventDefault()
     setError('')
+    setLoginStatus('')
     if(developerMode){
       setBusy(true)
       try{
-        const data=await developerApi.login(username,password)
+        const data=await developerApi.login(username,password,setLoginStatus)
         sessionStorage.setItem('attendease_admin_token',data.access_token)
         sessionStorage.setItem('attendease_admin_username',data.username)
         sessionStorage.setItem('attendease_admin_role','developer')
@@ -1867,7 +1869,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
     try{
       const fullscreenRoot=document.documentElement as HTMLElement & {requestFullscreen?:()=>Promise<void>}
       if(!document.fullscreenElement&&fullscreenRoot.requestFullscreen)fullscreenRoot.requestFullscreen().catch(()=>{})
-      const result=await adminApi.login(username,password)
+      const result=await adminApi.login(username,password,setLoginStatus)
       if(result.role!=='terminal'&&document.fullscreenElement){try{await document.exitFullscreen()}catch{}}
       sessionStorage.setItem('attendease_admin_token',result.access_token);sessionStorage.setItem('attendease_admin_username',result.username)
       sessionStorage.setItem('attendease_admin_role',result.role);sessionStorage.setItem('attendease_company_name',result.company_name||'')
@@ -1917,6 +1919,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
       <p>{developerMode?'Authorized developer access.':'Sign in with your company username and password.'}</p>
       <label>Username<input autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} required/></label>
       <label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label>
+      {busy&&loginStatus&&<div className="field-hint auth-wake-status" role="status" aria-live="polite">{loginStatus}</div>}
       {error&&<div className={error.startsWith('Company account created')?'inline-success':'inline-error'}>{error}</div>}
       <button className="primary-btn auth-submit" disabled={busy}>{busy?'Signing in…':'Sign in securely'}</button>
       {!developerMode&&!developerOnly&&<button type="button" className="secondary-btn" onClick={startRegistration}>Register a new company</button>}
