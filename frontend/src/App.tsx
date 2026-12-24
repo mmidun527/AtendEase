@@ -2642,7 +2642,7 @@ function AdminSettingsPage() {
     setLoading(true)
     setError('')
     try {
-      const [calendarEntries, auditEntries, attendanceRules] = await Promise.all([
+      const [calendarEntries, auditEntries, attendanceRules, profile] = await Promise.all([
         adminApi.calendar(year, monthNum),
         adminApi.audit(),
         settingsApi.get(),
