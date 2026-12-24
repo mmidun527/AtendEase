@@ -37,7 +37,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from .attendance_service import now_ist_naive, next_punch_for_employee, employee_day_summary, refresh_daily_record, attendance_work_date
 from .face_service import build_template, recognize, detect_face_count, FaceModelUnavailable, FaceProcessingError, MODEL_VERSION, SIMILARITY_THRESHOLD
-from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
+from .auth_service import get_current_admin, get_current_session_user, get_current_terminal, require_admin, verify_password, issue_token, hash_password
 from .department_service import ensure_initial_assignment, change_employee_department, india_business_date
 from .schemas import (
     HealthResponse, DepartmentCreate, DepartmentRead, DepartmentUpdate, DepartmentDeactivate, EmployeeDepartmentAssignmentRequest,
@@ -2748,7 +2748,7 @@ def update_attendance_settings(payload: AttendanceSettingsPayload, db: Session =
 
 
 @app.get("/api/terminal/config")
-def terminal_config(db: Session = Depends(get_db), user=Depends(get_current_admin)):
+def terminal_config(db: Session = Depends(get_db), user=Depends(get_current_terminal)):
     cfg = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
     return {
         "max_open_session_hours": cfg.max_open_session_hours,
@@ -2765,11 +2765,9 @@ def terminal_config(db: Session = Depends(get_db), user=Depends(get_current_admi
 def sync_terminal_offline_punches(
     payload: OfflinePunchSyncPayload,
     db: Session = Depends(get_db),
-    user=Depends(get_current_admin),
+    user=Depends(get_current_terminal),
 ):
     """Idempotently reconcile a native terminal's locally captured attendance events."""
-    if user.role != "terminal":
-        raise HTTPException(status_code=403, detail="Only an authorized Terminal account can sync offline punches.")
 
     company_id = int(user.company_id)
     device = db.query(models.TerminalDevice).filter(
@@ -3009,7 +3007,7 @@ def list_offline_sync_reviews(
 
 
 @app.get("/api/terminal/offline-bundle")
-def terminal_offline_bundle(db: Session = Depends(get_db), user=Depends(get_current_admin)):
+def terminal_offline_bundle(db: Session = Depends(get_db), user=Depends(get_current_terminal)):
     """Return only the authenticated company's active recognition directory.
 
     The terminal must request this while online before an outage. This endpoint
@@ -3206,8 +3204,8 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
 
     android_device = None
     if payload.client_type == "android_terminal":
-        if user.role != "terminal":
-            raise HTTPException(status_code=403, detail="Only a Terminal account can sign in to the Android attendance app.")
+        if user.role not in ("admin", "terminal"):
+            raise HTTPException(status_code=403, detail="Use your company's authorized Admin account to sign in to the Android attendance app.")
         if not payload.device_id:
             raise HTTPException(status_code=422, detail="Android device identity is required.")
         db.info["company_id"] = user.company_id
@@ -3238,7 +3236,7 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
     # Terminal devices are shared attendance kiosks and intentionally remember
     # their login across shifts. Keep administrator sessions short-lived, but
     # give terminal sessions a separate configurable lifetime (30 days by default).
-    if user.role == "terminal":
+    if payload.client_type == "android_terminal" or user.role == "terminal":
         ttl_hours = max(1, int(os.getenv("ATTENDEASE_TERMINAL_TOKEN_TTL_HOURS", "720")))
     else:
         ttl_hours = max(1, int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")))
@@ -3263,7 +3261,7 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
     # UserSession. The database expiry is the renewable 30-day access window;
     # this lets an Admin extend it without touching the remote terminal device.
     # Revocation remains immediate because every request checks UserSession.
-    jwt_ttl_hours = 8760 if user.role == "terminal" else ttl_hours
+    jwt_ttl_hours = 8760 if (payload.client_type == "android_terminal" or user.role == "terminal") else ttl_hours
     token = issue_token(
         user.username, user.role, user.company_id, session_id, user.token_version,
         ttl_hours=jwt_ttl_hours,
@@ -3400,7 +3398,7 @@ def change_own_password(payload: ChangePasswordPayload, user=Depends(get_current
 
 
 @app.get("/api/auth/me")
-def admin_me(user=Depends(get_current_admin), db: Session = Depends(get_db)):
+def admin_me(user=Depends(get_current_session_user), db: Session = Depends(get_db)):
     company = db.query(models.Company).filter(models.Company.id == user.company_id).first()
     return {"username": user.username, "role": user.role, "company_id": user.company_id,
             "company_name": company.name if company else user.company_name,
