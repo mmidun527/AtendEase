@@ -18,7 +18,7 @@ from contextlib import asynccontextmanager
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Request
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Request, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text, inspect, update, func, case
 from sqlalchemy.orm import Session
@@ -44,10 +44,70 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 PRIVATE_DATA_DIR = Path(os.getenv("PRIVATE_DATA_DIR", str(BASE_DIR / "private_data")))
 ENROLLMENT_DIR = PRIVATE_DATA_DIR / "face_enrollment"
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+class PushSubscriptionPayload(BaseModel):
+    endpoint: str = Field(min_length=20, max_length=4000)
+    keys: dict[str, str]
 MAX_IMAGES_PER_EMPLOYEE = 10
 ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 logger = logging.getLogger("attendease.phase15")
+
+
+def _deliver_company_notification(company_id: int, event_type: str, title: str, body: str):
+    """Persist and deliver one company notification to active Admin accounts with subscriptions."""
+    with SessionLocal() as db:
+        admins = db.query(models.AdminUser).filter(
+            models.AdminUser.company_id == company_id,
+            models.AdminUser.role == "admin",
+            models.AdminUser.is_active.is_(True),
+        ).all()
+        for admin_user in admins:
+            event = models.NotificationEvent(
+                company_id=company_id,
+                recipient_user_id=admin_user.id,
+                event_type=event_type,
+                title=title[:160],
+                body=body[:500],
+            )
+            db.add(event)
+            db.flush()
+            subscriptions = db.query(models.NotificationSubscription).filter(
+                models.NotificationSubscription.company_id == company_id,
+                models.NotificationSubscription.user_id == admin_user.id,
+                models.NotificationSubscription.enabled.is_(True),
+            ).all()
+            public_key = os.getenv("ATTENDEASE_VAPID_PUBLIC_KEY", "")
+            private_key = os.getenv("ATTENDEASE_VAPID_PRIVATE_KEY", "")
+            subject = os.getenv("ATTENDEASE_VAPID_SUBJECT", "mailto:support@attendease.com")
+            if not public_key or not private_key:
+                continue
+            for subscription in subscriptions:
+                try:
+                    from pywebpush import webpush
+                    webpush(
+                        subscription_info={
+                            "endpoint": subscription.endpoint,
+                            "keys": {"p256dh": subscription.p256dh, "auth": subscription.auth},
+                        },
+                        data=json.dumps({"title": title, "body": body, "event_type": event_type,
+                                         "event_id": event.id, "url": "/"}),
+                        vapid_private_key=private_key,
+                        vapid_claims={"sub": subject},
+                        ttl=60 * 60 * 24,
+                    )
+                    subscription.last_success_at = datetime.utcnow()
+                    event.delivered_at = datetime.utcnow()
+                except Exception as exc:
+                    status_code = getattr(getattr(exc, "response", None), "status_code", None)
+                    if status_code in (404, 410):
+                        db.delete(subscription)
+                    else:
+                        logger.warning("Push notification delivery failed for user %s: %s",
+                                       admin_user.id, exc)
+        db.commit()
+
+
 
 
 def _reconcile_stale_sessions_once():
