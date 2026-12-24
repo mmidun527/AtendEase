@@ -805,6 +805,71 @@ def list_employees(
     employees = query.order_by(models.Employee.employee_code).all()
     return [employee_to_read(employee, db) for employee in employees]
 
+@app.get("/api/admin/notifications/config")
+def get_notification_config(user=Depends(require_admin), db: Session = Depends(get_db)):
+    subscriptions = db.query(models.NotificationSubscription).filter(
+        models.NotificationSubscription.company_id == user.company_id,
+        models.NotificationSubscription.user_id == user.id,
+        models.NotificationSubscription.enabled.is_(True),
+    ).count()
+    return {
+        "available": bool(os.getenv("ATTENDEASE_VAPID_PUBLIC_KEY")),
+        "public_key": os.getenv("ATTENDEASE_VAPID_PUBLIC_KEY", ""),
+        "enabled": subscriptions > 0,
+        "active_devices": subscriptions,
+    }
+
+
+@app.post("/api/admin/notifications/subscriptions")
+def save_notification_subscription(
+    payload: PushSubscriptionPayload,
+    user=Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    if not os.getenv("ATTENDEASE_VAPID_PUBLIC_KEY") or not os.getenv("ATTENDEASE_VAPID_PRIVATE_KEY"):
+        raise HTTPException(status_code=503, detail="Browser push notifications are not configured on the server.")
+    p256dh = payload.keys.get("p256dh", "").strip()
+    auth_key = payload.keys.get("auth", "").strip()
+    if not p256dh or not auth_key:
+        raise HTTPException(status_code=422, detail="Push subscription keys are incomplete.")
+    subscription = db.query(models.NotificationSubscription).filter(
+        models.NotificationSubscription.endpoint == payload.endpoint
+    ).first()
+    if subscription is None:
+        subscription = models.NotificationSubscription(
+            company_id=user.company_id,
+            user_id=user.id,
+            endpoint=payload.endpoint,
+            p256dh=p256dh,
+            auth=auth_key,
+            enabled=True,
+        )
+        db.add(subscription)
+    else:
+        subscription.company_id = user.company_id
+        subscription.user_id = user.id
+        subscription.p256dh = p256dh
+        subscription.auth = auth_key
+        subscription.enabled = True
+    db.commit()
+    return {"enabled": True, "message": "Push notifications enabled for this account and device."}
+
+
+@app.delete("/api/admin/notifications/subscriptions")
+def disable_notification_subscription(
+    payload: PushSubscriptionPayload,
+    user=Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    db.query(models.NotificationSubscription).filter(
+        models.NotificationSubscription.company_id == user.company_id,
+        models.NotificationSubscription.user_id == user.id,
+        models.NotificationSubscription.endpoint == payload.endpoint,
+    ).delete(synchronize_session=False)
+    db.commit()
+    return {"enabled": False, "message": "Push notifications disabled for this device."}
+
+
 @app.post("/api/employees", response_model=EmployeeRead, status_code=201)
 def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admin=Depends(require_admin)):
     company_id = int(admin.company_id)
