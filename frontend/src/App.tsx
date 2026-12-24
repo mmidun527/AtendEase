@@ -4,9 +4,9 @@ import {
   Activity, Users, Clock3, CalendarDays, FileSpreadsheet, Settings,
   ScanFace, ShieldCheck, Wifi, WifiOff, Building2, Plus, Search, Pencil, RotateCcw, History, ArrowRightLeft,
   Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle, Menu,
-  Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft
+  Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft, Bell, BellOff
 } from 'lucide-react'
-import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, type Employee, type EmployeeStatistics, type EmployeeDepartmentHistory, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, type CompanyProfile, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
+import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, type Employee, type EmployeeStatistics, type EmployeeDepartmentHistory, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, notificationsApi, type NotificationConfig, type AttendanceSettings, type CompanyProfile, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
 import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
 import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyReportUtils.js'
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
@@ -2574,6 +2574,98 @@ function SessionReviewPage() {
   </section>
 }
 
+function decodeVapidPublicKey(value: string): Uint8Array {
+  const padding = '='.repeat((4 - value.length % 4) % 4)
+  const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/')
+  const raw = atob(base64)
+  return Uint8Array.from(raw, char => char.charCodeAt(0))
+}
+
+function NotificationSettingsCard() {
+  const [config,setConfig] = useState<NotificationConfig|null>(null)
+  const [busy,setBusy] = useState(false)
+  const [error,setError] = useState('')
+  const [notice,setNotice] = useState('')
+
+  async function loadConfig() {
+    try {
+      setConfig(await notificationsApi.config())
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load notification settings.')
+    }
+  }
+
+  useEffect(() => { void loadConfig() }, [])
+
+  async function enableNotifications() {
+    setBusy(true); setError(''); setNotice('')
+    try {
+      if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+        throw new Error('Push notifications are not supported by this browser. Try an updated Chrome or Edge browser, or install AtendEase as a PWA on Android.')
+      }
+      if (!config?.available || !config.public_key) {
+        throw new Error('Push notifications are not configured on the AtendEase server yet.')
+      }
+      const permission = await Notification.requestPermission()
+      if (permission !== 'granted') throw new Error(permission === 'denied'
+        ? 'Notifications are blocked in browser settings. Allow them for this site and try again.'
+        : 'Notification permission was not granted.')
+      const registration = await navigator.serviceWorker.ready
+      let subscription = await registration.pushManager.getSubscription()
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: decodeVapidPublicKey(config.public_key) as BufferSource,
+        })
+      }
+      await notificationsApi.subscribe(subscription.toJSON())
+      setNotice('Push notifications are enabled for this account and this device.')
+      await loadConfig()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not enable notifications.')
+    } finally { setBusy(false) }
+  }
+
+  async function disableNotifications() {
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const registration = await navigator.serviceWorker.ready
+      const subscription = await registration.pushManager.getSubscription()
+      if (subscription) {
+        await notificationsApi.unsubscribe(subscription.toJSON())
+        await subscription.unsubscribe()
+      }
+      setNotice('Push notifications have been disabled on this device.')
+      await loadConfig()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not disable notifications.')
+    } finally { setBusy(false) }
+  }
+
+  return <section className="settings-card settings-config-card">
+    <div className="settings-card-heading">
+      <span className="settings-card-heading-icon"><Bell size={17}/></span>
+      <div><h3>Browser & mobile push notifications</h3><p>Receive important company account updates on this browser or installed Android PWA.</p></div>
+    </div>
+    <div className="settings-info-note"><ShieldCheck size={15}/><span>Notifications are linked to your signed-in company account and this device. Each administrator must enable notifications on their own device.</span></div>
+    {error && <div className="settings-alert settings-alert-error" role="alert"><AlertCircle size={15}/>{error}</div>}
+    {notice && <div className="settings-alert settings-alert-success" role="status"><CheckCircle2 size={15}/>{notice}</div>}
+    <div className="settings-notification-status">
+      <div><strong>{config?.enabled ? 'Notifications enabled' : 'Notifications disabled'}</strong><small>{config ? `${config.active_devices} active device subscription(s) for this account` : 'Checking notification support…'}</small></div>
+      {config?.enabled ? <span className="status-ok">Enabled</span> : <span className="status-wait">Not enabled</span>}
+    </div>
+    <div className="form-actions">
+      <button type="button" className="primary-btn" onClick={enableNotifications} disabled={busy||!config}>
+        <Bell size={15}/>{busy?'Please wait…':'Enable notifications'}
+      </button>
+      <button type="button" className="secondary-btn" onClick={disableNotifications} disabled={busy||!config?.enabled}>
+        <BellOff size={15}/>Disable on this device
+      </button>
+    </div>
+    {!config?.available && config && <p className="privacy-note">Server push delivery is not configured. The platform administrator must set the VAPID public/private keys before subscriptions can be enabled.</p>}
+  </section>
+}
+
 function AdminSettingsPage() {
   type SettingsSection = 'overview' | 'attendance' | 'calendar' | 'accounts' | 'terminals' | 'activity'
   const today = new Date()
@@ -2980,6 +3072,7 @@ function AdminSettingsPage() {
               </div>
             </form>}
           </section>
+          <NotificationSettingsCard />
           <div className="settings-overview-bottom">
             <div className="settings-card settings-overview-guidance">
               <div className="settings-card-heading"><span className="settings-card-heading-icon"><ShieldCheck size={17} /></span><div><h3>Configuration guidance</h3><p>Keep your attendance setup aligned with company policy.</p></div></div>
