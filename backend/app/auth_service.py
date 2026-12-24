@@ -16,9 +16,9 @@ TOKEN_TTL_HOURS = int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8"))
 bearer = HTTPBearer(auto_error=False)
 
 
-def hash_password(password: str) -> str:
-    if len(password) < 12:
-        raise ValueError("Password must be at least 12 characters.")
+def hash_password(password: str, min_length: int = 12) -> str:
+    if len(password) < min_length:
+        raise ValueError(f"Password must be at least {min_length} characters.")
     salt = secrets.token_bytes(16)
     derived = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 310_000)
     return "pbkdf2_sha256$310000$" + base64.urlsafe_b64encode(salt).decode() + "$" + base64.urlsafe_b64encode(derived).decode()
