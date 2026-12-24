@@ -49,6 +49,10 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 class PushSubscriptionPayload(BaseModel):
     endpoint: str = Field(min_length=20, max_length=4000)
     keys: dict[str, str]
+
+class DeveloperNotificationPayload(BaseModel):
+    title: str = Field(min_length=3, max_length=160)
+    message: str = Field(min_length=3, max_length=500)
 MAX_IMAGES_PER_EMPLOYEE = 10
 ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
@@ -4362,6 +4366,31 @@ def _require_developer(credentials=Depends(__import__("app.auth_service", fromli
             raise ValueError()
     except Exception as exc: raise HTTPException(status_code=401,detail="Developer session is invalid or expired.") from exc
     return data
+
+@app.post("/api/developer/companies/{company_id}/notifications")
+def developer_send_company_notification(
+    company_id: int,
+    payload: DeveloperNotificationPayload,
+    background_tasks: BackgroundTasks,
+    developer=Depends(_require_developer),
+    db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        company = db.query(models.Company).filter(models.Company.id == company_id).first()
+        if company is None:
+            raise HTTPException(status_code=404, detail="Company not found.")
+        background_tasks.add_task(
+            _deliver_company_notification, company_id, "system_update",
+            payload.title.strip(), payload.message.strip()
+        )
+        _dev_audit(db, developer["sub"], "notification.system_update_sent", "company",
+                   str(company_id), {"title": payload.title.strip()})
+        db.commit()
+        return {"message": "System update notification queued for company administrators."}
+    finally:
+        _restore_scope(db, previous)
+
 
 def _dev_audit(db, actor, action, entity_type, entity_id=None, details=None):
     db.add(models.DeveloperAuditLog(actor_username=actor,action=action,entity_type=entity_type,entity_id=entity_id,details=_json.dumps(details,ensure_ascii=False) if details else None))
