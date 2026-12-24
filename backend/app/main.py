@@ -64,6 +64,15 @@ def _deliver_company_notification(company_id: int, event_type: str, title: str, 
             models.AdminUser.is_active.is_(True),
         ).all()
         for admin_user in admins:
+            recent = db.query(models.NotificationEvent.id).filter(
+                models.NotificationEvent.company_id == company_id,
+                models.NotificationEvent.recipient_user_id == admin_user.id,
+                models.NotificationEvent.event_type == event_type,
+                models.NotificationEvent.body == body[:500],
+                models.NotificationEvent.created_at >= datetime.utcnow() - timedelta(hours=24),
+            ).first()
+            if recent:
+                continue
             event = models.NotificationEvent(
                 company_id=company_id,
                 recipient_user_id=admin_user.id,
@@ -3124,6 +3133,11 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
         role=user.role, event_type="login.succeeded", result="success", ip_address=ip_address,
         actor_username=user.username, actor_role=user.role))
     db.commit()
+    if user.role == "admin":
+        background_tasks.add_task(
+            _deliver_company_notification, int(user.company_id), "account_security",
+            "Important account activity", f"Administrator account {user.username} signed in."
+        )
     # Terminal JWTs are deliberately longer-lived than their server-side
     # UserSession. The database expiry is the renewable 30-day access window;
     # this lets an Admin extend it without touching the remote terminal device.
@@ -3563,7 +3577,7 @@ def list_audit_logs(
 
 
 @app.get("/api/admin/attendance/pending-punches")
-def list_pending_attendance_punches(db: Session = Depends(get_db), user=Depends(require_admin)):
+def list_pending_attendance_punches(background_tasks: BackgroundTasks, db: Session = Depends(get_db), user=Depends(require_admin)):
     rows = db.query(
         models.PendingAttendancePunch, models.Employee, models.AttendanceSession
     ).join(
@@ -3573,6 +3587,12 @@ def list_pending_attendance_punches(db: Session = Depends(get_db), user=Depends(
     ).filter(
         models.PendingAttendancePunch.status == "pending_admin_review"
     ).order_by(models.PendingAttendancePunch.captured_at.asc()).all()
+    for pending, employee, _session in rows:
+        background_tasks.add_task(
+            _deliver_company_notification, int(user.company_id), "attendance_issue",
+            "Attendance requires attention",
+            f"{employee.full_name} ({employee.employee_code}) has a punch awaiting administrator review."
+        )
     return {
         "count": len(rows),
         "pending_punches": [{
@@ -3933,7 +3953,7 @@ def resolve_pending_attendance_punch(
 
 
 @app.get("/api/admin/attendance/sessions/review")
-def list_stale_attendance_sessions(db: Session = Depends(get_db), user=Depends(require_admin)):
+def list_stale_attendance_sessions(background_tasks: BackgroundTasks, db: Session = Depends(get_db), user=Depends(require_admin)):
     from .session_service import get_or_reconcile_session, session_age_hours
     now = now_ist_naive()
     settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
@@ -3972,6 +3992,12 @@ def list_stale_attendance_sessions(db: Session = Depends(get_db), user=Depends(r
                 "source": event.source,
             } for event in later],
         })
+    for session, employee in rows:
+        background_tasks.add_task(
+            _deliver_company_notification, int(user.company_id), "session_review",
+            "Session requires admin review",
+            f"{employee.full_name} ({employee.employee_code}) has an attendance session awaiting review."
+        )
     return {"count": len(result), "sessions": result, "threshold_hours": settings.max_open_session_hours}
 
 
