@@ -18,7 +18,7 @@ from contextlib import asynccontextmanager
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Request
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Request, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text, inspect, update, func, case
 from sqlalchemy.orm import Session
@@ -30,6 +30,7 @@ from .report_service import build_monthly_report, build_advanced_monthly_report
 from .report_export import create_monthly_workbook
 from .attendance_management import build_attendance_rows, build_attendance_analytics, query_punch_events, export_rows
 from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel, Field
 from .attendance_service import now_ist_naive, next_punch_for_employee, employee_day_summary, refresh_daily_record, attendance_work_date
 from .face_service import build_template, recognize, detect_face_count, FaceModelUnavailable, FaceProcessingError, MODEL_VERSION, SIMILARITY_THRESHOLD
 from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
@@ -44,10 +45,83 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 PRIVATE_DATA_DIR = Path(os.getenv("PRIVATE_DATA_DIR", str(BASE_DIR / "private_data")))
 ENROLLMENT_DIR = PRIVATE_DATA_DIR / "face_enrollment"
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+class PushSubscriptionPayload(BaseModel):
+    endpoint: str = Field(min_length=20, max_length=4000)
+    keys: dict[str, str]
+
+class DeveloperNotificationPayload(BaseModel):
+    title: str = Field(min_length=3, max_length=160)
+    message: str = Field(min_length=3, max_length=500)
 MAX_IMAGES_PER_EMPLOYEE = 10
 ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 logger = logging.getLogger("attendease.phase15")
+
+
+def _deliver_company_notification(company_id: int, event_type: str, title: str, body: str):
+    """Persist and deliver one company notification to active Admin accounts with subscriptions."""
+    with SessionLocal() as db:
+        admins = db.query(models.AdminUser).filter(
+            models.AdminUser.company_id == company_id,
+            models.AdminUser.role == "admin",
+            models.AdminUser.is_active.is_(True),
+        ).all()
+        for admin_user in admins:
+            recent = db.query(models.NotificationEvent.id).filter(
+                models.NotificationEvent.company_id == company_id,
+                models.NotificationEvent.recipient_user_id == admin_user.id,
+                models.NotificationEvent.event_type == event_type,
+                models.NotificationEvent.body == body[:500],
+                models.NotificationEvent.created_at >= datetime.utcnow() - timedelta(hours=24),
+            ).first()
+            if recent:
+                continue
+            event = models.NotificationEvent(
+                company_id=company_id,
+                recipient_user_id=admin_user.id,
+                event_type=event_type,
+                title=title[:160],
+                body=body[:500],
+            )
+            db.add(event)
+            db.flush()
+            subscriptions = db.query(models.NotificationSubscription).filter(
+                models.NotificationSubscription.company_id == company_id,
+                models.NotificationSubscription.user_id == admin_user.id,
+                models.NotificationSubscription.enabled.is_(True),
+            ).all()
+            public_key = os.getenv("ATTENDEASE_VAPID_PUBLIC_KEY", "")
+            private_key = os.getenv("ATTENDEASE_VAPID_PRIVATE_KEY", "").replace("\\n", "\n")
+            subject = os.getenv("ATTENDEASE_VAPID_SUBJECT", "mailto:support@attendease.com")
+            if not public_key or not private_key:
+                continue
+            for subscription in subscriptions:
+                try:
+                    from pywebpush import webpush
+                    webpush(
+                        subscription_info={
+                            "endpoint": subscription.endpoint,
+                            "keys": {"p256dh": subscription.p256dh, "auth": subscription.auth},
+                        },
+                        data=json.dumps({"title": title, "body": body, "event_type": event_type,
+                                         "event_id": event.id, "url": "/"}),
+                        vapid_private_key=private_key,
+                        vapid_claims={"sub": subject},
+                        ttl=60 * 60 * 24,
+                    )
+                    subscription.last_success_at = datetime.utcnow()
+                    event.delivered_at = datetime.utcnow()
+                except Exception as exc:
+                    status_code = getattr(getattr(exc, "response", None), "status_code", None)
+                    if status_code in (404, 410):
+                        db.delete(subscription)
+                    else:
+                        logger.warning("Push notification delivery failed for user %s: %s",
+                                       admin_user.id, exc)
+        db.commit()
+
+
 
 
 def _reconcile_stale_sessions_once():
@@ -745,8 +819,73 @@ def list_employees(
     employees = query.order_by(models.Employee.employee_code).all()
     return [employee_to_read(employee, db) for employee in employees]
 
+@app.get("/api/admin/notifications/config")
+def get_notification_config(user=Depends(require_admin), db: Session = Depends(get_db)):
+    subscriptions = db.query(models.NotificationSubscription).filter(
+        models.NotificationSubscription.company_id == user.company_id,
+        models.NotificationSubscription.user_id == user.id,
+        models.NotificationSubscription.enabled.is_(True),
+    ).count()
+    return {
+        "available": bool(os.getenv("ATTENDEASE_VAPID_PUBLIC_KEY")),
+        "public_key": os.getenv("ATTENDEASE_VAPID_PUBLIC_KEY", ""),
+        "enabled": subscriptions > 0,
+        "active_devices": subscriptions,
+    }
+
+
+@app.post("/api/admin/notifications/subscriptions")
+def save_notification_subscription(
+    payload: PushSubscriptionPayload,
+    user=Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    if not os.getenv("ATTENDEASE_VAPID_PUBLIC_KEY") or not os.getenv("ATTENDEASE_VAPID_PRIVATE_KEY"):
+        raise HTTPException(status_code=503, detail="Browser push notifications are not configured on the server.")
+    p256dh = payload.keys.get("p256dh", "").strip()
+    auth_key = payload.keys.get("auth", "").strip()
+    if not p256dh or not auth_key:
+        raise HTTPException(status_code=422, detail="Push subscription keys are incomplete.")
+    subscription = db.query(models.NotificationSubscription).filter(
+        models.NotificationSubscription.endpoint == payload.endpoint
+    ).first()
+    if subscription is None:
+        subscription = models.NotificationSubscription(
+            company_id=user.company_id,
+            user_id=user.id,
+            endpoint=payload.endpoint,
+            p256dh=p256dh,
+            auth=auth_key,
+            enabled=True,
+        )
+        db.add(subscription)
+    else:
+        subscription.company_id = user.company_id
+        subscription.user_id = user.id
+        subscription.p256dh = p256dh
+        subscription.auth = auth_key
+        subscription.enabled = True
+    db.commit()
+    return {"enabled": True, "message": "Push notifications enabled for this account and device."}
+
+
+@app.delete("/api/admin/notifications/subscriptions")
+def disable_notification_subscription(
+    payload: PushSubscriptionPayload,
+    user=Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    db.query(models.NotificationSubscription).filter(
+        models.NotificationSubscription.company_id == user.company_id,
+        models.NotificationSubscription.user_id == user.id,
+        models.NotificationSubscription.endpoint == payload.endpoint,
+    ).delete(synchronize_session=False)
+    db.commit()
+    return {"enabled": False, "message": "Push notifications disabled for this device."}
+
+
 @app.post("/api/employees", response_model=EmployeeRead, status_code=201)
-def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admin=Depends(require_admin)):
+def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admin=Depends(require_admin), background_tasks: BackgroundTasks = None):
     company_id = int(admin.company_id)
     code = payload.employee_code.strip().upper()
     name = payload.full_name.strip()
@@ -794,6 +933,11 @@ def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admi
                "Employee record created", {"employee_code": code, "full_name": name,
                "department_id": payload.department_id})
         db.commit()
+        if background_tasks is not None:
+            background_tasks.add_task(
+                _deliver_company_notification, company_id, "employee_created",
+            "Employee successfully added", f"{name} ({code}) was added to your employee list."
+        )
     except IntegrityError as exc:
         db.rollback()
         duplicate_after_conflict = db.query(models.Employee.id).filter(
@@ -1177,7 +1321,8 @@ def employee_profile(
 def update_employee(
     employee_id: int,
     payload: EmployeeUpdate,
-    db: Session = Depends(get_db), admin=Depends(require_admin)
+    db: Session = Depends(get_db), admin=Depends(require_admin),
+    background_tasks: BackgroundTasks = None,
 ):
     employee = db.query(models.Employee).filter(
         models.Employee.id == employee_id,
@@ -1225,6 +1370,11 @@ def update_employee(
            "Employee details updated", {"before": before, "after": changes})
     db.commit()
     db.refresh(employee)
+    if background_tasks is not None:
+        background_tasks.add_task(
+            _deliver_company_notification, int(admin.company_id), "employee_updated",
+        "Employee details updated", f"{employee.full_name} ({employee.employee_code}) was updated."
+    )
     return employee_to_read(employee, db)
 
 @app.post("/api/employees/{employee_id}/face-enrollment", status_code=201)
@@ -2859,7 +3009,7 @@ def terminal_offline_bundle(db: Session = Depends(get_db), user=Depends(get_curr
 
 
 @app.post("/api/auth/login")
-def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depends(get_db)):
+def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depends(get_db), background_tasks: BackgroundTasks = None):
     username = payload.username.strip()
     user = db.query(models.AdminUser).filter(models.AdminUser.username == username).first()
     now = datetime.utcnow()
@@ -2989,6 +3139,11 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
         role=user.role, event_type="login.succeeded", result="success", ip_address=ip_address,
         actor_username=user.username, actor_role=user.role))
     db.commit()
+    if user.role == "admin" and background_tasks is not None:
+        background_tasks.add_task(
+            _deliver_company_notification, int(user.company_id), "account_security",
+            "Important account activity", f"Administrator account {user.username} signed in."
+        )
     # Terminal JWTs are deliberately longer-lived than their server-side
     # UserSession. The database expiry is the renewable 30-day access window;
     # this lets an Admin extend it without touching the remote terminal device.
@@ -3428,7 +3583,7 @@ def list_audit_logs(
 
 
 @app.get("/api/admin/attendance/pending-punches")
-def list_pending_attendance_punches(db: Session = Depends(get_db), user=Depends(require_admin)):
+def list_pending_attendance_punches(db: Session = Depends(get_db), user=Depends(require_admin), background_tasks: BackgroundTasks = None):
     rows = db.query(
         models.PendingAttendancePunch, models.Employee, models.AttendanceSession
     ).join(
@@ -3438,6 +3593,13 @@ def list_pending_attendance_punches(db: Session = Depends(get_db), user=Depends(
     ).filter(
         models.PendingAttendancePunch.status == "pending_admin_review"
     ).order_by(models.PendingAttendancePunch.captured_at.asc()).all()
+    for pending, employee, _session in rows:
+        if background_tasks is not None:
+            background_tasks.add_task(
+            _deliver_company_notification, int(user.company_id), "attendance_issue",
+            "Attendance requires attention",
+            f"{employee.full_name} ({employee.employee_code}) has a punch awaiting administrator review."
+        )
     return {
         "count": len(rows),
         "pending_punches": [{
@@ -3798,7 +3960,7 @@ def resolve_pending_attendance_punch(
 
 
 @app.get("/api/admin/attendance/sessions/review")
-def list_stale_attendance_sessions(db: Session = Depends(get_db), user=Depends(require_admin)):
+def list_stale_attendance_sessions(db: Session = Depends(get_db), user=Depends(require_admin), background_tasks: BackgroundTasks = None):
     from .session_service import get_or_reconcile_session, session_age_hours
     now = now_ist_naive()
     settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
@@ -3837,6 +3999,13 @@ def list_stale_attendance_sessions(db: Session = Depends(get_db), user=Depends(r
                 "source": event.source,
             } for event in later],
         })
+    for session, employee in rows:
+        if background_tasks is not None:
+            background_tasks.add_task(
+            _deliver_company_notification, int(user.company_id), "session_review",
+            "Session requires admin review",
+            f"{employee.full_name} ({employee.employee_code}) has an attendance session awaiting review."
+        )
     return {"count": len(result), "sessions": result, "threshold_hours": settings.max_open_session_hours}
 
 
@@ -4201,6 +4370,31 @@ def _require_developer(credentials=Depends(__import__("app.auth_service", fromli
             raise ValueError()
     except Exception as exc: raise HTTPException(status_code=401,detail="Developer session is invalid or expired.") from exc
     return data
+
+@app.post("/api/developer/companies/{company_id}/notifications")
+def developer_send_company_notification(
+    company_id: int,
+    payload: DeveloperNotificationPayload,
+    background_tasks: BackgroundTasks,
+    developer=Depends(_require_developer),
+    db: Session = Depends(get_db),
+):
+    previous = _developer_unscoped(db)
+    try:
+        company = db.query(models.Company).filter(models.Company.id == company_id).first()
+        if company is None:
+            raise HTTPException(status_code=404, detail="Company not found.")
+        background_tasks.add_task(
+            _deliver_company_notification, company_id, "system_update",
+            payload.title.strip(), payload.message.strip()
+        )
+        _dev_audit(db, developer["sub"], "notification.system_update_sent", "company",
+                   str(company_id), {"title": payload.title.strip()})
+        db.commit()
+        return {"message": "System update notification queued for company administrators."}
+    finally:
+        _restore_scope(db, previous)
+
 
 def _dev_audit(db, actor, action, entity_type, entity_id=None, details=None):
     db.add(models.DeveloperAuditLog(actor_username=actor,action=action,entity_type=entity_type,entity_id=entity_id,details=_json.dumps(details,ensure_ascii=False) if details else None))

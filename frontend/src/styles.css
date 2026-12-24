@@ -2218,3 +2218,11 @@ body:has(.terminal-app-shell:fullscreen) #root,
 .guided-registration-card .availability-message:before{display:inline-block;margin-right:6px}
 .guided-registration-card .availability-message.available:before{content:"✓"}
 .guided-registration-card .availability-message.taken:before,.guided-registration-card .availability-message.error:before{content:"!"}
+
+
+/* Phase 5: browser and mobile push notification settings */
+.settings-notification-status{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding:12px 13px;border:1px solid #e6edf5;border-radius:10px;background:#fbfcfe}
+.settings-notification-status>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.settings-notification-status strong{font-size:11px;color:#344a63}
+.settings-notification-status small{font-size:9px;color:#8594a6;line-height:1.45}
+.settings-notification-status .status-ok,.settings-notification-status .status-wait{font-size:9px;white-space:nowrap}
