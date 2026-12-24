@@ -70,7 +70,7 @@ object TerminalApi {
         }
 
         throw IllegalStateException(
-            "AtendEase is taking longer than usual to wake up. Please check your internet connection and tap Sign In again."
+            "AtendEase is taking longer than usual to wake up. Please check your internet connection and tap Sign In again. $lastError"
         )
     }
 
