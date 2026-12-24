@@ -885,7 +885,7 @@ def disable_notification_subscription(
 
 
 @app.post("/api/employees", response_model=EmployeeRead, status_code=201)
-def create_employee(payload: EmployeeCreate, background_tasks: BackgroundTasks, db: Session = Depends(get_db), admin=Depends(require_admin)):
+def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admin=Depends(require_admin), background_tasks: BackgroundTasks = None):
     company_id = int(admin.company_id)
     code = payload.employee_code.strip().upper()
     name = payload.full_name.strip()
@@ -933,8 +933,9 @@ def create_employee(payload: EmployeeCreate, background_tasks: BackgroundTasks, 
                "Employee record created", {"employee_code": code, "full_name": name,
                "department_id": payload.department_id})
         db.commit()
-        background_tasks.add_task(
-            _deliver_company_notification, company_id, "employee_created",
+        if background_tasks is not None:
+            background_tasks.add_task(
+                _deliver_company_notification, company_id, "employee_created",
             "Employee successfully added", f"{name} ({code}) was added to your employee list."
         )
     except IntegrityError as exc:
@@ -1320,8 +1321,8 @@ def employee_profile(
 def update_employee(
     employee_id: int,
     payload: EmployeeUpdate,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db), admin=Depends(require_admin)
+    db: Session = Depends(get_db), admin=Depends(require_admin),
+    background_tasks: BackgroundTasks = None,
 ):
     employee = db.query(models.Employee).filter(
         models.Employee.id == employee_id,
@@ -1369,8 +1370,9 @@ def update_employee(
            "Employee details updated", {"before": before, "after": changes})
     db.commit()
     db.refresh(employee)
-    background_tasks.add_task(
-        _deliver_company_notification, int(admin.company_id), "employee_updated",
+    if background_tasks is not None:
+        background_tasks.add_task(
+            _deliver_company_notification, int(admin.company_id), "employee_updated",
         "Employee details updated", f"{employee.full_name} ({employee.employee_code}) was updated."
     )
     return employee_to_read(employee, db)
@@ -3007,7 +3009,7 @@ def terminal_offline_bundle(db: Session = Depends(get_db), user=Depends(get_curr
 
 
 @app.post("/api/auth/login")
-def admin_login(payload: AdminLoginPayload, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depends(get_db), background_tasks: BackgroundTasks = None):
     username = payload.username.strip()
     user = db.query(models.AdminUser).filter(models.AdminUser.username == username).first()
     now = datetime.utcnow()
@@ -3137,7 +3139,7 @@ def admin_login(payload: AdminLoginPayload, request: Request, background_tasks: 
         role=user.role, event_type="login.succeeded", result="success", ip_address=ip_address,
         actor_username=user.username, actor_role=user.role))
     db.commit()
-    if user.role == "admin":
+    if user.role == "admin" and background_tasks is not None:
         background_tasks.add_task(
             _deliver_company_notification, int(user.company_id), "account_security",
             "Important account activity", f"Administrator account {user.username} signed in."
@@ -3581,7 +3583,7 @@ def list_audit_logs(
 
 
 @app.get("/api/admin/attendance/pending-punches")
-def list_pending_attendance_punches(background_tasks: BackgroundTasks, db: Session = Depends(get_db), user=Depends(require_admin)):
+def list_pending_attendance_punches(db: Session = Depends(get_db), user=Depends(require_admin), background_tasks: BackgroundTasks = None):
     rows = db.query(
         models.PendingAttendancePunch, models.Employee, models.AttendanceSession
     ).join(
@@ -3592,7 +3594,8 @@ def list_pending_attendance_punches(background_tasks: BackgroundTasks, db: Sessi
         models.PendingAttendancePunch.status == "pending_admin_review"
     ).order_by(models.PendingAttendancePunch.captured_at.asc()).all()
     for pending, employee, _session in rows:
-        background_tasks.add_task(
+        if background_tasks is not None:
+            background_tasks.add_task(
             _deliver_company_notification, int(user.company_id), "attendance_issue",
             "Attendance requires attention",
             f"{employee.full_name} ({employee.employee_code}) has a punch awaiting administrator review."
@@ -3957,7 +3960,7 @@ def resolve_pending_attendance_punch(
 
 
 @app.get("/api/admin/attendance/sessions/review")
-def list_stale_attendance_sessions(background_tasks: BackgroundTasks, db: Session = Depends(get_db), user=Depends(require_admin)):
+def list_stale_attendance_sessions(db: Session = Depends(get_db), user=Depends(require_admin), background_tasks: BackgroundTasks = None):
     from .session_service import get_or_reconcile_session, session_age_hours
     now = now_ist_naive()
     settings = db.query(models.AttendanceSettings).first() or models.AttendanceSettings()
@@ -3997,7 +4000,8 @@ def list_stale_attendance_sessions(background_tasks: BackgroundTasks, db: Sessio
             } for event in later],
         })
     for session, employee in rows:
-        background_tasks.add_task(
+        if background_tasks is not None:
+            background_tasks.add_task(
             _deliver_company_notification, int(user.company_id), "session_review",
             "Session requires admin review",
             f"{employee.full_name} ({employee.employee_code}) has an attendance session awaiting review."
