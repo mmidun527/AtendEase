@@ -1,5 +1,7 @@
 import json
 import os
+import base64
+import hmac
 import uuid
 import csv
 import io
@@ -31,6 +33,8 @@ from .report_export import create_monthly_workbook
 from .attendance_management import build_attendance_rows, build_attendance_analytics, query_punch_events, export_rows
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from .attendance_service import now_ist_naive, next_punch_for_employee, employee_day_summary, refresh_daily_record, attendance_work_date
 from .face_service import build_template, recognize, detect_face_count, FaceModelUnavailable, FaceProcessingError, MODEL_VERSION, SIMILARITY_THRESHOLD
 from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
@@ -57,6 +61,46 @@ MAX_IMAGES_PER_EMPLOYEE = 10
 ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 logger = logging.getLogger("attendease.phase15")
+
+
+def _prepare_vapid_private_key_for_pywebpush() -> str:
+    """Validate the configured PEM pair and return py_vapid's expected base64url DER key."""
+    public_key_text = os.getenv("ATTENDEASE_VAPID_PUBLIC_KEY", "").strip()
+    private_key_pem = os.getenv("ATTENDEASE_VAPID_PRIVATE_KEY", "")
+    if not public_key_text or not private_key_pem:
+        raise ValueError("VAPID public/private key environment variables are missing.")
+
+    # Render commonly stores multiline PEM values with literal backslash-n sequences.
+    private_key_pem = private_key_pem.replace("\\n", "\n").strip()
+    private_key = serialization.load_pem_private_key(
+        private_key_pem.encode("utf-8"),
+        password=None,
+    )
+    if not isinstance(private_key, ec.EllipticCurvePrivateKey) or not isinstance(
+        private_key.curve, ec.SECP256R1
+    ):
+        raise ValueError("VAPID private key must be an EC P-256 key.")
+
+    derived_public_key = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.X962,
+        format=serialization.PublicFormat.UncompressedPoint,
+    )
+    try:
+        padded_public_key = public_key_text + ("=" * (-len(public_key_text) % 4))
+        configured_public_key = base64.urlsafe_b64decode(padded_public_key.encode("ascii"))
+    except Exception as exc:
+        raise ValueError("VAPID public key is not valid base64url.") from exc
+
+    if not hmac.compare_digest(derived_public_key, configured_public_key):
+        raise ValueError("VAPID public and private keys do not match.")
+
+    # pywebpush/py_vapid expects a base64url-encoded DER key string, not PEM text.
+    private_der = private_key.private_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    return base64.urlsafe_b64encode(private_der).decode("ascii").rstrip("=")
 
 
 def _deliver_company_notification(company_id: int, event_type: str, title: str, body: str):
@@ -91,11 +135,19 @@ def _deliver_company_notification(company_id: int, event_type: str, title: str, 
                 models.NotificationSubscription.user_id == admin_user.id,
                 models.NotificationSubscription.enabled.is_(True),
             ).all()
-            public_key = os.getenv("ATTENDEASE_VAPID_PUBLIC_KEY", "")
-            private_key = os.getenv("ATTENDEASE_VAPID_PRIVATE_KEY", "").replace("\\n", "\n")
-            subject = os.getenv("ATTENDEASE_VAPID_SUBJECT", "mailto:support@attendease.com")
-            if not public_key or not private_key:
+            if not subscriptions:
+                logger.info("No active push subscriptions for notification recipient user %s", admin_user.id)
                 continue
+            try:
+                vapid_private_key = _prepare_vapid_private_key_for_pywebpush()
+            except Exception as exc:
+                logger.error(
+                    "Push notification configuration invalid; delivery skipped for user %s (%s): %s",
+                    admin_user.id, type(exc).__name__, exc,
+                )
+                continue
+
+            subject = os.getenv("ATTENDEASE_VAPID_SUBJECT", "mailto:support@attendease.com")
             for subscription in subscriptions:
                 try:
                     from pywebpush import webpush
@@ -106,16 +158,19 @@ def _deliver_company_notification(company_id: int, event_type: str, title: str, 
                         },
                         data=json.dumps({"title": title, "body": body, "event_type": event_type,
                                          "event_id": event.id, "url": "/"}),
-                        vapid_private_key=private_key,
+                        vapid_private_key=vapid_private_key,
                         vapid_claims={"sub": subject},
                         ttl=60 * 60 * 24,
                     )
                     subscription.last_success_at = datetime.utcnow()
                     event.delivered_at = datetime.utcnow()
+                    logger.info("Push notification delivered to user %s", admin_user.id)
                 except Exception as exc:
                     status_code = getattr(getattr(exc, "response", None), "status_code", None)
                     if status_code in (404, 410):
                         db.delete(subscription)
+                        logger.warning("Removed expired push subscription for user %s (HTTP %s)",
+                                       admin_user.id, status_code)
                     else:
                         logger.warning("Push notification delivery failed for user %s: %s",
                                        admin_user.id, exc)
