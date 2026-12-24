@@ -5,6 +5,64 @@ function apiUrl(path: string) {
   return `${API_BASE_URL}${path}`
 }
 
+const BACKEND_WAKE_ATTEMPTS = 12
+const BACKEND_WAKE_RETRY_MS = 2500
+const BACKEND_WAKE_REQUEST_TIMEOUT_MS = 15000
+
+/**
+ * Render may need time to resume a sleeping service. Poll the read-only health
+ * endpoint before sending credentials so a cold-start failure never repeats a
+ * login POST or increments failed-login counters.
+ */
+async function waitForBackendReady(onStatus?: (message: string) => void): Promise<void> {
+  let lastError = 'The server has not responded yet.'
+
+  for (let attempt = 0; attempt < BACKEND_WAKE_ATTEMPTS; attempt += 1) {
+    onStatus?.(
+      attempt === 0
+        ? 'Connecting to AtendEase…'
+        : `Waking up the AtendEase server… (${attempt + 1}/${BACKEND_WAKE_ATTEMPTS})`
+    )
+
+    const controller = new AbortController()
+    const timeout = window.setTimeout(
+      () => controller.abort(),
+      BACKEND_WAKE_REQUEST_TIMEOUT_MS
+    )
+
+    try {
+      const response = await fetch(apiUrl('/api/health'), {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+        signal: controller.signal,
+      })
+      const health = await response.json().catch(() => null)
+
+      if (response.ok && health?.status === 'ok') {
+        onStatus?.('Server is ready. Signing in securely…')
+        return
+      }
+
+      lastError = `Server is starting (HTTP ${response.status}).`
+    } catch (error) {
+      lastError = error instanceof Error && error.name === 'AbortError'
+        ? 'The server is taking longer than usual to respond.'
+        : 'Waiting for the AtendEase server to become available.'
+    } finally {
+      window.clearTimeout(timeout)
+    }
+
+    if (attempt < BACKEND_WAKE_ATTEMPTS - 1) {
+      await new Promise(resolve => window.setTimeout(resolve, BACKEND_WAKE_RETRY_MS))
+    }
+  }
+
+  throw new Error(
+    'AtendEase is taking longer than usual to wake up. Please wait a minute and try signing in again.'
+  )
+}
+
 export type Department = {
   id: number
   name: string
@@ -871,8 +929,9 @@ export const adminApi = {
       body: JSON.stringify(payload),
     }),
 
-  login: (username: string, password: string) =>
-    request<{
+  login: async (username: string, password: string, onStatus?: (message: string) => void) => {
+    await waitForBackendReady(onStatus)
+    return request<{
       access_token: string
       token_type: string
       expires_in: number
@@ -885,7 +944,8 @@ export const adminApi = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
-    }),
+    })
+  },
 
   audit: () =>
     request<AuditEntry[]>('/api/admin/audit?limit=200'),
@@ -1257,7 +1317,8 @@ export const developerApi = {
   unlockUser:(id:number,reason='Account unlocked by Developer.')=>developerRequest<any>(`/api/developer/users/${id}/unlock`,{method:'POST',body:JSON.stringify({reason})}),
   forcePasswordReset:(id:number,reason='Password reset required by Developer.')=>developerRequest<any>(`/api/developer/users/${id}/force-password-reset`,{method:'POST',body:JSON.stringify({reason})}),
   revokeUserSessions:(id:number,reason='Sessions revoked by Developer.')=>developerRequest<any>(`/api/developer/users/${id}/revoke-sessions`,{method:'POST',body:JSON.stringify({reason})}),
-  login:async(username:string,password:string)=>{
+  login:async(username:string,password:string,onStatus?:(message:string)=>void)=>{
+    await waitForBackendReady(onStatus)
     const response=await fetch(apiUrl('/api/developer/login'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})})
     const data=await response.json().catch(()=>({}))
     if(!response.ok) throw new Error(data.detail||'Developer login failed')
