@@ -92,7 +92,7 @@ def _deliver_company_notification(company_id: int, event_type: str, title: str, 
                 models.NotificationSubscription.enabled.is_(True),
             ).all()
             public_key = os.getenv("ATTENDEASE_VAPID_PUBLIC_KEY", "")
-            private_key = os.getenv("ATTENDEASE_VAPID_PRIVATE_KEY", "")
+            private_key = os.getenv("ATTENDEASE_VAPID_PRIVATE_KEY", "").replace("\\n", "\n")
             subject = os.getenv("ATTENDEASE_VAPID_SUBJECT", "mailto:support@attendease.com")
             if not public_key or not private_key:
                 continue
