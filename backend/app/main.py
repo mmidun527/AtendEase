@@ -31,7 +31,7 @@ from .report_export import create_monthly_workbook
 from .attendance_management import build_attendance_rows, build_attendance_analytics, query_punch_events, export_rows
 from fastapi.responses import Response, StreamingResponse
 from .attendance_service import now_ist_naive, next_punch_for_employee, employee_day_summary, refresh_daily_record, attendance_work_date
-from .face_service import build_template, recognize, detect_face_count, embedding_for_image, decode_image, load_face_models, FaceModelUnavailable, FaceProcessingError, MODEL_VERSION, SIMILARITY_THRESHOLD
+from .face_service import build_template, recognize, detect_face_count, FaceModelUnavailable, FaceProcessingError, MODEL_VERSION, SIMILARITY_THRESHOLD
 from .auth_service import get_current_admin, require_admin, verify_password, issue_token, hash_password
 from .department_service import ensure_initial_assignment, change_employee_department, india_business_date
 from .schemas import (
