@@ -3279,7 +3279,7 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
 
 
 @app.post("/api/auth/logout")
-def admin_logout(user=Depends(get_current_admin), db: Session = Depends(get_db)):
+def admin_logout(user=Depends(get_current_session_user), db: Session = Depends(get_db)):
     session_id = db.info.pop("current_session_id", None)
     if session_id:
         session = db.query(models.UserSession).filter(models.UserSession.session_id == session_id,
