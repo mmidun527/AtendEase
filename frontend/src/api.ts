@@ -1106,6 +1106,29 @@ export const authApi = {
     }),
 }
 
+export type NotificationConfig = {
+  available: boolean
+  public_key: string
+  enabled: boolean
+  active_devices: number
+}
+
+export const notificationsApi = {
+  config: () => request<NotificationConfig>('/api/admin/notifications/config'),
+  subscribe: (subscription: PushSubscriptionJSON) => request<{enabled:boolean;message:string}>(
+    '/api/admin/notifications/subscriptions', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(subscription),
+    }
+  ),
+  unsubscribe: (subscription: PushSubscriptionJSON) => request<{enabled:boolean;message:string}>(
+    '/api/admin/notifications/subscriptions', {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(subscription),
+    }
+  ),
+}
+
 export const settingsApi = {
   get: () => request<AttendanceSettings>('/api/admin/settings'),
   save: (payload: AttendanceSettings) => request<AttendanceSettings>('/api/admin/settings', {
