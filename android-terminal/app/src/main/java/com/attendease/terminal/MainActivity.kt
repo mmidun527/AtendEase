@@ -153,7 +153,9 @@ class MainActivity : ComponentActivity() {
                 status.text = "Signing in securely…"
                 cameraExecutor.execute {
                     try {
-                        val response = TerminalApi.login(user, pass, authStore.deviceId(), authStore.deviceName())
+                        val response = TerminalApi.login(user, pass, authStore.deviceId(), authStore.deviceName()) { message ->
+                            runOnUiThread { status.text = message }
+                        }
                         val tokenValue = response.getString("access_token")
                         val companyId = response.getInt("company_id")
                         authStore.save(tokenValue)
