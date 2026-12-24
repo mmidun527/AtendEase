@@ -61,7 +61,9 @@ def issue_token(username: str, role: str, company_id: int, session_id: str | Non
 
 
 def authenticate_admin_token(credentials: HTTPAuthorizationCredentials | None, db: Session,
-                              allow_password_reset: bool = False):
+                              allow_password_reset: bool = False,
+                              allow_terminal_client: bool = False,
+                              require_terminal_client: bool = False):
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(status_code=401, detail="Administrator login required.", headers={"WWW-Authenticate": "Bearer"})
     try:
@@ -70,6 +72,11 @@ def authenticate_admin_token(credentials: HTTPAuthorizationCredentials | None, d
         if len(TOKEN_SECRET) < 32 or not hmac.compare_digest(signature, expected):
             raise ValueError("bad signature")
         payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        is_terminal_client = payload.get("client") == "android_terminal"
+        if is_terminal_client and not allow_terminal_client:
+            raise ValueError("terminal-scoped token cannot access administrator APIs")
+        if require_terminal_client and not is_terminal_client:
+            raise ValueError("Android terminal token required")
         now_epoch = int(datetime.now(timezone.utc).timestamp())
         if int(payload["exp"]) <= now_epoch:
             raise ValueError("expired")
@@ -110,9 +117,9 @@ def authenticate_admin_token(credentials: HTTPAuthorizationCredentials | None, d
             db.info["current_session_id"] = sid
         elif int(getattr(user, "token_version", 0) or 0) != 0:
             raise ValueError("legacy token revoked")
-        if payload.get("client") == "android_terminal":
-            if user.role != "terminal":
-                raise ValueError("Android terminal role required")
+        if is_terminal_client:
+            if user.role not in ("admin", "terminal"):
+                raise ValueError("Android terminal account role is not permitted")
             device_id = str(payload.get("device_id") or "")
             device = db.query(models.TerminalDevice).filter(
                 models.TerminalDevice.user_id == user.id,
@@ -184,6 +191,27 @@ def get_current_admin(
 ):
     allow_reset = bool(request and request.url.path == "/api/auth/change-password")
     return authenticate_admin_token(credentials, db, allow_password_reset=allow_reset)
+
+
+def get_current_session_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    db: Session = Depends(get_db),
+):
+    """Validate either a normal web session or a device-bound Android session."""
+    return authenticate_admin_token(credentials, db, allow_terminal_client=True)
+
+
+def get_current_terminal(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    db: Session = Depends(get_db),
+):
+    """Validate an explicitly scoped, registered Android terminal session."""
+    user = authenticate_admin_token(
+        credentials, db, allow_terminal_client=True, require_terminal_client=True
+    )
+    if user.role not in ("admin", "terminal"):
+        raise HTTPException(status_code=403, detail="Authorized company account required.")
+    return user
 
 
 def require_admin(user=Depends(get_current_admin)):
