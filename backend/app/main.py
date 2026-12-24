@@ -2384,7 +2384,7 @@ def register_account(payload: RegistrationPayload, db: Session = Depends(get_db)
     if db.query(models.AdminUser).filter(models.AdminUser.username == username).first():
         raise HTTPException(status_code=409, detail="Username already exists. Choose a globally unique username.")
     try:
-        password_hash = hash_password(payload.password)
+        password_hash = hash_password(payload.password, min_length=8)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     user = models.AdminUser(username=username, password_hash=password_hash, role=payload.role,
