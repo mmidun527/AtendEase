@@ -1848,7 +1848,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
         setRegistrationStep(3);return
       }
       if(registrationStep===3){
-        if(password.length<12){setError('Your password must contain at least 12 characters.');return}
+        if(password.length<8){setError('Your password must contain at least 8 characters.');return}
         setRegistrationStep(4);return
       }
       if(password!==confirmPassword){setError('Passwords do not match.');return}
@@ -1883,7 +1883,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
     {eyebrow:'YOUR COMPANY',title:"Let's get to know your company.",question:'First, what is your company called?',hint:'Use the name your employees and customers know.'},
     {eyebrow:'YOUR SIGN-IN',title:'Choose your company username.',question:'What username would you like to use?',hint:'You will use this username whenever you sign in to AtendEase.'},
     {eyebrow:'EMAIL VERIFICATION',title:'Which email should we connect?',question:'Verify your company email with Google.',hint:'This confirms that you own or can access this email address.'},
-    {eyebrow:'SECURE YOUR ACCOUNT',title:'Create a password.',question:'Choose a strong password for your company account.',hint:'Use at least 12 characters.'},
+    {eyebrow:'SECURE YOUR ACCOUNT',title:'Create a password.',question:'Choose a strong password for your company account.',hint:'Use at least 8 characters.'},
     {eyebrow:'ALMOST THERE',title:'One last check.',question:'Please enter your password again.',hint:'This makes sure there are no typing mistakes.'},
   ][registrationStep]
 
@@ -1903,8 +1903,8 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
       {registrationStep===0&&<label>Company name<input autoFocus value={company} onChange={e=>setCompany(e.target.value)} minLength={2} maxLength={160} placeholder="e.g. Acme Engineering" required/></label>}
       {registrationStep===1&&<label>Company username<input autoFocus autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} minLength={3} maxLength={80} placeholder="Choose a unique username" required/><small className="field-hint">This username must be unique across AtendEase.</small>{usernameAvailability.message&&<span className={'availability-message '+usernameAvailability.status}>{usernameAvailability.message}</span>}</label>}
       {registrationStep===2&&<div className="google-signup-field"><label>Company email</label>{googleEmail?<div className="google-email-confirmed">{googleEmail} <span>Verified with Google</span></div>:<div className="google-button-area" ref={googleButtonRef}/>}<small>{stepContent.hint}</small>{emailAvailability.message&&<span className={'availability-message '+emailAvailability.status}>{emailAvailability.message}</span>}{googleEmail&&<button type="button" className="text-action" onClick={()=>{setGoogleEmail('');setGoogleIdToken('');setEmailAvailability({status:'idle',message:''})}}>Use another Google account</button>}</div>}
-      {registrationStep===3&&<label>Password<input autoFocus type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={12} maxLength={200} placeholder="At least 12 characters" required/><small className="field-hint">{stepContent.hint}</small></label>}
-      {registrationStep===4&&<><label>Confirm password<input autoFocus type="password" autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} minLength={12} maxLength={200} placeholder="Enter your password again" required/></label><div className="guided-summary"><strong>Company setup summary</strong><span>{company}</span><span>@{username}</span><span>{googleEmail}</span></div></>}
+      {registrationStep===3&&<label>Password<input autoFocus type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={8} maxLength={200} placeholder="At least 8 characters" required/><small className="field-hint">{stepContent.hint}</small></label>}
+      {registrationStep===4&&<><label>Confirm password<input autoFocus type="password" autoComplete="new-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} minLength={8} maxLength={200} placeholder="Enter your password again" required/></label><div className="guided-summary"><strong>Company setup summary</strong><span>{company}</span><span>@{username}</span><span>{googleEmail}</span></div></>}
       {error&&<div className="inline-error">{error}</div>}
       <div className="guided-actions">
         <button type="button" className="secondary-btn" onClick={goBack} disabled={busy}>{registrationStep===0?'Back to sign in':'Back'}</button>
@@ -3125,8 +3125,8 @@ function AdminSettingsPage() {
               <label className="settings-field">Company workspace<input value={newCompany} readOnly aria-label="Company workspace" /><small>This account will be created under the currently signed-in company.</small></label>
               <label className="settings-field">Username<input value={newUsername} onChange={e => setNewUsername(e.target.value)} minLength={3} maxLength={80} autoComplete="username" required /><small>Use a unique username for the new account.</small></label>
               <label className="settings-field">Account role<select value={newRole} onChange={e => setNewRole(e.target.value as 'admin' | 'terminal')}><option value="admin">Admin</option><option value="terminal">Terminal</option></select><small>Terminal accounts are restricted to the Face terminal.</small></label>
-              <label className="settings-field">Temporary password<input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} minLength={12} autoComplete="new-password" required /><small>Must contain at least 12 characters.</small></label>
-              <div className="settings-account-actions"><span>Share the password securely with the new account holder.</span><button className="primary-btn" type="submit" disabled={creatingAccount || newUsername.trim().length < 3 || newPassword.length < 12}>{creatingAccount ? 'Creating account…' : 'Create account'}</button></div>
+              <label className="settings-field">Temporary password<input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} minLength={8} autoComplete="new-password" required /><small>Must contain at least 8 characters.</small></label>
+              <div className="settings-account-actions"><span>Share the password securely with the new account holder.</span><button className="primary-btn" type="submit" disabled={creatingAccount || newUsername.trim().length < 3 || newPassword.length < 8}>{creatingAccount ? 'Creating account…' : 'Create account'}</button></div>
             </form>
             {accountNotice && <div className="settings-alert settings-alert-success" role="status"><CheckCircle2 size={16} /><span>{accountNotice}</span><button type="button" onClick={() => setAccountNotice('')}>Dismiss</button></div>}
           </section>
