@@ -871,7 +871,7 @@ def disable_notification_subscription(
 
 
 @app.post("/api/employees", response_model=EmployeeRead, status_code=201)
-def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admin=Depends(require_admin)):
+def create_employee(payload: EmployeeCreate, background_tasks: BackgroundTasks, db: Session = Depends(get_db), admin=Depends(require_admin)):
     company_id = int(admin.company_id)
     code = payload.employee_code.strip().upper()
     name = payload.full_name.strip()
@@ -919,6 +919,10 @@ def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admi
                "Employee record created", {"employee_code": code, "full_name": name,
                "department_id": payload.department_id})
         db.commit()
+        background_tasks.add_task(
+            _deliver_company_notification, company_id, "employee_created",
+            "Employee successfully added", f"{name} ({code}) was added to your employee list."
+        )
     except IntegrityError as exc:
         db.rollback()
         duplicate_after_conflict = db.query(models.Employee.id).filter(
@@ -1302,6 +1306,7 @@ def employee_profile(
 def update_employee(
     employee_id: int,
     payload: EmployeeUpdate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db), admin=Depends(require_admin)
 ):
     employee = db.query(models.Employee).filter(
@@ -1350,6 +1355,10 @@ def update_employee(
            "Employee details updated", {"before": before, "after": changes})
     db.commit()
     db.refresh(employee)
+    background_tasks.add_task(
+        _deliver_company_notification, int(admin.company_id), "employee_updated",
+        "Employee details updated", f"{employee.full_name} ({employee.employee_code}) was updated."
+    )
     return employee_to_read(employee, db)
 
 @app.post("/api/employees/{employee_id}/face-enrollment", status_code=201)
