@@ -3828,6 +3828,7 @@ function App() {
   const [employeeModal, setEmployeeModal] = useState(false)
   const [departmentModal, setDepartmentModal] = useState(false)
   const [cameraEmployee, setCameraEmployee] = useState<Employee | null>(null)
+  const [sampleScanEmployee, setSampleScanEmployee] = useState<Employee | null>(null)
   const [editingEmployee,setEditingEmployee]=useState<Employee|null>(null)
   const [editEmployeeName,setEditEmployeeName]=useState('')
   const [editEmployeeDepartment,setEditEmployeeDepartment]=useState('')
@@ -3893,9 +3894,10 @@ function App() {
   async function saveEmployee(payload: { employee_code: string; full_name: string; department_id: number | null }) {
     setLoading(true)
     try {
-      await api.createEmployee(payload)
+      const created = await api.createEmployee(payload)
       setEmployeeModal(false)
-      setNotice('Employee created successfully.')
+      setSampleScanEmployee(created)
+      setNotice('Employee created. Run the optional sample face recognition check before permanent enrollment.')
       await refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create employee')
@@ -4110,6 +4112,7 @@ function App() {
         {employeeImportModal && <EmployeeImportModal onClose={()=>setEmployeeImportModal(false)} onComplete={async()=>{await refresh();setNotice('Employee import completed.')}}/>}
     {employeeModal && <EmployeeModal departments={departments} employees={allEmployees} loading={loading} onClose={() => setEmployeeModal(false)} onSave={saveEmployee}/>} 
     {departmentModal && <DepartmentModal loading={loading} onClose={() => setDepartmentModal(false)} onSave={saveDepartment}/>}
+    {sampleScanEmployee && <EmployeeSampleScanModal employee={sampleScanEmployee} onClose={() => setSampleScanEmployee(null)} onEnroll={() => {const employee=sampleScanEmployee;setSampleScanEmployee(null);setCameraEmployee(employee)}}/>}
         {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => setCameraEmployee(null)} onComplete={async () => {
       const employeeId=cameraEmployee.id
       setCameraEmployee(null); setNotice('Face template created successfully. Employee is ready for recognition.')
@@ -4336,6 +4339,92 @@ function AppDialogHost() {
 
 function Modal({title,subtitle,children,onClose}:{title:string;subtitle:string;children:ReactNode;onClose:()=>void}) {
   return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}><div className="modal"><div className="modal-heading"><div><h2>{title}</h2><p>{subtitle}</p></div><button className="icon-btn" onClick={onClose}><X size={18}/></button></div>{children}</div></div>
+}
+
+function EmployeeSampleScanModal({employee,onClose,onEnroll}:{employee:Employee;onClose:()=>void;onEnroll:()=>void}) {
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const streamRef = useRef<MediaStream|null>(null)
+  const [reference,setReference] = useState<Blob|null>(null)
+  const [result,setResult] = useState<Awaited<ReturnType<typeof faceApi.checkEmployeeSample>>|null>(null)
+  const [checking,setChecking] = useState(false)
+  const [cameraError,setCameraError] = useState('')
+
+  useEffect(() => {
+    let mounted = true
+    navigator.mediaDevices?.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720}},audio:false})
+      .then(stream => {
+        if (!mounted) { stream.getTracks().forEach(t=>t.stop()); return }
+        streamRef.current = stream
+        if (videoRef.current) videoRef.current.srcObject = stream
+      })
+      .catch(() => setCameraError('Camera access failed. Allow camera permission and use HTTPS (localhost is allowed for development).'))
+    return () => {
+      mounted = false
+      streamRef.current?.getTracks().forEach(track=>track.stop())
+      setReference(null)
+      setResult(null)
+    }
+  }, [])
+
+  function captureFrame(): Promise<Blob|null> {
+    const video = videoRef.current
+    if (!video || video.videoWidth===0) {
+      setCameraError('Camera is not ready yet.')
+      return Promise.resolve(null)
+    }
+    const canvas = document.createElement('canvas')
+    canvas.width = video.videoWidth
+    canvas.height = video.videoHeight
+    const context = canvas.getContext('2d')
+    if (!context) return Promise.resolve(null)
+    context.drawImage(video,0,0,canvas.width,canvas.height)
+    return new Promise(resolve=>canvas.toBlob(blob=>resolve(blob),'image/jpeg',0.88))
+  }
+
+  async function captureReference() {
+    setCameraError('')
+    setResult(null)
+    const blob = await captureFrame()
+    if (blob) setReference(blob)
+  }
+
+  async function runSampleCheck() {
+    if (!reference) return
+    setChecking(true)
+    setCameraError('')
+    setResult(null)
+    try {
+      const probe = await captureFrame()
+      if (!probe) return
+      const checked = await faceApi.checkEmployeeSample(employee.id,reference,probe)
+      setResult(checked)
+      setReference(null)
+    } catch (err) {
+      setCameraError(err instanceof Error ? err.message : 'Sample recognition check failed.')
+      setReference(null)
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  return <Modal title="Sample face recognition check" subtitle={`${employee.full_name} · ${employee.employee_code}`} onClose={onClose}>
+    <div className="camera-help">This is a temporary test only. Capture a reference image, then test a second live frame. The system checks whether both images match and displays this employee's name. Nothing is saved.</div>
+    <div className="camera-frame"><video ref={videoRef} autoPlay playsInline muted/><div className="camera-overlay"><ScanFace size={62}/><span>Keep only this employee in the frame</span></div></div>
+    {cameraError && <div className="inline-error"><AlertCircle size={15}/>{cameraError}</div>}
+    <div className="capture-progress"><span>Reference capture</span><strong>{reference?'Ready for test':'Not captured'}</strong></div>
+    {result && <div className={result.matched?'inline-success':'inline-error'} role="status">
+      {result.matched ? <><CheckCircle2 size={16}/> Face recognized. Employee name: <strong>{result.full_name}</strong> · {result.employee_code} · Similarity {(Number(result.similarity)*100).toFixed(1)}%</> : <><AlertCircle size={16}/> {result.message}</>}
+    </div>}
+    <div className="form-actions">
+      <button type="button" className="secondary-btn" onClick={captureReference} disabled={checking}><Camera size={15}/> {reference?'Retake reference':'Capture reference'}</button>
+      <button type="button" className="primary-btn" onClick={runSampleCheck} disabled={!reference||checking}>{checking?'Checking…':'Test recognition'}</button>
+    </div>
+    <div className="form-actions">
+      <button type="button" className="secondary-btn" onClick={onClose}>Close</button>
+      <button type="button" className="primary-btn" onClick={onEnroll} disabled={!result?.matched}>Continue to permanent face enrollment</button>
+    </div>
+    <p className="privacy-note"><ShieldCheck size={14}/> Sample images and comparison results are held only temporarily in memory for this check. They are not written to the database or file storage, do not create a face template or attendance punch, and are discarded when the test finishes or this window closes.</p>
+  </Modal>
 }
 
 function FaceCaptureModal({employee,onClose,onComplete}:{employee:Employee;onClose:()=>void;onComplete:()=>void}) {
