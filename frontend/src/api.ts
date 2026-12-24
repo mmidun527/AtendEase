@@ -59,7 +59,7 @@ async function waitForBackendReady(onStatus?: (message: string) => void): Promis
   }
 
   throw new Error(
-    'AtendEase is taking longer than usual to wake up. Please wait a minute and try signing in again.'
+    `AtendEase is taking longer than usual to wake up. Please wait a minute and try signing in again. ${lastError}`
   )
 }
 
