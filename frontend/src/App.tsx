@@ -6,7 +6,7 @@ import {
   Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle, Menu,
   Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft
 } from 'lucide-react'
-import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, type Employee, type EmployeeStatistics, type EmployeeDepartmentHistory, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
+import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, type Employee, type EmployeeStatistics, type EmployeeDepartmentHistory, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, type AttendanceSettings, type CompanyProfile, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
 import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
 import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyReportUtils.js'
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
@@ -2581,6 +2581,8 @@ function AdminSettingsPage() {
   const [month, setMonth] = useState(String(today.getFullYear()) + '-' + String(today.getMonth() + 1).padStart(2, '0'))
   const [days, setDays] = useState<CalendarEntry[]>([])
   const [audit, setAudit] = useState<AuditEntry[]>([])
+  const [companyProfile, setCompanyProfile] = useState<CompanyProfile | null>(null)
+  const [savingCompanyProfile, setSavingCompanyProfile] = useState(false)
   const [day, setDay] = useState('')
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState('holiday')
@@ -2644,9 +2646,11 @@ function AdminSettingsPage() {
         adminApi.calendar(year, monthNum),
         adminApi.audit(),
         settingsApi.get(),
+        adminApi.companyProfile(),
       ])
       setDays(calendarEntries)
       setAudit(auditEntries)
+      setCompanyProfile(profile)
       if (!hasUnsavedChanges || !rules) {
         setRules(attendanceRules)
         setSavedRules(attendanceRules)
@@ -2681,6 +2685,30 @@ function AdminSettingsPage() {
     window.addEventListener('beforeunload', warnBeforeLeaving)
     return () => window.removeEventListener('beforeunload', warnBeforeLeaving)
   }, [hasUnsavedChanges])
+
+  async function saveCompanyProfile(e: FormEvent) {
+    e.preventDefault()
+    if (!companyProfile) return
+    setSavingCompanyProfile(true)
+    setError('')
+    setNotice('')
+    try {
+      const saved = await adminApi.updateCompanyProfile({
+        name: companyProfile.name,
+        contact_number: companyProfile.contact_number,
+        address: companyProfile.address,
+        gstin: companyProfile.gstin,
+      })
+      setCompanyProfile(saved)
+      sessionStorage.setItem('attendease_company_name', saved.name)
+      setNewCompany(saved.name)
+      setNotice('Company profile updated successfully.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update company profile')
+    } finally {
+      setSavingCompanyProfile(false)
+    }
+  }
 
   async function addDay(e: FormEvent) {
     e.preventDefault()
@@ -2914,6 +2942,44 @@ function AdminSettingsPage() {
               <button type="button" className="settings-card-link" onClick={() => changeSection('calendar')}>Open working calendar <ArrowRightLeft size={14} /></button>
             </article>
           </div>
+          <section className="settings-card settings-config-card company-profile-card">
+            <div className="settings-card-heading">
+              <span className="settings-card-heading-icon"><Building2 size={17} /></span>
+              <div><h3>Company profile</h3><p>Maintain the contact and registration details for this company.</p></div>
+            </div>
+            {!companyProfile ? <div className="settings-loading">Loading company profile…</div> : <form className="settings-config-form" onSubmit={saveCompanyProfile}>
+              <div className="settings-fields-grid">
+                <label className="settings-field">Company name
+                  <input required minLength={2} maxLength={160} value={companyProfile.name} onChange={e=>setCompanyProfile({...companyProfile,name:e.target.value})} />
+                  <small>The name displayed across your company workspace.</small>
+                </label>
+                <label className="settings-field">Company username
+                  <input value={companyProfile.username} readOnly />
+                  <small>Your current company account username. This cannot be edited here.</small>
+                </label>
+                <label className="settings-field">Registered company email
+                  <input value={companyProfile.email || '—'} readOnly />
+                  <small>The email used when the company profile was registered.</small>
+                </label>
+                <label className="settings-field">Contact number
+                  <input type="tel" maxLength={30} value={companyProfile.contact_number || ''} onChange={e=>setCompanyProfile({...companyProfile,contact_number:e.target.value})} placeholder="Enter contact number" />
+                </label>
+                <label className="settings-field">GSTIN <span className="field-optional">(Optional)</span>
+                  <input maxLength={15} value={companyProfile.gstin || ''} onChange={e=>setCompanyProfile({...companyProfile,gstin:e.target.value.toUpperCase()})} placeholder="15-character GSTIN" />
+                  <small>Enter 15 letters and numbers.</small>
+                </label>
+                <label className="settings-field">Profile creation date
+                  <input value={companyProfile.created_at ? formatAtendeaseDate(companyProfile.created_at) : '—'} readOnly />
+                </label>
+              </div>
+              <label className="settings-field company-profile-address">Company address
+                <textarea rows={3} maxLength={500} value={companyProfile.address || ''} onChange={e=>setCompanyProfile({...companyProfile,address:e.target.value})} placeholder="Enter registered company address" />
+              </label>
+              <div className="form-actions">
+                <button type="submit" className="primary-btn" disabled={savingCompanyProfile}>{savingCompanyProfile?'Saving…':'Save company profile'}</button>
+              </div>
+            </form>}
+          </section>
           <div className="settings-overview-bottom">
             <div className="settings-card settings-overview-guidance">
               <div className="settings-card-heading"><span className="settings-card-heading-icon"><ShieldCheck size={17} /></span><div><h3>Configuration guidance</h3><p>Keep your attendance setup aligned with company policy.</p></div></div>
