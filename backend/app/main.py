@@ -4348,7 +4348,6 @@ def resolve_stale_attendance_session(
         session.updated_at = now
         resolution.update({"accepted_out_event_id": existing_out.id,
                            "accepted_out_at": existing_out.occurred_at.isoformat(sep=" ")})
-        affected_dates.add(attendance_work_date(db, existing_out.occurred_at))
 
     elif payload.action == "record_out":
         if payload.occurred_at is None:
@@ -4361,6 +4360,7 @@ def resolve_stale_attendance_session(
         if corrected_at > now:
             raise HTTPException(status_code=422, detail="Corrected OUT time cannot be in the future.")
 
+        affected_dates.add(attendance_work_date(db, session.started_at))
         existing_out = db.get(models.PunchEvent, session.out_event_id) if session.out_event_id else None
         if existing_out is not None and corrected_at >= existing_out.occurred_at:
             raise HTTPException(status_code=422, detail="The corrected missing OUT must be earlier than the next captured punch.")
