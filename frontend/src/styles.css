@@ -2177,6 +2177,7 @@ body:has(.terminal-app-shell:fullscreen) #root,
 .review-timeline span{font-size:10px;color:#61748a;line-height:1.5}
 .review-item-actions{display:flex;gap:8px;flex-wrap:wrap;padding-left:47px}
 .review-item-actions button{font-size:11px;padding:9px 12px}
+.review-action-hint{flex-basis:100%;padding-left:0;color:#8794a5;font-size:10px;line-height:1.4;margin-top:-2px}
 .danger-outline{border-color:#e7caca!important;color:#a94b4b!important}
 .session-review-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:48px 16px;color:#8291a3;font-size:12px;text-align:center}
 .session-review-empty svg{color:#39a477}.session-review-empty strong{color:#34465b;font-size:13px}
