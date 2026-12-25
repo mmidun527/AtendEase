@@ -2258,3 +2258,31 @@ body:has(.terminal-app-shell:fullscreen) #root,
 .notification-history-empty strong{color:#34485f;font-size:14px}
 .notification-history-empty span{font-size:12px}
 @media(max-width:680px){.notification-history-item{padding:14px 12px;gap:10px;flex-wrap:wrap}.notification-history-content{flex-basis:calc(100% - 48px)}.notification-open-btn{margin-left:44px}.notification-history-actions{width:100%}.notification-history-actions .secondary-btn{flex:1}}
+
+/* Phase 2: first-time administrator onboarding tour */
+.sidebar-help-tour{display:flex;align-items:center;justify-content:flex-start;gap:9px;width:100%;padding:10px 12px;margin-bottom:8px;border:1px solid #e5ebf2;border-radius:9px;background:#f8fbff;color:#42658c;font-size:12px;font-weight:750;cursor:pointer;transition:background .18s,border-color .18s}
+.sidebar-help-tour:hover{background:#edf5ff;border-color:#cbdcf0}
+.onboarding-tour-backdrop{position:fixed;inset:0;z-index:1200;display:grid;place-items:center;padding:20px;background:rgba(15,29,47,.48);backdrop-filter:blur(4px)}
+.onboarding-tour-dialog{width:min(100%,520px);overflow:hidden;border:1px solid rgba(255,255,255,.75);border-radius:18px;background:#fff;box-shadow:0 24px 80px rgba(15,29,47,.24);animation:onboarding-tour-enter .22s ease-out}
+.onboarding-tour-topline{display:flex;align-items:center;justify-content:space-between;padding:18px 22px 15px;border-bottom:1px solid #edf1f5}
+.onboarding-tour-brand{display:flex;align-items:center;gap:9px;color:#334a63;font-size:12px;font-weight:800;letter-spacing:.01em}
+.onboarding-tour-mark{display:grid;place-items:center;width:27px;height:27px;border-radius:8px;background:#eaf3ff;color:#2868b5;font-size:15px;font-weight:850}
+.onboarding-tour-skip{display:inline-flex;align-items:center;gap:5px;border:0;background:transparent;color:#7c8999;font-size:11px;font-weight:700;cursor:pointer}
+.onboarding-tour-skip:hover{color:#315d8d}
+.onboarding-tour-progress{display:flex;gap:5px;padding:16px 22px 0}
+.onboarding-tour-progress span{height:4px;flex:1;border-radius:99px;background:#e9eef4;transition:background .2s}
+.onboarding-tour-progress span.complete{background:#3679d4}
+.onboarding-tour-content{padding:29px 28px 25px}
+.onboarding-tour-eyebrow{color:#3674b9;font-size:10px;font-weight:850;letter-spacing:.13em}
+.onboarding-tour-content h2{margin:10px 0 10px;color:#1d3048;font-size:25px;line-height:1.2;letter-spacing:-.025em}
+.onboarding-tour-content p{margin:0;color:#65758a;font-size:13px;line-height:1.75}
+.onboarding-tour-location{display:inline-flex;align-items:center;gap:8px;margin-top:21px;padding:8px 11px;border:1px solid #e6edf5;border-radius:8px;background:#f8fbff;color:#536b86;font-size:11px;font-weight:750}
+.onboarding-tour-location-dot{width:7px;height:7px;border-radius:50%;background:#4383cb}
+.onboarding-tour-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 22px;border-top:1px solid #edf1f5;background:#fbfcfe}
+.onboarding-tour-step-count{color:#8491a1;font-size:11px;font-weight:700}
+.onboarding-tour-actions{display:flex;align-items:center;gap:8px}
+.onboarding-tour-actions .primary-btn,.onboarding-tour-actions .secondary-btn{min-height:38px}
+.onboarding-tour-next-icon{transform:rotate(180deg)}
+@keyframes onboarding-tour-enter{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+@media(max-width:520px){.onboarding-tour-backdrop{padding:12px;align-items:end}.onboarding-tour-dialog{border-radius:16px}.onboarding-tour-topline{padding:15px 16px 12px}.onboarding-tour-progress{padding:14px 16px 0}.onboarding-tour-content{padding:24px 19px 21px}.onboarding-tour-content h2{font-size:22px}.onboarding-tour-footer{padding:13px 16px}.onboarding-tour-actions{gap:6px}.onboarding-tour-actions .secondary-btn,.onboarding-tour-actions .primary-btn{padding:9px 11px;font-size:11px}}
+@media(prefers-reduced-motion:reduce){.onboarding-tour-dialog{animation:none}.onboarding-tour-progress span{transition:none}}
