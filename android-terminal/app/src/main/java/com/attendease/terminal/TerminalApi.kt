@@ -75,6 +75,7 @@ object TerminalApi {
     }
 
     fun me(token: String): JSONObject = request("/api/auth/me", "GET", token, null)
+    fun renewTerminalSession(token: String): JSONObject = request("/api/auth/terminal/renew", "POST", token, JSONObject())
 
     fun offlineBundle(token: String): JSONObject {
         val connection = openConnection("/api/terminal/offline-bundle", "GET", token, null)
