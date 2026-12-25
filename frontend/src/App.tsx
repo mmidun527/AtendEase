@@ -2372,10 +2372,9 @@ function SessionReviewPage() {
   const [pendingDialog,setPendingDialog]=useState<{row:PendingRow;action:'close_previous_and_start_new'|'use_pending_as_previous_out'}|null>(null)
   const [previousOutAt,setPreviousOutAt]=useState('')
   const [pendingReason,setPendingReason]=useState('')
-  const [staleDialog,setStaleDialog]=useState<{row:StaleRow;action:'record_out'|'void_in'}|null>(null)
+  const [staleDialog,setStaleDialog]=useState<{row:StaleRow;action:'record_out'|'accept_existing'}|null>(null)
   const [staleOutAt,setStaleOutAt]=useState('')
   const [staleReason,setStaleReason]=useState('')
-  const [confirmVoid,setConfirmVoid]=useState(false)
   const [offlineDialog,setOfflineDialog]=useState<{row:OfflineReviewRow;action:'close_previous_and_start_new'|'use_pending_as_previous_out'}|null>(null)
   const [offlineReason,setOfflineReason]=useState('')
   const [offlinePreviousOutAt,setOfflinePreviousOutAt]=useState('')
@@ -2453,10 +2452,9 @@ function SessionReviewPage() {
     finally{setSaving(false)}
   }
 
-  function openStale(row:StaleRow,action:'record_out'|'void_in'){
+  function openStale(row:StaleRow,action:'record_out'|'accept_existing'){
     setStaleOutAt('')
     setStaleReason('')
-    setConfirmVoid(false)
     setStaleDialog({row,action})
   }
   async function submitStale(e:FormEvent){
@@ -2464,16 +2462,17 @@ function SessionReviewPage() {
     if(!staleDialog)return
     if(!staleReason.trim()||staleReason.trim().length<5){setError('Enter a review reason of at least 5 characters.');return}
     if(staleDialog.action==='record_out'&&!staleOutAt){setError('Enter the actual missing OUT time.');return}
-    if(staleDialog.action==='void_in'&&!confirmVoid){setError('Confirm that this IN punch is incorrect before voiding it.');return}
     setSaving(true);setError('')
     try{
-      await adminApi.resolveStaleSession(staleDialog.row.id,{
+      const result=await adminApi.resolveStaleSession(staleDialog.row.id,{
         action:staleDialog.action,
         occurred_at:staleDialog.action==='record_out'?staleOutAt+':00':undefined,
         reason:staleReason.trim(),
       })
       setStaleDialog(null)
-      setNotice(staleDialog.action==='record_out'?'Missing OUT recorded.':'Original IN marked void.')
+      setNotice(staleDialog.action==='record_out'
+        ? `Missing OUT recorded. ${result.reclassified_event_count} subsequent punch(es) reclassified and attendance recalculated.`
+        : 'Existing attendance sequence accepted without changing punch records.')
       await load()
     }catch(e){setError(e instanceof Error?e.message:'Could not resolve session')}
     finally{setSaving(false)}
@@ -2523,9 +2522,9 @@ function SessionReviewPage() {
           <div className="review-item-actions"><button className="primary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'close_previous_and_start_new'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Enter missed OUT + start new day</button><button className="secondary-btn" disabled={!row.captured_at||!row.session_started_at||row.event_type!=='OUT'} title={row.event_type!=='OUT'?'Only a captured Android OUT scan can be used as the previous session OUT.':''} onClick={()=>{setOfflineDialog({row,action:'use_pending_as_previous_out'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Use captured time as previous OUT</button></div>
         </article>)}
         {(reviewFilter==='all'||reviewFilter==='stale')&&visibleStale.map(row=><article className="session-review-item" key={'stale-'+row.id}>
-          <div className="review-item-main"><div className="review-item-identity"><span className="review-avatar stale"><Clock3 size={18}/></span><div><strong>{row.full_name}</strong><small>{row.employee_code} · Open attendance session</small></div></div><span className="review-state stale">Stale · Review required</span></div>
-          <div className="review-item-details"><div><small>Original IN</small><strong>{formatAtendeaseDateTime(row.started_at)}</strong></div><div><small>Open duration</small><strong>{row.age_hours.toFixed(1)} hours</strong><small>Configured threshold: {threshold} hours</small></div><div className="review-timeline"><small>Recent activity</small>{row.recent_activity.length?row.recent_activity.slice(-3).map(x=><span key={x.id}>{x.event_type} · {formatAtendeaseDateTime(x.occurred_at)} · {x.source}</span>):<span>No later punch events</span>}</div></div>
-          <div className="review-item-actions"><button className="primary-btn" onClick={()=>openStale(row,'record_out')}>Record missing OUT</button><button className="secondary-btn danger-outline" onClick={()=>openStale(row,'void_in')}>Void incorrect IN</button></div>
+          <div className="review-item-main"><div className="review-item-identity"><span className="review-avatar stale"><Clock3 size={18}/></span><div><strong>{row.full_name}</strong><small>{row.employee_code} · Attendance session awaiting review</small></div></div><span className="review-state stale">Stale · Review required</span></div>
+          <div className="review-item-details"><div><small>Original IN</small><strong>{formatAtendeaseDateTime(row.started_at)}</strong></div><div><small>{row.status==='closed_pending_review'?'Elapsed duration':'Open duration'}</small><strong>{row.age_hours.toFixed(1)} hours</strong><small>{row.status==='closed_pending_review'?'Captured OUT awaiting confirmation':'Configured threshold: '+threshold+' hours'}</small></div><div className="review-timeline"><small>Recent activity</small>{row.recent_activity.length?row.recent_activity.slice(-3).map(x=><span key={x.id}>{x.event_type} · {formatAtendeaseDateTime(x.occurred_at)} · {x.source}</span>):<span>No later punch events</span>}</div></div>
+          <div className="review-item-actions"><button className="primary-btn" onClick={()=>openStale(row,'record_out')}>Enter missing OUT + recalculate</button><button className="secondary-btn" disabled={row.status!=='closed_pending_review'} title={row.status!=='closed_pending_review'?'No later OUT punch has been recorded yet.':''} onClick={()=>openStale(row,'accept_existing')}>Accept existing sequence</button></div>
         </article>)}
         {!loading&&visiblePending.length===0&&visibleOffline.length===0&&visibleStale.length===0&&<div className="session-review-empty"><CheckCircle2 size={24}/><strong>No matching attendance exceptions</strong><span>Try another employee search or review filter.</span></div>}
         {loading&&<div className="session-review-empty"><RefreshCw size={20}/>Loading attendance review records…</div>}
@@ -2566,17 +2565,17 @@ function SessionReviewPage() {
     </Modal>}
 
     {staleDialog&&<Modal
-      title={staleDialog.action==='record_out'?'Record missed OUT':'Void erroneous IN'}
+      title={staleDialog.action==='record_out'?'Enter missing OUT and recalculate':'Accept existing attendance sequence'}
       subtitle={`${staleDialog.row.full_name} · ${staleDialog.row.employee_code}`}
       onClose={()=>!saving&&setStaleDialog(null)}
     >
       <form className="dialog-form" onSubmit={submitStale}>
         <div className="dialog-info"><span>Original IN</span><strong>{formatAtendeaseDateTime(staleDialog.row.started_at)}</strong></div>
         {staleDialog.action==='record_out'
-          ? <label>Actual OUT date and time<input type="datetime-local" required value={staleOutAt} onChange={e=>setStaleOutAt(e.target.value)}/></label>
-          : <label className="check-field"><input type="checkbox" checked={confirmVoid} onChange={e=>setConfirmVoid(e.target.checked)}/> I confirm this original IN punch is erroneous.</label>}
+          ? <label>Actual missing OUT date and time<input type="datetime-local" required value={staleOutAt} onChange={e=>setStaleOutAt(e.target.value)}/><small>All subsequent punches will be reclassified in chronological IN/OUT order and affected attendance dates recalculated.</small></label>
+          : <div className="notice warning-notice"><Clock3 size={16}/><span>The existing captured OUT and all subsequent punch records and calculations will remain unchanged. This confirms the current sequence as correct.</span></div>}
         <label>Reason<textarea rows={3} required minLength={5} value={staleReason} onChange={e=>setStaleReason(e.target.value)} placeholder="Required audit reason"/></label>
-        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setStaleDialog(null)} disabled={saving}>Cancel</button><button className="primary-btn" disabled={saving}>{saving?'Saving…':'Save review decision'}</button></div>
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setStaleDialog(null)} disabled={saving}>Cancel</button><button className="primary-btn" disabled={saving}>{saving?'Saving…':staleDialog.action==='record_out'?'Correct sequence and recalculate':'Confirm existing sequence'}</button></div>
       </form>
     </Modal>}
   </section>
