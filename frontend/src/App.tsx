@@ -2479,7 +2479,11 @@ function SessionReviewPage() {
     finally{setSaving(false)}
   }
 
-  const staleWithoutPending=staleRows.filter(row=>!pendingRows.some(p=>p.session_id===row.id))
+  // A pending Android offline receipt already represents this same session in the review workspace.
+  // Keep it as one actionable exception instead of also showing a duplicate stale-session card.
+  const staleWithoutPending=staleRows.filter(row=>
+    !pendingRows.some(p=>p.session_id===row.id) && !offlineRows.some(p=>p.session_id===row.id)
+  )
   const matchesReviewSearch=(name:string,code:string)=>!reviewSearch.trim()||(name+' '+code).toLowerCase().includes(reviewSearch.trim().toLowerCase())
   const visiblePending=pendingRows.filter(row=>matchesReviewSearch(row.full_name,row.employee_code))
   const visibleOffline=offlineRows.filter(row=>matchesReviewSearch(row.full_name,row.employee_code))
@@ -2494,7 +2498,7 @@ function SessionReviewPage() {
     {notice&&<div className="notice success-notice"><CheckCircle2 size={16}/><span>{notice}</span></div>}
     <div className="session-review-metrics">
       <div className="session-review-metric"><span className="metric-icon amber"><AlertCircle size={19}/></span><div><span>Pending approvals</span><strong>{pendingCount}</strong><small>Browser and Android scans</small></div></div>
-      <div className="session-review-metric"><span className="metric-icon violet"><Clock3 size={19}/></span><div><span>Stale sessions</span><strong>{staleRows.length}</strong><small>Threshold: {threshold} hours</small></div></div>
+      <div className="session-review-metric"><span className="metric-icon violet"><Clock3 size={19}/></span><div><span>Stale sessions</span><strong>{staleWithoutPending.length}</strong><small>Threshold: {threshold} hours</small></div></div>
       <div className="session-review-metric"><span className="metric-icon blue"><History size={19}/></span><div><span>Needs attention</span><strong>{pendingCount+staleWithoutPending.length}</strong><small>Open review items</small></div></div>
     </div>
     <div className="panel session-review-workspace">
