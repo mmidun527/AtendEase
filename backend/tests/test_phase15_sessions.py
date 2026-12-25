@@ -374,6 +374,7 @@ def test_stale_out_closes_live_session_but_keeps_review_flag():
     out_event = add_punch(db, employee, "OUT", out_at)
 
     current = get_or_reconcile_session(db, employee, settings, out_at)
+    db.flush()
 
     db.refresh(session)
     assert current is None
