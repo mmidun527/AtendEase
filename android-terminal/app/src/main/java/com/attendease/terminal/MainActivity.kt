@@ -16,6 +16,8 @@ import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.WorkManager
 import androidx.work.BackoffPolicy
 import androidx.camera.core.CameraSelector
@@ -305,6 +307,7 @@ class MainActivity : ComponentActivity() {
         }
 
         showStoredBundleSummary()
+        schedulePeriodicTerminalSync()
         syncAllTerminalData(menuActionButton)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
             startCamera() else permission.launch(Manifest.permission.CAMERA)
@@ -523,6 +526,24 @@ class MainActivity : ComponentActivity() {
         require(bundle.has("terminal_config") && bundle.has("shift_rules")) { "Attendance settings are missing." }
     }
 
+
+    /** Periodically reconcile admin corrections and terminal data when connected. */
+    private fun schedulePeriodicTerminalSync() {
+        if (authStore.token().isNullOrBlank()) return
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val request = PeriodicWorkRequestBuilder<OfflinePunchSyncWorker>(
+            15, java.util.concurrent.TimeUnit.MINUTES,
+        ).setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(applicationContext).enqueueUniquePeriodicWork(
+            "attendease-terminal-full-sync",
+            ExistingPeriodicWorkPolicy.KEEP,
+            request,
+        )
+    }
 
     private fun scheduleOfflinePunchSync() {
         if (authStore.token().isNullOrBlank()) return
