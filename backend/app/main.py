@@ -3494,6 +3494,46 @@ def admin_me(user=Depends(get_current_session_user), db: Session = Depends(get_d
             "force_password_reset": bool(user.force_password_reset)}
 
 
+@app.post("/api/auth/terminal/renew")
+def renew_terminal_session(user=Depends(get_current_terminal), db: Session = Depends(get_db)):
+    """Silently extend a registered terminal session when it reconnects online."""
+    session_id = db.info.pop("current_session_id", None)
+    if not session_id:
+        raise HTTPException(status_code=401, detail="Terminal session cannot be renewed. Sign in again.")
+    session = db.query(models.UserSession).filter(
+        models.UserSession.session_id == session_id,
+        models.UserSession.user_id == user.id,
+        models.UserSession.company_id == user.company_id,
+        models.UserSession.revoked_at.is_(None),
+    ).first()
+    device = db.query(models.TerminalDevice).filter(
+        models.TerminalDevice.user_id == user.id,
+        models.TerminalDevice.company_id == user.company_id,
+        models.TerminalDevice.is_active.is_(True),
+    ).first()
+    if session is None or device is None:
+        raise HTTPException(status_code=401, detail="This terminal is no longer registered. Sign in again.")
+    company = db.get(models.Company, user.company_id)
+    if company is None or not company.is_active:
+        raise HTTPException(status_code=403, detail="Company workspace is unavailable.")
+    if company.subscription_expires_at and company.subscription_expires_at <= datetime.utcnow():
+        raise HTTPException(status_code=403, detail="This company subscription has expired.")
+    now = datetime.utcnow()
+    ttl_hours = 87600
+    session.expires_at = now + timedelta(hours=ttl_hours)
+    session.last_activity_at = now
+    device.last_seen_at = now
+    token = issue_token(
+        user.username, user.role, user.company_id, session.session_id, user.token_version,
+        ttl_hours=ttl_hours, client_type="android_terminal", device_id=device.device_id,
+    )
+    db.commit()
+    return {"access_token": token, "token_type": "bearer", "expires_in": ttl_hours * 3600,
+            "username": user.username, "company_id": user.company_id,
+            "company_name": company.name}
+
+
+
 def _audit(db: Session, actor: str, action: str, entity_type: str,
            entity_id: str | None, reason: str | None, details: dict | None = None):
     db.add(models.AuditLog(
