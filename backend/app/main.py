@@ -2449,7 +2449,6 @@ def _count_monthly_stale_sessions(
         models.Employee, models.Employee.id == models.AttendanceSession.employee_id
     ).filter(
         models.Employee.company_id == company_id,
-        models.AttendanceSession.company_id == company_id,
         models.AttendanceSession.status.in_(["stale_pending_review", "closed_pending_review"]),
         models.AttendanceSession.started_at < datetime.combine(month_end, time.min),
         or_(
