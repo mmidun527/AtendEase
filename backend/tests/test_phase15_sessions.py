@@ -327,7 +327,7 @@ def test_auto_punch_after_stale_session_closes_previous_session_automatically():
     assert result["next_punch"] == "IN"
     assert inferred_out.event_type == "OUT"
     assert inferred_out.occurred_at >= old_in
-    assert old_session.status == "closed"
+    assert old_session.status == "closed_pending_review"
     assert old_session.out_event_id == inferred_out.id
     assert db.query(models.PendingAttendancePunch).filter(
         models.PendingAttendancePunch.employee_id == employee.id
@@ -355,4 +355,30 @@ def test_status_reports_out_for_stale_session_so_attendance_can_continue():
     )
     assert result["session_status"] == "stale_pending_review"
     assert result["next_punch"] == "OUT"
+    db.close()
+
+
+
+def test_stale_out_closes_live_session_but_keeps_review_flag():
+    db = make_db()
+    _, employee, settings = company_employee(db)
+    started = datetime(2026, 11, 17, 9, 0)
+    in_event = add_punch(db, employee, "IN", started)
+    session = models.AttendanceSession(
+        employee_id=employee.id, in_event_id=in_event.id,
+        started_at=started, status="stale_pending_review",
+    )
+    db.add(session)
+    db.commit()
+    out_at = started + timedelta(days=1)
+    out_event = add_punch(db, employee, "OUT", out_at)
+
+    current = get_or_reconcile_session(db, employee, settings, out_at)
+    db.flush()
+
+    db.refresh(session)
+    assert current is None
+    assert session.status == "closed_pending_review"
+    assert session.out_event_id == out_event.id
+    assert next_punch_for_employee(db, employee.id) == "IN"
     db.close()

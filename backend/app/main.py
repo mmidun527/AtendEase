@@ -22,7 +22,7 @@ import cv2
 import numpy as np
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Request, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text, inspect, update, func, case
+from sqlalchemy import text, inspect, update, func, case, or_
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -1892,7 +1892,7 @@ def _perform_attendance_punch(db: Session, employee_id: int, confidence: float, 
     else:
         current.out_event_id = event.id
         current.ended_at = timestamp
-        current.status = "closed"
+        current.status = "closed_pending_review" if is_stale_session else "closed"
         current.updated_at = timestamp
 
     try:
@@ -2278,7 +2278,7 @@ def admin_overview(db: Session = Depends(get_db), admin=Depends(require_admin)):
     attention_sessions = db.query(models.AttendanceSession).filter(
         models.AttendanceSession.employee_id.in_(employee_ids or [-1]),
         (
-            (models.AttendanceSession.status == "stale_pending_review")
+            (models.AttendanceSession.status.in_(["stale_pending_review", "closed_pending_review"]))
             | (
                 (models.AttendanceSession.status == "open")
                 & (models.AttendanceSession.started_at <= stale_cutoff)
@@ -2448,6 +2448,33 @@ def export_monthly_attendance_report(
     department_id: int | None = None,
     employee_id: int | None = None,
 ):
+    month_start = date(year, month, 1)
+    month_end = date(year + (1 if month == 12 else 0), 1 if month == 12 else month + 1, 1)
+    unresolved_query = db.query(models.AttendanceSession).join(
+        models.Employee, models.Employee.id == models.AttendanceSession.employee_id
+    ).filter(
+        models.Employee.company_id == admin.company_id,
+        models.AttendanceSession.status.in_(["stale_pending_review", "closed_pending_review"]),
+        models.AttendanceSession.started_at < datetime.combine(month_end, time.min),
+        or_(
+            models.AttendanceSession.ended_at.is_(None),
+            models.AttendanceSession.ended_at >= datetime.combine(month_start, time.min),
+        ),
+    )
+    if employee_id is not None:
+        unresolved_query = unresolved_query.filter(models.Employee.id == employee_id)
+    if department_id is not None:
+        unresolved_query = unresolved_query.filter(models.Employee.department_id == department_id)
+    unresolved_count = unresolved_query.count()
+    if unresolved_count:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Excel export is unavailable: {unresolved_count} stale attendance session(s) "
+                "overlap this reporting month. Resolve them in Attendance Exceptions first."
+            ),
+        )
+
     report = _advanced_monthly_report_or_http_error(
         db, year, month, department_id, employee_id
     )
@@ -2519,7 +2546,7 @@ class AttendanceSettingsPayload(BaseModel):
 
 
 class SessionResolutionPayload(BaseModel):
-    action: str = Field(pattern=r"^(record_out|void_in)$")
+    action: str = Field(pattern=r"^(record_out|accept_existing|void_in)$")
     occurred_at: _datetime | None = None
     reason: str = Field(min_length=5, max_length=1000)
 
@@ -2820,8 +2847,6 @@ def sync_terminal_offline_punches(
         if captured_ist is not None:
             if captured_ist > server_now + timedelta(minutes=5):
                 reason = "Device timestamp is too far in the future; administrator review is required."
-            elif captured_ist < server_now - timedelta(hours=72):
-                reason = "Offline event is older than the automatic reconciliation window; administrator review is required."
         if item.confidence < 0.45:
             reason = "Face match score is below the server's minimum threshold."
         if reason:
@@ -2868,12 +2893,12 @@ def sync_terminal_offline_punches(
                 minutes=max(0, int(settings.punch_cooldown_minutes or 0))
             ):
                 reason = "Punch is inside the configured duplicate cooldown; administrator review is required."
-            elif current is not None and current.status != "open":
-                reason = "Employee has a stale attendance session requiring administrator review."
-            elif item.event_type == "IN" and current is not None:
-                reason = "An IN session is already open; administrator review is required."
-            elif item.event_type == "OUT" and current is None:
-                reason = "No open IN session exists for this OUT event; administrator review is required."
+            # The server, not the Android device's possibly stale local toggle,
+            # is authoritative for IN/OUT. A stale session still accepts its
+            # next chronological punch as OUT; the following punch becomes IN.
+            elif current is not None and current.status not in {"open", "stale_pending_review"}:
+                reason = "Employee attendance state requires administrator review."
+            event_type = "OUT" if current is not None else "IN"
 
         if reason:
             receipt = models.OfflinePunchReceipt(
@@ -2898,12 +2923,12 @@ def sync_terminal_offline_punches(
 
         punch = models.PunchEvent(
             company_id=company_id, employee_id=employee.id,
-            event_type=item.event_type, occurred_at=captured_ist,
+            event_type=event_type, occurred_at=captured_ist,
             source="android_offline_face", confidence=item.confidence,
         )
         db.add(punch)
         db.flush()
-        if item.event_type == "IN":
+        if event_type == "IN":
             db.add(models.AttendanceSession(
                 company_id=company_id, employee_id=employee.id,
                 in_event_id=punch.id, started_at=captured_ist,
@@ -2912,12 +2937,12 @@ def sync_terminal_offline_punches(
         else:
             current.out_event_id = punch.id
             current.ended_at = captured_ist
-            current.status = "closed"
+            current.status = "closed_pending_review" if current.status == "stale_pending_review" else "closed"
             current.updated_at = captured_ist
 
         receipt = models.OfflinePunchReceipt(
             company_id=company_id, device_id=device.device_id, event_id=event_id,
-            employee_id=employee.id, event_type=item.event_type,
+            employee_id=employee.id, event_type=event_type,
             captured_at=captured_ist, confidence=item.confidence,
             status="accepted", punch_event_id=punch.id,
         )
@@ -2942,7 +2967,8 @@ def sync_terminal_offline_punches(
         work_date = attendance_work_date(db, captured_ist)
         refresh_daily_record(db, employee, work_date)
         results.append({
-            "event_id": event_id, "status": "accepted",
+            "event_id": event_id, "status": "accepted", "event_type": event_type,
+            "device_event_type": item.event_type,
             "punch_event_id": punch.id, "occurred_at": captured_ist.isoformat(sep=" "),
             "duplicate": False,
         })
@@ -3897,6 +3923,7 @@ def resolve_offline_punch_review(
         if previous_out >= captured_at:
             raise HTTPException(status_code=422, detail="The previous session's OUT must be earlier than the captured new-day punch.")
 
+        affected_dates.add(attendance_work_date(db, session.started_at))
         correction_out = models.PunchEvent(
             company_id=user.company_id, employee_id=employee.id, event_type="OUT",
             occurred_at=previous_out, source="admin_android_pending_out", confidence=None,
@@ -4123,7 +4150,11 @@ def list_stale_attendance_sessions(db: Session = Depends(get_db), user=Depends(r
 
     rows = db.query(models.AttendanceSession, models.Employee).join(
         models.Employee, models.Employee.id == models.AttendanceSession.employee_id
-    ).filter(models.AttendanceSession.status == "stale_pending_review").order_by(
+    ).filter(
+        models.Employee.company_id == user.company_id,
+        models.AttendanceSession.company_id == user.company_id,
+        models.AttendanceSession.status.in_(["stale_pending_review", "closed_pending_review"])
+    ).order_by(
         models.AttendanceSession.started_at.asc()
     ).all()
     result = []
@@ -4158,20 +4189,140 @@ def list_stale_attendance_sessions(db: Session = Depends(get_db), user=Depends(r
     return {"count": len(result), "sessions": result, "threshold_hours": settings.max_open_session_hours}
 
 
+def _resequence_employee_punches_after_stale_correction(
+    db: Session, employee: models.Employee, after_at: datetime,
+    actor: str, reason: str, now: datetime,
+):
+    """Rebuild the employee's punch/session chain after correcting a missed OUT.
+
+    The corrected OUT is the new boundary. Every later physical punch keeps its
+    original timestamp but is reclassified IN, OUT, IN, OUT in chronological order.
+    """
+    later_events = db.query(models.PunchEvent).filter(
+        models.PunchEvent.employee_id == employee.id,
+        models.PunchEvent.is_voided.is_(False),
+        models.PunchEvent.occurred_at > after_at,
+    ).order_by(models.PunchEvent.occurred_at.asc(), models.PunchEvent.id.asc()).all()
+
+    changed = []
+    expected = "IN"
+    for event in later_events:
+        if event.event_type != expected:
+            changed.append({
+                "event_id": event.id, "old_type": event.event_type,
+                "new_type": expected, "occurred_at": event.occurred_at.isoformat(sep=" "),
+            })
+            event.event_type = expected
+        expected = "OUT" if expected == "IN" else "IN"
+
+    later_ids = [event.id for event in later_events]
+    affected_sessions = db.query(models.AttendanceSession).filter(
+        models.AttendanceSession.employee_id == employee.id,
+        or_(
+            models.AttendanceSession.started_at >= after_at,
+            models.AttendanceSession.out_event_id.in_(later_ids or [-1]),
+        ),
+    ).with_for_update().all()
+    for old_session in affected_sessions:
+        old_session.out_event_id = None
+        old_session.ended_at = None
+        old_session.status = "superseded"
+        old_session.resolved_by = actor
+        old_session.resolved_at = now
+        old_session.resolution_reason = "Session chain rebuilt after stale-session correction: " + reason
+        old_session.updated_at = now
+    db.flush()
+
+    pending_in = None
+    affected_work_dates = {attendance_work_date(db, after_at)}
+    settings = db.query(models.AttendanceSettings).filter(
+        models.AttendanceSettings.company_id == employee.company_id
+    ).first() or models.AttendanceSettings()
+    stale_threshold_hours = max(1, int(settings.max_open_session_hours or 20))
+    for event in later_events:
+        affected_work_dates.add(attendance_work_date(db, event.occurred_at))
+        if event.event_type == "IN":
+            pending_in = event
+            continue
+        if pending_in is None:
+            # The chain is expected to start with IN. Defensive guard: do not
+            # invent an IN for an orphan OUT; it remains visible in the punch log.
+            continue
+        rebuilt = db.query(models.AttendanceSession).filter(
+            models.AttendanceSession.employee_id == employee.id,
+            models.AttendanceSession.in_event_id == pending_in.id,
+        ).first()
+        if rebuilt is None:
+            rebuilt = models.AttendanceSession(
+                company_id=employee.company_id, employee_id=employee.id,
+                in_event_id=pending_in.id, started_at=pending_in.occurred_at,
+                status="closed", updated_at=now,
+            )
+            db.add(rebuilt)
+        rebuilt.out_event_id = event.id
+        rebuilt.ended_at = event.occurred_at
+        # Preserve any additional long-running session as a separate review
+        # item; resolving the first stale session must not clear later stale flags.
+        rebuilt.status = (
+            "closed_pending_review"
+            if event.occurred_at - pending_in.occurred_at >= timedelta(hours=stale_threshold_hours)
+            else "closed"
+        )
+        rebuilt.resolved_by = None
+        rebuilt.resolved_at = None
+        rebuilt.resolution_reason = None
+        rebuilt.updated_at = now
+        pending_in = None
+
+    if pending_in is not None:
+        rebuilt = db.query(models.AttendanceSession).filter(
+            models.AttendanceSession.employee_id == employee.id,
+            models.AttendanceSession.in_event_id == pending_in.id,
+        ).first()
+        if rebuilt is None:
+            rebuilt = models.AttendanceSession(
+                company_id=employee.company_id, employee_id=employee.id,
+                in_event_id=pending_in.id, started_at=pending_in.occurred_at,
+                status="open", updated_at=now,
+            )
+            db.add(rebuilt)
+        rebuilt.status = (
+            "stale_pending_review"
+            if now - pending_in.occurred_at >= timedelta(hours=stale_threshold_hours)
+            else "open"
+        )
+        rebuilt.out_event_id = None
+        rebuilt.ended_at = None
+        rebuilt.resolved_by = None
+        rebuilt.resolved_at = None
+        rebuilt.resolution_reason = None
+        rebuilt.updated_at = now
+
+    db.flush()
+    _audit(
+        db, actor, "attendance.stale_session_resequenced", "employee",
+        str(employee.id), reason,
+        {"after_at": after_at.isoformat(sep=" "), "changed_events": changed,
+         "reclassified_event_count": len(changed)},
+    )
+    return affected_work_dates, changed
+
+
 @app.post("/api/admin/attendance/sessions/{session_id}/resolve")
 def resolve_stale_attendance_session(
     session_id: int, payload: SessionResolutionPayload,
     db: Session = Depends(get_db), user=Depends(require_admin)
 ):
     session = db.query(models.AttendanceSession).filter(
-        models.AttendanceSession.id == session_id
+        models.AttendanceSession.id == session_id,
+        models.AttendanceSession.company_id == user.company_id,
     ).with_for_update().first()
-    if session is None or session.status != "stale_pending_review":
+    if session is None or session.status not in {"stale_pending_review", "closed_pending_review"}:
         raise HTTPException(status_code=404, detail="Stale attendance session not found.")
     employee = db.query(models.Employee).filter(
         models.Employee.id == session.employee_id,
         models.Employee.company_id == user.company_id,
-    ).first()
+    ).with_for_update().first()
     in_event = db.get(models.PunchEvent, session.in_event_id)
     if employee is None or in_event is None:
         raise HTTPException(status_code=409, detail="Session records are incomplete. Contact support.")
@@ -4179,8 +4330,26 @@ def resolve_stale_attendance_session(
     if len(reason) < 5:
         raise HTTPException(status_code=422, detail="A meaningful resolution reason is required.")
     now = now_ist_naive()
+    # Accepting the already-calculated sequence is intentionally non-mutating
+    # for punch events and daily calculations; only the review status/audit changes.
+    affected_dates = set()
+    resolution = {"action": payload.action}
 
-    if payload.action == "record_out":
+    if payload.action == "accept_existing":
+        if session.status != "closed_pending_review" or session.out_event_id is None:
+            raise HTTPException(status_code=409, detail="There is no captured OUT punch to accept for this stale session.")
+        existing_out = db.get(models.PunchEvent, session.out_event_id)
+        if existing_out is None or existing_out.is_voided or existing_out.event_type != "OUT":
+            raise HTTPException(status_code=409, detail="The captured OUT punch is unavailable. Refresh and review again.")
+        session.status = "resolved"
+        session.resolved_by = user.username
+        session.resolved_at = now
+        session.resolution_reason = reason
+        session.updated_at = now
+        resolution.update({"accepted_out_event_id": existing_out.id,
+                           "accepted_out_at": existing_out.occurred_at.isoformat(sep=" ")})
+
+    elif payload.action == "record_out":
         if payload.occurred_at is None:
             raise HTTPException(status_code=422, detail="Provide the corrected OUT date and time.")
         corrected_at = payload.occurred_at
@@ -4190,36 +4359,71 @@ def resolve_stale_attendance_session(
             raise HTTPException(status_code=422, detail="OUT time cannot be earlier than the original IN.")
         if corrected_at > now:
             raise HTTPException(status_code=422, detail="Corrected OUT time cannot be in the future.")
-        out_event = models.PunchEvent(
-            employee_id=employee.id, event_type="OUT", occurred_at=corrected_at,
-            source="admin_correction", confidence=None,
+
+        affected_dates.add(attendance_work_date(db, session.started_at))
+        existing_out = db.get(models.PunchEvent, session.out_event_id) if session.out_event_id else None
+        if existing_out is not None and corrected_at >= existing_out.occurred_at:
+            raise HTTPException(status_code=422, detail="The corrected missing OUT must be earlier than the next captured punch.")
+        correction_out = models.PunchEvent(
+            company_id=user.company_id, employee_id=employee.id,
+            event_type="OUT", occurred_at=corrected_at,
+            source="admin_stale_session_correction", confidence=None,
         )
-        db.add(out_event)
+        db.add(correction_out)
         db.flush()
-        session.out_event_id = out_event.id
+        session.out_event_id = correction_out.id
         session.ended_at = corrected_at
-        resolution = {"action": "record_out", "out_event_id": out_event.id, "occurred_at": corrected_at.isoformat(sep=" ")}
-    else:
+        session.status = "resolved"
+        session.resolved_by = user.username
+        session.resolved_at = now
+        session.resolution_reason = reason
+        session.updated_at = now
+        # Make the target session's new OUT association visible to the
+        # resequencing query before it inspects sessions linked to later punches.
+        db.flush()
+        affected_dates.add(attendance_work_date(db, corrected_at))
+        resolution.update({"correction_out_event_id": correction_out.id,
+                           "corrected_out_at": corrected_at.isoformat(sep=" ")})
+
+        if existing_out is not None:
+            dates, changes = _resequence_employee_punches_after_stale_correction(
+                db, employee, corrected_at, user.username, reason, now,
+            )
+            affected_dates.update(dates)
+            resolution["reclassified_event_count"] = len(changes)
+        else:
+            # No subsequent scan has been recorded yet; the next scan will be IN.
+            resolution["reclassified_event_count"] = 0
+
+    elif payload.action == "void_in":
+        affected_dates.add(attendance_work_date(db, session.started_at))
+        if session.out_event_id is not None:
+            raise HTTPException(status_code=409, detail="This session already has a captured OUT. Use one of the two stale-review decisions instead.")
         in_event.is_voided = True
         in_event.voided_at = now
         in_event.voided_by = user.username
         in_event.void_reason = reason
         session.out_event_id = None
         session.ended_at = None
-        resolution = {"action": "void_in", "in_event_id": in_event.id}
+        session.status = "void"
+        session.resolved_by = user.username
+        session.resolved_at = now
+        session.resolution_reason = reason
+        session.updated_at = now
+        resolution["voided_in_event_id"] = in_event.id
+    else:
+        raise HTTPException(status_code=422, detail="Unsupported stale-session review action.")
 
-    session.status = "resolved" if payload.action == "record_out" else "void"
-    session.resolved_by = user.username
-    session.resolved_at = now
-    session.resolution_reason = reason
-    session.updated_at = now
     _audit(db, user.username, "attendance.stale_session_resolved", "attendance_session",
            str(session.id), reason, resolution)
     db.commit()
-    refresh_daily_record(db, employee, attendance_work_date(db, in_event.occurred_at))
-    if session.ended_at is not None:
-        refresh_daily_record(db, employee, attendance_work_date(db, session.ended_at))
-    return {"message": "Attendance session reviewed and resolved.", "session_id": session.id, "status": session.status}
+    for work_date in sorted(affected_dates):
+        refresh_daily_record(db, employee, work_date)
+    return {
+        "message": "Attendance session reviewed and resolved.",
+        "session_id": session.id, "status": session.status,
+        "reclassified_event_count": resolution.get("reclassified_event_count", 0),
+    }
 
 
 @app.post("/api/admin/attendance/events", status_code=201)
