@@ -3209,11 +3209,45 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
         if not payload.device_id:
             raise HTTPException(status_code=422, detail="Android device identity is required.")
         db.info["company_id"] = user.company_id
+
+        # Resolve the installation first. Older app versions registered the
+        # same physical installation against a separate Terminal account.
+        # Reuse that row only when it belongs to this company and its previous
+        # owner is a legacy Terminal user; never transfer another Admin's
+        # device or a device owned by a different company.
         android_device = db.query(models.TerminalDevice).filter(
-            models.TerminalDevice.user_id == user.id,
-            models.TerminalDevice.company_id == user.company_id,
+            models.TerminalDevice.device_id == payload.device_id,
         ).first()
-        if android_device is None:
+        if android_device is not None:
+            if android_device.company_id != user.company_id:
+                raise HTTPException(status_code=403, detail="This Android installation is already registered to another company.")
+            if not android_device.is_active:
+                raise HTTPException(status_code=403, detail="This Android terminal has been revoked by the company administrator.")
+            if android_device.user_id != user.id:
+                previous_owner = db.get(models.AdminUser, android_device.user_id)
+                if user.role != "admin" or previous_owner is None or previous_owner.role != "terminal":
+                    raise HTTPException(status_code=403, detail="This Android installation is already bound to another account. Ask your administrator to reset its device binding.")
+                current_user_binding = db.query(models.TerminalDevice).filter(
+                    models.TerminalDevice.user_id == user.id,
+                    models.TerminalDevice.company_id == user.company_id,
+                ).first()
+                if current_user_binding is not None and current_user_binding.id != android_device.id:
+                    raise HTTPException(status_code=403, detail="This company Admin account is already bound to another Android device.")
+                android_device.user_id = user.id
+                android_device.username = user.username
+            android_device.device_name = (payload.device_name or android_device.device_name)[:160]
+            android_device.last_seen_at = now
+        else:
+            # Preserve the one-installation-per-user rule when this user has
+            # previously registered a different physical device.
+            android_device = db.query(models.TerminalDevice).filter(
+                models.TerminalDevice.user_id == user.id,
+                models.TerminalDevice.company_id == user.company_id,
+            ).first()
+            if android_device is not None:
+                if not android_device.is_active:
+                    raise HTTPException(status_code=403, detail="This Android terminal has been revoked by the company administrator.")
+                raise HTTPException(status_code=403, detail="This company account is already registered to another Android device. Ask your administrator to reset its device binding.")
             android_device = models.TerminalDevice(
                 company_id=user.company_id,
                 user_id=user.id,
@@ -3225,13 +3259,6 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
                 last_seen_at=now,
             )
             db.add(android_device)
-        elif not android_device.is_active:
-            raise HTTPException(status_code=403, detail="This Android terminal has been revoked by the company administrator.")
-        elif not secrets.compare_digest(android_device.device_id, payload.device_id):
-            raise HTTPException(status_code=403, detail="This Terminal account is already registered to another Android device. Ask your administrator to reset its device binding.")
-        else:
-            android_device.device_name = (payload.device_name or android_device.device_name)[:160]
-            android_device.last_seen_at = now
 
     # Terminal devices are shared attendance kiosks and intentionally remember
     # their login across shifts. Keep administrator sessions short-lived, but
@@ -3251,7 +3278,16 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
     db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
         role=user.role, event_type="login.succeeded", result="success", ip_address=ip_address,
         actor_username=user.username, actor_role=user.role))
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if payload.client_type == "android_terminal":
+            raise HTTPException(
+                status_code=409,
+                detail="This Android installation was registered by another login at the same time. Please retry.",
+            )
+        raise
     if user.role == "admin" and background_tasks is not None:
         background_tasks.add_task(
             _deliver_company_notification, int(user.company_id), "account_security",
