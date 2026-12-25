@@ -210,9 +210,9 @@ class MainActivity : ComponentActivity() {
     private fun validateSavedSessionInBackground(token: String) {
         cameraExecutor.execute {
             try {
-                val profile = TerminalApi.me(token)
+                val profile = TerminalApi.renewTerminalSession(token)
                 val companyId = profile.getInt("company_id")
-                authStore.save(token, companyId, profile.optString("company_name"))
+                authStore.save(profile.getString("access_token"), companyId, profile.optString("company_name"))
             } catch (_: Exception) {
                 // Offline scanning remains available. A failed background check
                 // must never clear local credentials or interrupt the camera.
