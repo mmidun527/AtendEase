@@ -2262,7 +2262,7 @@ body:has(.terminal-app-shell:fullscreen) #root,
 /* Phase 2: first-time administrator onboarding tour */
 .sidebar-help-tour{display:flex;align-items:center;justify-content:flex-start;gap:9px;width:100%;padding:10px 12px;margin-bottom:8px;border:1px solid #e5ebf2;border-radius:9px;background:#f8fbff;color:#42658c;font-size:12px;font-weight:750;cursor:pointer;transition:background .18s,border-color .18s}
 .sidebar-help-tour:hover{background:#edf5ff;border-color:#cbdcf0}
-.onboarding-tour-backdrop{position:fixed;inset:0;z-index:1200;display:grid;place-items:center;padding:20px;background:rgba(15,29,47,.48);backdrop-filter:blur(4px)}
+.onboarding-tour-backdrop{position:fixed;inset:0;z-index:1200;display:grid;place-items:center;padding:20px;background:rgba(15,29,47,.24)}
 .onboarding-tour-dialog{width:min(100%,520px);overflow:hidden;border:1px solid rgba(255,255,255,.75);border-radius:18px;background:#fff;box-shadow:0 24px 80px rgba(15,29,47,.24);animation:onboarding-tour-enter .22s ease-out}
 .onboarding-tour-topline{display:flex;align-items:center;justify-content:space-between;padding:18px 22px 15px;border-bottom:1px solid #edf1f5}
 .onboarding-tour-brand{display:flex;align-items:center;gap:9px;color:#334a63;font-size:12px;font-weight:800;letter-spacing:.01em}
