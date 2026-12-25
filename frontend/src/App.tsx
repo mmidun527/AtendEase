@@ -48,7 +48,7 @@ type OnboardingStep = {
 const ONBOARDING_STEPS: OnboardingStep[] = [
   { eyebrow: 'WELCOME', title: 'Welcome to AtendEase', description: 'Your company workspace brings employee records, attendance, reports and settings together. This quick tour will show you where to find the essentials.', page: 'Overview' },
   { eyebrow: 'STEP 1 OF 5 · OVERVIEW', title: 'Your attendance at a glance', description: 'The Overview dashboard summarizes today’s attendance, employee status and key activity. Use it as your starting point each day.', page: 'Overview' },
-  { eyebrow: 'STEP 2 OF 5 · PEOPLE', title: 'Manage your employees', description: 'Add employees, organize departments, update employee details and complete face enrollment from the Employees area.', page: 'Employees' },
+  { eyebrow: 'STEP 2 OF 5 · PEOPLE', title: 'Manage your employees', description: 'Add employees, organize departments, update employee details and complete face enrollment in Employees, and organize teams in Departments.', page: 'Employees' },
   { eyebrow: 'STEP 3 OF 5 · ATTENDANCE', title: 'Review attendance activity', description: 'Use Attendance to inspect daily punches and records. Session review helps you investigate attendance sessions that need administrator attention.', page: 'Attendance' },
   { eyebrow: 'STEP 4 OF 5 · REPORTING', title: 'Understand your attendance reports', description: 'Monthly reports help you review working hours, overtime and employee or department summaries. You can export the report to Excel.', page: 'Monthly reports' },
   { eyebrow: 'STEP 5 OF 5 · ADMINISTRATION', title: 'Configure your workspace', description: 'Settings is where you maintain your company profile, attendance and shift rules, working calendar, administrator accounts and terminal access.', page: 'Settings' },
@@ -4137,9 +4137,6 @@ function App() {
     const nextIndex = Math.min(ONBOARDING_STEPS.length - 1, Math.max(0, onboardingStep + direction))
     setOnboardingStep(nextIndex)
     setPage(ONBOARDING_STEPS[nextIndex].page)
-    if (nextIndex === ONBOARDING_STEPS.length - 1) {
-      // Completion is recorded only when the administrator chooses Finish.
-    }
   }
 
   useEffect(() => {
