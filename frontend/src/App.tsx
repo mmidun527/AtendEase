@@ -2825,8 +2825,8 @@ function NotificationSettingsCard() {
   </section>
 }
 
-function AdminSettingsPage() {
-  type SettingsSection = 'overview' | 'attendance' | 'calendar' | 'accounts' | 'terminals' | 'activity'
+function AdminSettingsPage({ onStartTour }: { onStartTour: () => void }) {
+  type SettingsSection = 'overview' | 'attendance' | 'calendar' | 'accounts' | 'terminals' | 'activity' | 'help'
   const today = new Date()
   const [section, setSection] = useState<SettingsSection>('overview')
   const [month, setMonth] = useState(String(today.getFullYear()) + '-' + String(today.getMonth() + 1).padStart(2, '0'))
@@ -2875,6 +2875,7 @@ function AdminSettingsPage() {
     { id: 'accounts' as SettingsSection, label: 'Accounts', description: 'Admin and terminal access', icon: Users },
     { id: 'terminals' as SettingsSection, label: 'Terminal sessions', description: 'Renew attendance terminal access', icon: ScanFace },
     { id: 'activity' as SettingsSection, label: 'Activity history', description: 'Administrator audit log', icon: History },
+    { id: 'help' as SettingsSection, label: 'Help & Tour', description: 'Learn and explore AtendEase', icon: CircleHelp },
   ]
 
   async function changeSection(next: SettingsSection) {
@@ -3246,6 +3247,27 @@ function AdminSettingsPage() {
               <button type="button" onClick={() => changeSection('accounts')}>Manage user accounts <ArrowRightLeft size={14} /></button>
             </div>
           </div>
+        </>}
+
+        {section === 'help' && <>
+          <div className="settings-section-heading">
+            <div><span className="settings-kicker">SUPPORT & GUIDANCE</span><h2>Help & Tour</h2><p>Learn how to use your AtendEase workspace and revisit the guided introduction whenever you need it.</p></div>
+          </div>
+          <section className="settings-card settings-help-card">
+            <div className="settings-help-hero">
+              <span className="settings-help-icon"><CircleHelp size={23}/></span>
+              <div><span className="settings-kicker">ATENDEASE QUICK GUIDE</span><h3>Get comfortable with your workspace</h3><p>Take a short guided tour of the dashboard, employee management, attendance, reports and company settings.</p></div>
+            </div>
+            <div className="settings-help-details">
+              <div><CheckCircle2 size={15}/><span>Seven short screens with clear explanations</span></div>
+              <div><CheckCircle2 size={15}/><span>Move forward or back at your own pace</span></div>
+              <div><CheckCircle2 size={15}/><span>Safe to replay — it won't change your company data</span></div>
+            </div>
+            <div className="settings-help-actions">
+              <button type="button" className="primary-btn" onClick={onStartTour}><CircleHelp size={15}/> Start guided tour</button>
+              <span>You can close or skip the tour at any time.</span>
+            </div>
+          </section>
         </>}
 
         {section === 'attendance' && <>
@@ -4140,6 +4162,15 @@ function App() {
   }
 
   useEffect(() => {
+    if (!showOnboardingTour) return
+    const nav = document.querySelector<HTMLElement>('.sidebar-nav')
+    const selected = nav?.querySelector<HTMLElement>('.nav-item.selected')
+    if (!nav || !selected) return
+    const targetTop = selected.offsetTop - nav.offsetTop - Math.max(0, (nav.clientHeight - selected.offsetHeight) / 2)
+    nav.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' })
+  }, [showOnboardingTour, onboardingStep, page])
+
+  useEffect(() => {
     if (!selectedEmployee) { setEmployeeProfile(null); return }
     let current = true
     setEmployeeProfile(null)
@@ -4241,13 +4272,12 @@ function App() {
         <div className="nav-caption">{group.label}</div>
         {group.items.map(item => {
           const Icon = item.icon
-          return <button key={item.label} onClick={() => { setPage(item.label); setMobileSidebarOpen(false) }} className={`nav-item ${page === item.label ? 'selected' : ''}`}>
+          return <button key={item.label} data-page={item.label} onClick={() => { setPage(item.label); setMobileSidebarOpen(false) }} className={`nav-item ${page === item.label ? 'selected' : ''}`}>
             <Icon size={18}/><span>{item.label}</span>{page === item.label && <i/>}
           </button>
         })}
       </div>)}</nav>
       <div className="sidebar-bottom">
-        {role === 'admin' && <button className="sidebar-help-tour" type="button" onClick={() => { setOnboardingStep(0); setPage('Overview'); setShowOnboardingTour(true); setMobileSidebarOpen(false) }}><CircleHelp size={16}/> Help & Tour</button>}
         <button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken("")}}>Sign out</button>
         <div className="sidebar-security">
           <ShieldCheck size={17} aria-hidden="true"/>
@@ -4377,7 +4407,7 @@ function App() {
 
       {page === 'Attendance' && <AttendancePage onViewEmployee={(employeeId)=>{const employee=allEmployees.find(item=>item.id===employeeId);if(employee){setSelectedEmployee(employee);setPage('Employees')}}} />}
       {page === 'Monthly reports' && <MonthlyReportsPage />}
-      {page === 'Settings' && <AdminSettingsPage />}
+      {page === 'Settings' && <AdminSettingsPage onStartTour={() => { setOnboardingStep(0); setPage('Overview'); setShowOnboardingTour(true) }} />}
       {page === 'Notifications' && <NotificationHistoryPage onNavigate={setPage} />}
       {page === 'Session review' && <SessionReviewPage />}
       {page === 'Testing' && role === 'developer' && <TestingPage employees={[]} />}
