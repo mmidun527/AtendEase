@@ -72,7 +72,21 @@ class MainActivity : ComponentActivity() {
         }
         setContentView(root)
         val token = authStore.token()
-        if (token.isNullOrBlank()) showLogin() else validateSavedSession(token)
+        if (token.isNullOrBlank()) {
+            showLogin()
+        } else {
+            val savedCompanyId = authStore.companyId()
+            val savedCompanyName = authStore.companyName()
+            if (savedCompanyId > 0) {
+                // Never block the attendance terminal on network availability.
+                // Local encrypted employee data and face models load immediately.
+                showTerminal(savedCompanyName, savedCompanyId)
+                validateSavedSessionInBackground(token)
+            } else {
+                // Compatibility path for an older installation without saved company metadata.
+                validateSavedSession(token)
+            }
+        }
     }
 
     private fun showLogin(message: String? = null) {
@@ -158,7 +172,7 @@ class MainActivity : ComponentActivity() {
                         }
                         val tokenValue = response.getString("access_token")
                         val companyId = response.getInt("company_id")
-                        authStore.save(tokenValue)
+                        authStore.save(tokenValue, companyId, response.optString("company_name"))
                         runOnUiThread { showTerminal(response.optString("company_name"), companyId) }
                     } catch (error: Exception) {
                         runOnUiThread { status.text = error.message ?: "Sign-in failed."; isEnabled = true }
@@ -181,10 +195,32 @@ class MainActivity : ComponentActivity() {
             try {
                 val profile = TerminalApi.me(token)
                 val companyId = profile.getInt("company_id")
+                authStore.save(token, companyId, profile.optString("company_name"))
                 runOnUiThread { showTerminal(profile.optString("company_name"), companyId) }
             } catch (_: Exception) {
-                authStore.clearToken()
-                runOnUiThread { showLogin("Your terminal session has expired or was revoked. Please sign in again.") }
+                // Do not discard a saved terminal identity because the backend is
+                // sleeping or unreachable. Ask for sign-in only when no local identity exists.
+                val companyId = authStore.companyId()
+                if (companyId > 0) runOnUiThread { showTerminal(authStore.companyName(), companyId) }
+                else runOnUiThread { showLogin("Connect to the internet to complete this terminal sign-in.") }
+            }
+        }
+    }
+
+    private fun validateSavedSessionInBackground(token: String) {
+        cameraExecutor.execute {
+            try {
+                val profile = TerminalApi.me(token)
+                val companyId = profile.getInt("company_id")
+                authStore.save(token, companyId, profile.optString("company_name"))
+            } catch (_: Exception) {
+                // Offline scanning remains available. A failed background check
+                // must never clear local credentials or interrupt the camera.
+                runOnUiThread {
+                    if (::dataStatus.isInitialized) {
+                        dataStatus.text = "Offline mode • saved terminal data remains available"
+                    }
+                }
             }
         }
     }
