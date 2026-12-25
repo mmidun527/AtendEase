@@ -126,7 +126,7 @@ def test_stale_scan_automatically_closes_previous_session(monkeypatch):
     assert result["event_type"] == "OUT"
     assert result["next_punch"] == "IN"
     assert out_event.event_type == "OUT"
-    assert closed.status == "closed"
+    assert closed.status == "closed_pending_review"
     assert closed.out_event_id == out_event.id
     assert db.query(models.PendingAttendancePunch).count() == 0
     db.close()
@@ -150,7 +150,7 @@ def test_following_physical_scan_starts_next_session_after_stale_out(monkeypatch
     assert first["event_type"] == "OUT"
     assert second["event_type"] == "IN"
     assert second["next_punch"] == "OUT"
-    assert db.get(models.AttendanceSession, stale_session.id).status == "closed"
+    assert db.get(models.AttendanceSession, stale_session.id).status == "closed_pending_review"
     new_session = db.query(models.AttendanceSession).filter_by(
         employee_id=employee.id, status="open"
     ).one()
@@ -175,7 +175,7 @@ def test_duplicate_scan_protection_remains_active_for_stale_session(monkeypatch)
 
     assert first["event_type"] == "OUT"
     assert error.value.status_code == 429
-    assert db.get(models.AttendanceSession, stale_session.id).status == "closed"
+    assert db.get(models.AttendanceSession, stale_session.id).status == "closed_pending_review"
     assert db.query(models.PendingAttendancePunch).count() == 0
     db.close()
 
