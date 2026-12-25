@@ -2278,7 +2278,7 @@ def admin_overview(db: Session = Depends(get_db), admin=Depends(require_admin)):
     attention_sessions = db.query(models.AttendanceSession).filter(
         models.AttendanceSession.employee_id.in_(employee_ids or [-1]),
         (
-            (models.AttendanceSession.status == "stale_pending_review")
+            (models.AttendanceSession.status.in_(["stale_pending_review", "closed_pending_review"]))
             | (
                 (models.AttendanceSession.status == "open")
                 & (models.AttendanceSession.started_at <= stale_cutoff)
