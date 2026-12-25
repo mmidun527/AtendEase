@@ -44,3 +44,11 @@ The service worker displays push notifications while the PWA/browser is open, ba
 - Developer-issued company system update
 
 Notification event records are scoped to the company and recipient account, ready for the notification history interface in the next phase.
+
+## Notification history retention and timestamps
+
+- Each signed-in company Admin retains the newest 50 notification events in their own history.
+- When a new event is created, older events beyond that per-Admin limit are deleted. The history endpoint also prunes older records when an existing account opens the page, so the limit is enforced for previously accumulated history.
+- Read and unread notifications are treated equally for retention; reading a notification does not protect it from eventually aging out of the newest 50.
+- Notification timestamps are stored as UTC in the database and returned by the history API with an explicit `Z` UTC marker. The frontend converts these instants to India Standard Time for display.
+- Retention is per company and recipient account. It does not affect push subscriptions, attendance records, audit logs, or notification delivery triggers.
