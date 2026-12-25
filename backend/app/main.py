@@ -3923,6 +3923,7 @@ def resolve_offline_punch_review(
         if previous_out >= captured_at:
             raise HTTPException(status_code=422, detail="The previous session's OUT must be earlier than the captured new-day punch.")
 
+        affected_dates.add(attendance_work_date(db, session.started_at))
         correction_out = models.PunchEvent(
             company_id=user.company_id, employee_id=employee.id, event_type="OUT",
             occurred_at=previous_out, source="admin_android_pending_out", confidence=None,
@@ -4319,7 +4320,9 @@ def resolve_stale_attendance_session(
     if len(reason) < 5:
         raise HTTPException(status_code=422, detail="A meaningful resolution reason is required.")
     now = now_ist_naive()
-    affected_dates = {attendance_work_date(db, session.started_at)}
+    # Accepting the already-calculated sequence is intentionally non-mutating
+    # for punch events and daily calculations; only the review status/audit changes.
+    affected_dates = set()
     resolution = {"action": payload.action}
 
     if payload.action == "accept_existing":
@@ -4380,6 +4383,7 @@ def resolve_stale_attendance_session(
             resolution["reclassified_event_count"] = 0
 
     elif payload.action == "void_in":
+        affected_dates.add(attendance_work_date(db, session.started_at))
         if session.out_event_id is not None:
             raise HTTPException(status_code=409, detail="This session already has a captured OUT. Use one of the two stale-review decisions instead.")
         in_event.is_voided = True
