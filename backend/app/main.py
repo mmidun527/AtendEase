@@ -2439,21 +2439,17 @@ def monthly_attendance_report(
     }
 
 
-@app.get("/api/reports/monthly/export")
-def export_monthly_attendance_report(
-    year: int,
-    month: int,
-    db: Session = Depends(get_db),
-    admin=Depends(require_admin),
-    department_id: int | None = None,
-    employee_id: int | None = None,
-):
+def _count_monthly_stale_sessions(
+    db: Session, company_id: int, year: int, month: int,
+    department_id: int | None = None, employee_id: int | None = None,
+) -> int:
     month_start = date(year, month, 1)
     month_end = date(year + (1 if month == 12 else 0), 1 if month == 12 else month + 1, 1)
-    unresolved_query = db.query(models.AttendanceSession).join(
+    query = db.query(models.AttendanceSession).join(
         models.Employee, models.Employee.id == models.AttendanceSession.employee_id
     ).filter(
-        models.Employee.company_id == admin.company_id,
+        models.Employee.company_id == company_id,
+        models.AttendanceSession.company_id == company_id,
         models.AttendanceSession.status.in_(["stale_pending_review", "closed_pending_review"]),
         models.AttendanceSession.started_at < datetime.combine(month_end, time.min),
         or_(
@@ -2462,16 +2458,46 @@ def export_monthly_attendance_report(
         ),
     )
     if employee_id is not None:
-        unresolved_query = unresolved_query.filter(models.Employee.id == employee_id)
+        query = query.filter(models.Employee.id == employee_id)
     if department_id is not None:
-        unresolved_query = unresolved_query.filter(models.Employee.department_id == department_id)
-    unresolved_count = unresolved_query.count()
-    if unresolved_count:
+        query = query.filter(models.Employee.department_id == department_id)
+    return query.count()
+
+
+@app.get("/api/reports/monthly/export-warning")
+def monthly_export_stale_warning(
+    year: int,
+    month: int,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+    department_id: int | None = None,
+    employee_id: int | None = None,
+):
+    count = _count_monthly_stale_sessions(
+        db, admin.company_id, year, month, department_id, employee_id,
+    )
+    return {"stale_session_count": count, "has_stale_sessions": count > 0}
+
+
+@app.get("/api/reports/monthly/export")
+def export_monthly_attendance_report(
+    year: int,
+    month: int,
+    db: Session = Depends(get_db),
+    admin=Depends(require_admin),
+    department_id: int | None = None,
+    employee_id: int | None = None,
+    allow_stale: bool = False,
+):
+    unresolved_count = _count_monthly_stale_sessions(
+        db, admin.company_id, year, month, department_id, employee_id,
+    )
+    if unresolved_count and not allow_stale:
         raise HTTPException(
             status_code=409,
             detail=(
-                f"Excel export is unavailable: {unresolved_count} stale attendance session(s) "
-                "overlap this reporting month. Resolve them in Attendance Exceptions first."
+                f"{unresolved_count} stale attendance session(s) overlap this reporting month. "
+                "Review the warning and explicitly confirm the export to continue."
             ),
         )
 
