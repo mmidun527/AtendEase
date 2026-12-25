@@ -583,7 +583,7 @@ function MonthlyReportsPage() {
     >
       <div className="dialog-form">
         <div className="notice warning-notice"><AlertCircle size={17}/><span>Some attendance records have sessions that have not been reviewed. The Excel file may show incorrect working hours, overtime or attendance totals for affected dates.</span></div>
-        <p className="dialog-help-text">You can review these sessions in Attendance Exceptions before exporting. If you continue now, the workbook will download with the current calculations. This will not change or resolve any attendance records.</p>
+        <p className="dialog-copy">You can review these sessions in Attendance Exceptions before exporting. If you continue now, the workbook will download with the current calculations. This will not change or resolve any attendance records.</p>
         <div className="form-actions">
           <button type="button" className="secondary-btn" onClick={() => setExportWarningCount(null)} disabled={exporting}>Cancel</button>
           <button type="button" className="primary-btn" onClick={() => void download(true)} disabled={exporting}>{exporting ? 'Preparing…' : 'Continue Download'}</button>
