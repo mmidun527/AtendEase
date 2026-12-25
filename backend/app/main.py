@@ -4235,6 +4235,10 @@ def _resequence_employee_punches_after_stale_correction(
 
     pending_in = None
     affected_work_dates = {attendance_work_date(db, after_at)}
+    settings = db.query(models.AttendanceSettings).filter(
+        models.AttendanceSettings.company_id == employee.company_id
+    ).first() or models.AttendanceSettings()
+    stale_threshold_hours = max(1, int(settings.max_open_session_hours or 20))
     for event in later_events:
         affected_work_dates.add(attendance_work_date(db, event.occurred_at))
         if event.event_type == "IN":
@@ -4257,10 +4261,16 @@ def _resequence_employee_punches_after_stale_correction(
             db.add(rebuilt)
         rebuilt.out_event_id = event.id
         rebuilt.ended_at = event.occurred_at
-        rebuilt.status = "closed"
-        rebuilt.resolved_by = actor
-        rebuilt.resolved_at = now
-        rebuilt.resolution_reason = "Rebuilt after stale-session correction: " + reason
+        # Preserve any additional long-running session as a separate review
+        # item; resolving the first stale session must not clear later stale flags.
+        rebuilt.status = (
+            "closed_pending_review"
+            if event.occurred_at - pending_in.occurred_at >= timedelta(hours=stale_threshold_hours)
+            else "closed"
+        )
+        rebuilt.resolved_by = None
+        rebuilt.resolved_at = None
+        rebuilt.resolution_reason = None
         rebuilt.updated_at = now
         pending_in = None
 
@@ -4276,16 +4286,16 @@ def _resequence_employee_punches_after_stale_correction(
                 status="open", updated_at=now,
             )
             db.add(rebuilt)
-        threshold = max(1, int((db.query(models.AttendanceSettings).filter(
-            models.AttendanceSettings.company_id == employee.company_id
-        ).first() or models.AttendanceSettings()).max_open_session_hours or 20))
         rebuilt.status = (
             "stale_pending_review"
-            if now - pending_in.occurred_at >= timedelta(hours=threshold)
+            if now - pending_in.occurred_at >= timedelta(hours=stale_threshold_hours)
             else "open"
         )
         rebuilt.out_event_id = None
         rebuilt.ended_at = None
+        rebuilt.resolved_by = None
+        rebuilt.resolved_at = None
+        rebuilt.resolution_reason = None
         rebuilt.updated_at = now
 
     db.flush()
