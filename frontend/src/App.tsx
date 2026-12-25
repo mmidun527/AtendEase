@@ -3260,7 +3260,6 @@ function AdminSettingsPage({ onStartTour }: { onStartTour: () => void }) {
             </div>
             <div className="settings-help-actions">
               <button type="button" className="primary-btn" onClick={onStartTour}><CircleHelp size={15}/> Start guided tour</button>
-              <span>You can close or skip the tour at any time.</span>
             </div>
           </section>
         </>}
