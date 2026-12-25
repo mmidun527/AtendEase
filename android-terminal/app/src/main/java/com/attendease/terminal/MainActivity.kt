@@ -75,15 +75,25 @@ class MainActivity : ComponentActivity() {
         if (token.isNullOrBlank()) {
             showLogin()
         } else {
-            val savedCompanyId = authStore.companyId()
-            val savedCompanyName = authStore.companyName()
+            var savedCompanyId = authStore.companyId()
+            var savedCompanyName = authStore.companyName()
+            if (savedCompanyId <= 0) {
+                // Upgrade compatibility: older APK versions stored the company
+                // identity only inside the encrypted offline employee bundle.
+                val cachedBundle = try { offlineStore.read() } catch (_: Exception) { null }
+                if (cachedBundle != null) {
+                    savedCompanyId = cachedBundle.optInt("company_id", -1)
+                    savedCompanyName = cachedBundle.optString("company_name").takeIf { it.isNotBlank() }
+                    if (savedCompanyId > 0) authStore.save(token, savedCompanyId, savedCompanyName)
+                }
+            }
             if (savedCompanyId > 0) {
                 // Never block the attendance terminal on network availability.
                 // Local encrypted employee data and face models load immediately.
                 showTerminal(savedCompanyName, savedCompanyId)
                 validateSavedSessionInBackground(token)
             } else {
-                // Compatibility path for an older installation without saved company metadata.
+                // Compatibility path when no local company identity exists.
                 validateSavedSession(token)
             }
         }
