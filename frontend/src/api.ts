@@ -973,15 +973,27 @@ export const adminApi = {
     }[];
   }>('/api/admin/attendance/offline-punch-reviews'),
 
-  resolveOfflinePunchReview: (id:number,payload:{
+  resolveOfflinePunchReview: async (id:number,payload:{
     action:'close_previous_and_start_new'|'use_pending_as_previous_out';
     previous_out_at?:string;reason:string;
-  }) => request<{
-    message:string;receipt_id:number;action:string;captured_at:string;
-    previous_out_at:string;new_in_at:string|null;
-  }>(`/api/admin/attendance/offline-punch-reviews/${id}/resolve`,{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),
-  }),
+  }) => {
+    // A Render free instance may sleep while the admin dashboard is open.
+    // Wake it with a safe health check before sending this state-changing POST.
+    await waitForBackendReady()
+    try {
+      return await request<{
+        message:string;receipt_id:number;action:string;captured_at:string;
+        previous_out_at:string;new_in_at:string|null;
+      }>(`/api/admin/attendance/offline-punch-reviews/${id}/resolve`,{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),
+      })
+    } catch (error) {
+      if (error instanceof TypeError && /fetch/i.test(error.message)) {
+        throw new Error('The AtendEase server became unreachable while saving. Please check your connection and try again. Your review has not been confirmed.')
+      }
+      throw error
+    }
+  },
 
   resolvePendingPunch: (id:number,payload:{
     action:'close_previous_and_start_new'|'use_pending_as_previous_out';
