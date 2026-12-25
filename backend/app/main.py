@@ -3948,7 +3948,6 @@ def resolve_offline_punch_review(
         if previous_out >= captured_at:
             raise HTTPException(status_code=422, detail="The previous session's OUT must be earlier than the captured new-day punch.")
 
-        affected_dates.add(attendance_work_date(db, session.started_at))
         correction_out = models.PunchEvent(
             company_id=user.company_id, employee_id=employee.id, event_type="OUT",
             occurred_at=previous_out, source="admin_android_pending_out", confidence=None,
