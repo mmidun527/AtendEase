@@ -4378,6 +4378,9 @@ def resolve_stale_attendance_session(
         session.resolved_at = now
         session.resolution_reason = reason
         session.updated_at = now
+        # Make the target session's new OUT association visible to the
+        # resequencing query before it inspects sessions linked to later punches.
+        db.flush()
         affected_dates.add(attendance_work_date(db, corrected_at))
         resolution.update({"correction_out_event_id": correction_out.id,
                            "corrected_out_at": corrected_at.isoformat(sep=" ")})
