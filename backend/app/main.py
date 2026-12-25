@@ -13,7 +13,7 @@ import hashlib
 from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-from datetime import time, datetime, date, timedelta
+from datetime import time, datetime, date, timedelta, timezone
 from zoneinfo import ZoneInfo
 from math import ceil
 from contextlib import asynccontextmanager
@@ -103,6 +103,36 @@ def _prepare_vapid_private_key_for_pywebpush() -> str:
     return base64.urlsafe_b64encode(private_der).decode("ascii").rstrip("=")
 
 
+NOTIFICATION_HISTORY_LIMIT = 50
+
+
+def _notification_timestamp_utc(value: datetime | None):
+    """Serialize database UTC timestamps with an explicit UTC offset for browser clients."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    else:
+        value = value.astimezone(timezone.utc)
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def _prune_notification_history(db: Session, company_id: int, recipient_user_id: int) -> int:
+    """Keep only the newest notification events for one company administrator."""
+    stale_ids = db.query(models.NotificationEvent.id).filter(
+        models.NotificationEvent.company_id == company_id,
+        models.NotificationEvent.recipient_user_id == recipient_user_id,
+    ).order_by(
+        models.NotificationEvent.created_at.desc(),
+        models.NotificationEvent.id.desc(),
+    ).offset(NOTIFICATION_HISTORY_LIMIT).subquery()
+    return db.query(models.NotificationEvent).filter(
+        models.NotificationEvent.company_id == company_id,
+        models.NotificationEvent.recipient_user_id == recipient_user_id,
+        models.NotificationEvent.id.in_(stale_ids),
+    ).delete(synchronize_session=False)
+
+
 def _deliver_company_notification(company_id: int, event_type: str, title: str, body: str):
     """Persist and deliver one company notification to active Admin accounts with subscriptions."""
     with SessionLocal() as db:
@@ -130,6 +160,7 @@ def _deliver_company_notification(company_id: int, event_type: str, title: str, 
             )
             db.add(event)
             db.flush()
+            _prune_notification_history(db, company_id, admin_user.id)
             subscriptions = db.query(models.NotificationSubscription).filter(
                 models.NotificationSubscription.company_id == company_id,
                 models.NotificationSubscription.user_id == admin_user.id,
@@ -895,15 +926,17 @@ def get_notification_config(user=Depends(require_admin), db: Session = Depends(g
 
 @app.get("/api/admin/notifications/history")
 def get_notification_history(user=Depends(require_admin), db: Session = Depends(get_db)):
-    """Return the signed-in administrator's company-scoped notification history."""
-    query = db.query(models.NotificationEvent).filter(
+    """Return the newest 50 notifications for the signed-in administrator."""
+    deleted = _prune_notification_history(db, user.company_id, user.id)
+    if deleted:
+        db.commit()
+    notifications = db.query(models.NotificationEvent).filter(
         models.NotificationEvent.company_id == user.company_id,
         models.NotificationEvent.recipient_user_id == user.id,
-    )
-    notifications = query.order_by(
+    ).order_by(
         models.NotificationEvent.created_at.desc(),
         models.NotificationEvent.id.desc(),
-    ).all()
+    ).limit(NOTIFICATION_HISTORY_LIMIT).all()
     unread_count = sum(1 for item in notifications if item.read_at is None)
     return {
         "notifications": [{
@@ -911,8 +944,8 @@ def get_notification_history(user=Depends(require_admin), db: Session = Depends(
             "event_type": item.event_type,
             "title": item.title,
             "body": item.body,
-            "created_at": item.created_at,
-            "read_at": item.read_at,
+            "created_at": _notification_timestamp_utc(item.created_at),
+            "read_at": _notification_timestamp_utc(item.read_at),
         } for item in notifications],
         "total": len(notifications),
         "unread_count": unread_count,
@@ -933,7 +966,7 @@ def mark_notification_read(notification_id: int, user=Depends(require_admin), db
         notification.read_at = datetime.utcnow()
         db.commit()
         db.refresh(notification)
-    return {"id": notification.id, "read_at": notification.read_at}
+    return {"id": notification.id, "read_at": _notification_timestamp_utc(notification.read_at)}
 
 
 @app.post("/api/admin/notifications/read-all")
@@ -946,7 +979,7 @@ def mark_all_notifications_read(user=Depends(require_admin), db: Session = Depen
         models.NotificationEvent.read_at.is_(None),
     ).update({models.NotificationEvent.read_at: read_at}, synchronize_session=False)
     db.commit()
-    return {"updated": updated, "read_at": read_at}
+    return {"updated": updated, "read_at": _notification_timestamp_utc(read_at)}
 
 
 @app.post("/api/admin/notifications/subscriptions")
