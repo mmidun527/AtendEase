@@ -373,3 +373,67 @@ def test_monthly_excel_export_is_blocked_while_stale_session_overlaps_month():
     assert error.value.status_code == 409
     assert "Resolve them in Attendance Exceptions first" in error.value.detail
     db.close()
+
+
+
+def test_offline_sync_derives_sequence_from_server_and_accepts_older_queued_punches():
+    from uuid import uuid4
+    from zoneinfo import ZoneInfo
+    from app.schemas import OfflinePunchSyncPayload
+
+    db = make_db()
+    company, employee, _ = make_employee(db, code="OFFLINESEQ")
+    terminal_user = models.AdminUser(
+        company_id=company.id, username="terminal-sequence",
+        password_hash="not-used-in-test", role="terminal",
+        company_name=company.name,
+    )
+    db.add(terminal_user)
+    db.flush()
+    device = models.TerminalDevice(
+        company_id=company.id, user_id=terminal_user.id,
+        username=terminal_user.username, device_id="device-sequence-123456",
+        device_name="Test Android", is_active=True,
+    )
+    db.add(device)
+
+    now = now_ist_naive()
+    day1_in_at = now - timedelta(days=5)
+    old_in = add_event(db, employee, "IN", day1_in_at, "auto_face")
+    stale = models.AttendanceSession(
+        employee_id=employee.id, in_event_id=old_in.id,
+        started_at=day1_in_at, status="stale_pending_review",
+    )
+    db.add(stale)
+    db.commit()
+
+    first_at = day1_in_at + timedelta(days=1)
+    second_at = first_at + timedelta(hours=8)
+    payload = OfflinePunchSyncPayload(events=[
+        {
+            "event_id": str(uuid4()), "employee_id": employee.id,
+            "event_type": "IN", "captured_at": first_at.replace(tzinfo=ZoneInfo("Asia/Kolkata")),
+            "confidence": 0.95,
+        },
+        {
+            "event_id": str(uuid4()), "employee_id": employee.id,
+            "event_type": "OUT", "captured_at": second_at.replace(tzinfo=ZoneInfo("Asia/Kolkata")),
+            "confidence": 0.95,
+        },
+    ])
+
+    result = api_main.sync_terminal_offline_punches(
+        payload, db,
+        SimpleNamespace(id=terminal_user.id, company_id=company.id),
+    )
+
+    assert [row["event_type"] for row in result["results"]] == ["OUT", "IN"]
+    assert [row["device_event_type"] for row in result["results"]] == ["IN", "OUT"]
+    db.refresh(stale)
+    assert stale.status == "closed_pending_review"
+    accepted = db.query(models.PunchEvent).filter(
+        models.PunchEvent.employee_id == employee.id,
+        models.PunchEvent.id != old_in.id,
+    ).order_by(models.PunchEvent.occurred_at.asc(), models.PunchEvent.id.asc()).all()
+    assert [event.event_type for event in accepted] == ["OUT", "IN"]
+    db.close()
