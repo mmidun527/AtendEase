@@ -193,9 +193,9 @@ class MainActivity : ComponentActivity() {
         root.addView(status, matchWrap())
         cameraExecutor.execute {
             try {
-                val profile = TerminalApi.me(token)
+                val profile = TerminalApi.renewTerminalSession(token)
                 val companyId = profile.getInt("company_id")
-                authStore.save(token, companyId, profile.optString("company_name"))
+                authStore.save(profile.getString("access_token"), companyId, profile.optString("company_name"))
                 runOnUiThread { showTerminal(profile.optString("company_name"), companyId) }
             } catch (_: Exception) {
                 // Do not discard a saved terminal identity because the backend is
