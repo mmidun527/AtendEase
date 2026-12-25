@@ -49,7 +49,13 @@ def get_or_reconcile_session(
         elif last and last.event_type == "OUT" and last.occurred_at >= session.started_at:
             session.out_event_id = last.id
             session.ended_at = last.occurred_at
-            session.status = "closed"
+            # A stale session is closed for live punching, but remains in the
+            # review queue until an administrator confirms or corrects it.
+            session.status = (
+                "closed_pending_review"
+                if session.status == "stale_pending_review"
+                else "closed"
+            )
             session.updated_at = now
             session = None
         elif last and last.event_type == "IN" and last.id != session.in_event_id:
