@@ -126,7 +126,7 @@ def test_stale_scan_automatically_closes_previous_session(monkeypatch):
     assert result["event_type"] == "OUT"
     assert result["next_punch"] == "IN"
     assert out_event.event_type == "OUT"
-    assert closed.status == "closed"
+    assert closed.status == "closed_pending_review"
     assert closed.out_event_id == out_event.id
     assert db.query(models.PendingAttendancePunch).count() == 0
     db.close()
@@ -150,7 +150,7 @@ def test_following_physical_scan_starts_next_session_after_stale_out(monkeypatch
     assert first["event_type"] == "OUT"
     assert second["event_type"] == "IN"
     assert second["next_punch"] == "OUT"
-    assert db.get(models.AttendanceSession, stale_session.id).status == "closed"
+    assert db.get(models.AttendanceSession, stale_session.id).status == "closed_pending_review"
     new_session = db.query(models.AttendanceSession).filter_by(
         employee_id=employee.id, status="open"
     ).one()
@@ -175,7 +175,7 @@ def test_duplicate_scan_protection_remains_active_for_stale_session(monkeypatch)
 
     assert first["event_type"] == "OUT"
     assert error.value.status_code == 429
-    assert db.get(models.AttendanceSession, stale_session.id).status == "closed"
+    assert db.get(models.AttendanceSession, stale_session.id).status == "closed_pending_review"
     assert db.query(models.PendingAttendancePunch).count() == 0
     db.close()
 
@@ -250,3 +250,126 @@ def test_excel_daily_details_uses_signed_closed_extra_and_zero_open_extra():
     daily = wb["Daily Details"]
     assert [daily.cell(row, 15).value for row in range(5, 8)] == [-60, 60, 0]
     assert wb["Monthly Summary"].cell(5, 13).value == 60
+
+
+
+def test_admin_missing_out_reclassifies_all_later_punches_in_alternating_order():
+    db = make_db()
+    company, employee, _ = make_employee(db, code="RESEQ01")
+    day1_in_at = datetime(2026, 5, 4, 9, 0)
+    day1_in = add_event(db, employee, "IN", day1_in_at, "auto_face")
+    day2_morning_at = datetime(2026, 5, 5, 9, 0)
+    day2_morning = add_event(db, employee, "OUT", day2_morning_at, "android_offline_face")
+    day2_evening_at = datetime(2026, 5, 5, 18, 0)
+    day2_evening = add_event(db, employee, "IN", day2_evening_at, "android_offline_face")
+    day3_morning_at = datetime(2026, 5, 6, 9, 0)
+    day3_morning = add_event(db, employee, "OUT", day3_morning_at, "android_offline_face")
+    day3_evening_at = datetime(2026, 5, 6, 18, 0)
+    day3_evening = add_event(db, employee, "IN", day3_evening_at, "android_offline_face")
+
+    stale = models.AttendanceSession(
+        employee_id=employee.id, in_event_id=day1_in.id,
+        started_at=day1_in_at, ended_at=day2_morning_at,
+        out_event_id=day2_morning.id, status="closed_pending_review",
+    )
+    day2_session = models.AttendanceSession(
+        employee_id=employee.id, in_event_id=day2_evening.id,
+        started_at=day2_evening_at, ended_at=day3_morning_at,
+        out_event_id=day3_morning.id, status="closed",
+    )
+    day3_session = models.AttendanceSession(
+        employee_id=employee.id, in_event_id=day3_evening.id,
+        started_at=day3_evening_at, status="open",
+    )
+    db.add_all([stale, day2_session, day3_session])
+    db.commit()
+
+    result = api_main.resolve_stale_attendance_session(
+        stale.id,
+        api_main.SessionResolutionPayload(
+            action="record_out",
+            occurred_at=datetime(2026, 5, 4, 18, 0),
+            reason="Employee forgot to punch out",
+        ),
+        db,
+        SimpleNamespace(username="admin16", company_id=company.id),
+    )
+
+    ordered = db.query(models.PunchEvent).filter(
+        models.PunchEvent.employee_id == employee.id,
+        models.PunchEvent.is_voided.is_(False),
+    ).order_by(models.PunchEvent.occurred_at.asc(), models.PunchEvent.id.asc()).all()
+    assert [event.event_type for event in ordered] == ["IN", "OUT", "IN", "OUT", "IN", "OUT"]
+    assert result["reclassified_event_count"] == 4
+    db.refresh(stale)
+    assert stale.status == "resolved"
+    assert stale.ended_at == datetime(2026, 5, 4, 18, 0)
+    assert db.query(models.AttendanceSession).filter(
+        models.AttendanceSession.employee_id == employee.id,
+        models.AttendanceSession.status == "open",
+    ).count() == 0
+    for selected_day in (date(2026, 5, 4), date(2026, 5, 5), date(2026, 5, 6)):
+        summary = employee_day_summary(db, employee, selected_day)
+        assert summary["total_minutes"] == 540
+        assert summary["status"] == "completed"
+    db.close()
+
+
+def test_accept_existing_stale_sequence_does_not_change_any_punch_or_calculation():
+    db = make_db()
+    company, employee, _ = make_employee(db, code="ACCEPT01")
+    start = datetime(2026, 5, 4, 9, 0)
+    in_event = add_event(db, employee, "IN", start, "auto_face")
+    out_event = add_event(db, employee, "OUT", datetime(2026, 5, 5, 9, 0), "android_offline_face")
+    stale = models.AttendanceSession(
+        employee_id=employee.id, in_event_id=in_event.id,
+        started_at=start, ended_at=out_event.occurred_at,
+        out_event_id=out_event.id, status="closed_pending_review",
+    )
+    db.add(stale)
+    db.commit()
+    before = [(x.id, x.event_type, x.occurred_at) for x in db.query(models.PunchEvent).filter(
+        models.PunchEvent.employee_id == employee.id
+    ).order_by(models.PunchEvent.occurred_at.asc(), models.PunchEvent.id.asc()).all()]
+    before_summary = employee_day_summary(db, employee, date(2026, 5, 4))
+
+    api_main.resolve_stale_attendance_session(
+        stale.id,
+        api_main.SessionResolutionPayload(
+            action="accept_existing", reason="Existing sequence is correct",
+        ),
+        db,
+        SimpleNamespace(username="admin16", company_id=company.id),
+    )
+
+    after = [(x.id, x.event_type, x.occurred_at) for x in db.query(models.PunchEvent).filter(
+        models.PunchEvent.employee_id == employee.id
+    ).order_by(models.PunchEvent.occurred_at.asc(), models.PunchEvent.id.asc()).all()]
+    after_summary = employee_day_summary(db, employee, date(2026, 5, 4))
+    db.refresh(stale)
+    assert stale.status == "resolved"
+    assert after == before
+    assert after_summary["total_minutes"] == before_summary["total_minutes"]
+    assert after_summary["last_out"] == before_summary["last_out"]
+    db.close()
+
+
+def test_monthly_excel_export_is_blocked_while_stale_session_overlaps_month():
+    db = make_db()
+    company, employee, _ = make_employee(db, code="EXPORT01")
+    start = datetime(2026, 5, 4, 9, 0)
+    in_event = add_event(db, employee, "IN", start, "auto_face")
+    db.add(models.AttendanceSession(
+        employee_id=employee.id, in_event_id=in_event.id,
+        started_at=start, status="stale_pending_review",
+    ))
+    db.commit()
+
+    with pytest.raises(HTTPException) as error:
+        api_main.export_monthly_attendance_report(
+            2026, 5, db,
+            SimpleNamespace(company_id=company.id),
+        )
+    assert error.value.status_code == 409
+    assert "Resolve them in Attendance Exceptions first" in error.value.detail
+    db.close()
