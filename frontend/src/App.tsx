@@ -3258,14 +3258,8 @@ function AdminSettingsPage({ onStartTour }: { onStartTour: () => void }) {
               <span className="settings-help-icon"><CircleHelp size={23}/></span>
               <div><span className="settings-kicker">ATENDEASE QUICK GUIDE</span><h3>Get comfortable with your workspace</h3><p>Take a short guided tour of the dashboard, employee management, attendance, reports and company settings.</p></div>
             </div>
-            <div className="settings-help-details">
-              <div><CheckCircle2 size={15}/><span>Seven short screens with clear explanations</span></div>
-              <div><CheckCircle2 size={15}/><span>Move forward or back at your own pace</span></div>
-              <div><CheckCircle2 size={15}/><span>Safe to replay — it won't change your company data</span></div>
-            </div>
             <div className="settings-help-actions">
               <button type="button" className="primary-btn" onClick={onStartTour}><CircleHelp size={15}/> Start guided tour</button>
-              <span>You can close or skip the tour at any time.</span>
             </div>
           </section>
         </>}
