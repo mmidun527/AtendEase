@@ -65,6 +65,7 @@ function MonthlyReportsPage() {
   const [tab, setTab] = useState<'overview' | 'departments' | 'employees' | 'daily' | 'punches'>('overview')
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [exportWarningCount, setExportWarningCount] = useState<number | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [departmentFilter, setDepartmentFilter] = useState('all')
@@ -140,13 +141,29 @@ function MonthlyReportsPage() {
     return () => { active = false }
   }, [])
 
-  async function download() {
-    if (!report) return
-    setExporting(true)
+  async function download(confirmedWithStaleSessions = false) {
+    if (!report || exporting) return
     setError('')
     setNotice('')
+    if (!confirmedWithStaleSessions) {
+      try {
+        const warning = await reportsApi.staleSessionsForExport(year, monthNumber, departmentId, employeeId)
+        if (warning.has_stale_sessions) {
+          setExportWarningCount(warning.stale_session_count)
+          return
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Could not check unresolved attendance sessions')
+        return
+      }
+    }
+
+    setExporting(true)
+    setExportWarningCount(null)
     try {
-      const blob = await reportsApi.exportMonthly(year, monthNumber, departmentId, employeeId)
+      const blob = await reportsApi.exportMonthly(
+        year, monthNumber, departmentId, employeeId, confirmedWithStaleSessions,
+      )
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url
@@ -559,6 +576,20 @@ function MonthlyReportsPage() {
       </div>}
       <p className="attendance-disclaimer">Reports use the canonical employee-day calculation and company calendar. Attendance figures are shown through the completed reporting date; scheduled future days are not counted as absences.</p>
     </>}
+    {exportWarningCount !== null && <Modal
+      title="Unreviewed attendance sessions found"
+      subtitle={`This report includes ${exportWarningCount} stale attendance session${exportWarningCount === 1 ? '' : 's'}.`}
+      onClose={() => setExportWarningCount(null)}
+    >
+      <div className="dialog-form">
+        <div className="notice warning-notice"><AlertCircle size={17}/><span>Some attendance records have sessions that have not been reviewed. The Excel file may show incorrect working hours, overtime or attendance totals for affected dates.</span></div>
+        <p className="dialog-help-text">You can review these sessions in Attendance Exceptions before exporting. If you continue now, the workbook will download with the current calculations. This will not change or resolve any attendance records.</p>
+        <div className="form-actions">
+          <button type="button" className="secondary-btn" onClick={() => setExportWarningCount(null)} disabled={exporting}>Cancel</button>
+          <button type="button" className="primary-btn" onClick={() => void download(true)} disabled={exporting}>{exporting ? 'Preparing…' : 'Continue Download'}</button>
+        </div>
+      </div>
+    </Modal>}
   </section>
 }
 
@@ -2514,12 +2545,12 @@ function SessionReviewPage() {
         {(reviewFilter==='all'||reviewFilter==='pending')&&visiblePending.map(row=><article className="session-review-item" key={'browser-'+row.id}>
           <div className="review-item-main"><div className="review-item-identity"><span className="review-avatar"><UserRound size={18}/></span><div><strong>{row.full_name}</strong><small>{row.employee_code} · Browser scan</small></div></div><span className="review-state pending">Pending approval</span></div>
           <div className="review-item-details"><div><small>Original IN</small><strong>{formatAtendeaseDateTime(row.session_started_at)}</strong></div><div><small>Scan captured</small><strong>{formatAtendeaseDateTime(row.captured_at)}</strong><small>Recognition {(row.confidence*100).toFixed(1)}%</small></div><div><small>Session age</small><strong>{row.session_age_hours.toFixed(1)} hours</strong></div></div>
-          <div className="review-item-actions"><button className="primary-btn" onClick={()=>openPending(row,'close_previous_and_start_new')}>Enter missed OUT + start new day</button><button className="secondary-btn" onClick={()=>openPending(row,'use_pending_as_previous_out')}>Use captured time as previous OUT</button></div>
+          <div className="review-item-actions"><button className="primary-btn" title="Enter when the employee actually left. The captured scan will be saved as the next IN." aria-label="Enter the missing OUT time, then save the captured scan as the next IN" onClick={()=>openPending(row,'close_previous_and_start_new')}>Enter missing OUT time</button><button className="secondary-btn" title="Use this scan's saved time to close the previous session. No new IN will be created." aria-label="Use this captured scan as the previous session's OUT" onClick={()=>openPending(row,'use_pending_as_previous_out')}>Use scan as OUT</button></div>
         </article>)}
         {(reviewFilter==='all'||reviewFilter==='pending')&&visibleOffline.map(row=><article className="session-review-item" key={'android-'+row.id}>
           <div className="review-item-main"><div className="review-item-identity"><span className="review-avatar android"><ScanFace size={18}/></span><div><strong>{row.full_name}</strong><small>{row.employee_code} · Android terminal</small></div></div><span className="review-state pending">Pending approval</span></div>
           <div className="review-item-details"><div><small>Original IN</small><strong>{row.session_started_at?formatAtendeaseDateTime(row.session_started_at):'Unavailable'}</strong></div><div><small>Captured {row.event_type}</small><strong>{row.captured_at?formatAtendeaseDateTime(row.captured_at):'Timestamp unavailable'}</strong><small>Recognition {(row.confidence*100).toFixed(1)}%{row.additional_pending_count>0?' · '+row.additional_pending_count+' later scan(s) queued':''}</small></div><div><small>Session age</small><strong>{row.session_age_hours!==null?row.session_age_hours.toFixed(1)+' hours':'Unavailable'}</strong></div></div>
-          <div className="review-item-actions"><button className="primary-btn" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'close_previous_and_start_new'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Enter missed OUT + start new day</button><button className="secondary-btn" disabled={!row.captured_at||!row.session_started_at||row.event_type!=='OUT'} title={row.event_type!=='OUT'?'Only a captured Android OUT scan can be used as the previous session OUT.':''} onClick={()=>{setOfflineDialog({row,action:'use_pending_as_previous_out'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Use captured time as previous OUT</button></div>
+          <div className="review-item-actions"><button className="primary-btn" title="Enter when the employee actually left. The captured scan will be saved as the next IN." aria-label="Enter the missing OUT time, then save the captured scan as the next IN" disabled={!row.captured_at||!row.session_started_at} onClick={()=>{setOfflineDialog({row,action:'close_previous_and_start_new'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Enter missing OUT time</button><button className="secondary-btn" disabled={!row.captured_at||!row.session_started_at||row.event_type!=='OUT'} title={row.event_type!=='OUT'?'This option is available only when the Android scan is an OUT punch.':'Use this scan\'s saved time to close the previous session. No new IN will be created.'} aria-label="Use this captured scan as the previous session's OUT" onClick={()=>{setOfflineDialog({row,action:'use_pending_as_previous_out'});setOfflineReason('');setOfflinePreviousOutAt('');setOfflineError('')}}>Use scan as OUT</button></div>
         </article>)}
         {(reviewFilter==='all'||reviewFilter==='stale')&&visibleStale.map(row=><article className="session-review-item" key={'stale-'+row.id}>
           <div className="review-item-main"><div className="review-item-identity"><span className="review-avatar stale"><Clock3 size={18}/></span><div><strong>{row.full_name}</strong><small>{row.employee_code} · Attendance session awaiting review</small></div></div><span className="review-state stale">Stale · Review required</span></div>
@@ -2533,7 +2564,7 @@ function SessionReviewPage() {
     <p className="attendance-disclaimer">Every decision requires an administrator reason and is recorded in the company audit trail. Physical scan timestamps remain preserved.</p>
 
     {offlineDialog&&<Modal
-      title={offlineDialog.action==='close_previous_and_start_new'?'Close previous session and start new day':'Use captured scan as previous OUT'}
+      title={offlineDialog.action==='close_previous_and_start_new'?'Enter missing OUT time':'Use scan as OUT'}
       subtitle={offlineDialog.row.full_name+' · '+offlineDialog.row.employee_code}
       onClose={()=>!saving&&setOfflineDialog(null)}
     >
@@ -2549,7 +2580,7 @@ function SessionReviewPage() {
     </Modal>}
 
     {pendingDialog&&<Modal
-      title={pendingDialog.action==='close_previous_and_start_new'?'Close previous session and start new day':'Use captured scan as previous OUT'}
+      title={pendingDialog.action==='close_previous_and_start_new'?'Enter missing OUT time':'Use scan as OUT'}
       subtitle={`${pendingDialog.row.full_name} · ${pendingDialog.row.employee_code}`}
       onClose={()=>!saving&&setPendingDialog(null)}
     >
