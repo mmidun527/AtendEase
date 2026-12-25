@@ -994,8 +994,8 @@ export const adminApi = {
     }[];
   }>('/api/admin/attendance/sessions/review'),
 
-  resolveStaleSession: (id:number,payload:{action:'record_out'|'void_in';occurred_at?:string;reason:string}) =>
-    request<{message:string;session_id:number;status:string}>(`/api/admin/attendance/sessions/${id}/resolve`, {
+  resolveStaleSession: (id:number,payload:{action:'record_out'|'accept_existing'|'void_in';occurred_at?:string;reason:string}) =>
+    request<{message:string;session_id:number;status:string;reclassified_event_count:number}>(`/api/admin/attendance/sessions/${id}/resolve`, {
       method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
     }),
 
