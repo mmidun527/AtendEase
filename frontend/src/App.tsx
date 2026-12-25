@@ -359,7 +359,7 @@ function MonthlyReportsPage() {
       </div>
       <div className="report-controls">
         <input className="date-input" type="month" value={month} onChange={event => setMonth(event.target.value)} aria-label="Reporting month" />
-        <button className="primary-btn" onClick={download} disabled={!report || loading || exporting}>
+        <button className="primary-btn" onClick={() => void download()} disabled={!report || loading || exporting}>
           <FileSpreadsheet size={15} /> {exporting ? 'Preparing…' : 'Export Excel'}
         </button>
       </div>
