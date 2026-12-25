@@ -3311,10 +3311,13 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
             )
             db.add(android_device)
 
-    # Terminal devices are shared attendance kiosks and intentionally remember
-    # their login across shifts. Keep administrator sessions short-lived, but
-    # give terminal sessions a separate configurable lifetime (30 days by default).
-    if payload.client_type == "android_terminal" or user.role == "terminal":
+    # Shared Android attendance terminals are long-lived registered devices.
+    # Their server-side session remains valid for ten years unless explicitly
+    # revoked by an administrator, account-security action, or device revocation.
+    # This avoids periodic refresh traffic and does not affect web-admin sessions.
+    if payload.client_type == "android_terminal":
+        ttl_hours = 87600
+    elif user.role == "terminal":
         ttl_hours = max(1, int(os.getenv("ATTENDEASE_TERMINAL_TOKEN_TTL_HOURS", "720")))
     else:
         ttl_hours = max(1, int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")))
@@ -3344,11 +3347,10 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
             _deliver_company_notification, int(user.company_id), "account_security",
             "Important account activity", f"Administrator account {user.username} signed in."
         )
-    # Terminal JWTs are deliberately longer-lived than their server-side
-    # UserSession. The database expiry is the renewable 30-day access window;
-    # this lets an Admin extend it without touching the remote terminal device.
-    # Revocation remains immediate because every request checks UserSession.
-    jwt_ttl_hours = 8760 if (payload.client_type == "android_terminal" or user.role == "terminal") else ttl_hours
+    # Terminal access is long-lived to avoid routine sign-ins. It remains
+    # immediately revocable because every request checks the server-side session
+    # and active TerminalDevice record.
+    jwt_ttl_hours = 87600 if payload.client_type == "android_terminal" else (8760 if user.role == "terminal" else ttl_hours)
     token = issue_token(
         user.username, user.role, user.company_id, session_id, user.token_version,
         ttl_hours=jwt_ttl_hours,
@@ -3490,6 +3492,46 @@ def admin_me(user=Depends(get_current_session_user), db: Session = Depends(get_d
     return {"username": user.username, "role": user.role, "company_id": user.company_id,
             "company_name": company.name if company else user.company_name,
             "force_password_reset": bool(user.force_password_reset)}
+
+
+@app.post("/api/auth/terminal/renew")
+def renew_terminal_session(user=Depends(get_current_terminal), db: Session = Depends(get_db)):
+    """Silently extend a registered terminal session when it reconnects online."""
+    session_id = db.info.pop("current_session_id", None)
+    if not session_id:
+        raise HTTPException(status_code=401, detail="Terminal session cannot be renewed. Sign in again.")
+    session = db.query(models.UserSession).filter(
+        models.UserSession.session_id == session_id,
+        models.UserSession.user_id == user.id,
+        models.UserSession.company_id == user.company_id,
+        models.UserSession.revoked_at.is_(None),
+    ).first()
+    device = db.query(models.TerminalDevice).filter(
+        models.TerminalDevice.user_id == user.id,
+        models.TerminalDevice.company_id == user.company_id,
+        models.TerminalDevice.is_active.is_(True),
+    ).first()
+    if session is None or device is None:
+        raise HTTPException(status_code=401, detail="This terminal is no longer registered. Sign in again.")
+    company = db.get(models.Company, user.company_id)
+    if company is None or not company.is_active:
+        raise HTTPException(status_code=403, detail="Company workspace is unavailable.")
+    if company.subscription_expires_at and company.subscription_expires_at <= datetime.utcnow():
+        raise HTTPException(status_code=403, detail="This company subscription has expired.")
+    now = datetime.utcnow()
+    ttl_hours = 87600
+    session.expires_at = now + timedelta(hours=ttl_hours)
+    session.last_activity_at = now
+    device.last_seen_at = now
+    token = issue_token(
+        user.username, user.role, user.company_id, session.session_id, user.token_version,
+        ttl_hours=ttl_hours, client_type="android_terminal", device_id=device.device_id,
+    )
+    db.commit()
+    return {"access_token": token, "token_type": "bearer", "expires_in": ttl_hours * 3600,
+            "username": user.username, "company_id": user.company_id,
+            "company_name": company.name}
+
 
 
 def _audit(db: Session, actor: str, action: str, entity_type: str,
