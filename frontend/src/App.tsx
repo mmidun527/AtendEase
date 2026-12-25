@@ -4,7 +4,7 @@ import {
   Activity, Users, Clock3, CalendarDays, FileSpreadsheet, Settings,
   ScanFace, ShieldCheck, Wifi, WifiOff, Building2, Plus, Search, Pencil, RotateCcw, History, ArrowRightLeft,
   Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle, Menu,
-  Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft, Bell, BellOff
+  Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft, Bell, BellOff, CircleHelp
 } from 'lucide-react'
 import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, type Employee, type EmployeeStatistics, type EmployeeDepartmentHistory, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, notificationsApi, type NotificationConfig, type AttendanceSettings, type CompanyProfile, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
 import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
@@ -36,6 +36,23 @@ const navGroups = [
     { label: 'Settings' as Page, icon: Settings },
     { label: 'Notifications' as Page, icon: Bell },
   ]},
+]
+
+type OnboardingStep = {
+  eyebrow: string
+  title: string
+  description: string
+  page: Page
+}
+
+const ONBOARDING_STEPS: OnboardingStep[] = [
+  { eyebrow: 'WELCOME', title: 'Welcome to AtendEase', description: 'Your company workspace brings employee records, attendance, reports and settings together. This quick tour will show you where to find the essentials.', page: 'Overview' },
+  { eyebrow: 'STEP 1 OF 5 · OVERVIEW', title: 'Your attendance at a glance', description: 'The Overview dashboard summarizes today’s attendance, employee status and key activity. Use it as your starting point each day.', page: 'Overview' },
+  { eyebrow: 'STEP 2 OF 5 · PEOPLE', title: 'Manage your employees', description: 'Add employees, organize departments, update employee details and complete face enrollment in Employees, and organize teams in Departments.', page: 'Employees' },
+  { eyebrow: 'STEP 3 OF 5 · ATTENDANCE', title: 'Review attendance activity', description: 'Use Attendance to inspect daily punches and records. Session review helps you investigate attendance sessions that need administrator attention.', page: 'Attendance' },
+  { eyebrow: 'STEP 4 OF 5 · REPORTING', title: 'Understand your attendance reports', description: 'Monthly reports help you review working hours, overtime and employee or department summaries. You can export the report to Excel.', page: 'Monthly reports' },
+  { eyebrow: 'STEP 5 OF 5 · ADMINISTRATION', title: 'Configure your workspace', description: 'Settings is where you maintain your company profile, attendance and shift rules, working calendar, administrator accounts and terminal access.', page: 'Settings' },
+  { eyebrow: 'ALL SET', title: 'You’re ready to get started', description: 'That’s the tour! You can revisit it at any time using Help & Tour in the sidebar. Your existing attendance setup and company data are unchanged.', page: 'Settings' },
 ]
 
 type AppDialogRequest =
@@ -4071,6 +4088,9 @@ function App() {
   const [confirmEmployee,setConfirmEmployee]=useState<Employee|null>(null)
   const [loading, setLoading] = useState(false)
   const [dataRefreshVersion, setDataRefreshVersion] = useState(0)
+  const [showOnboardingTour, setShowOnboardingTour] = useState(false)
+  const [onboardingStep, setOnboardingStep] = useState(0)
+  const onboardingStorageKey = `attendease_onboarding_v1_${sessionStorage.getItem('attendease_company_id') || 'company'}_${sessionStorage.getItem('attendease_admin_username') || 'admin'}`
 
   async function refresh() {
     try {
@@ -4099,6 +4119,25 @@ function App() {
   }
 
   useEffect(() => { if(sessionToken && role === 'admin') refresh() }, [employeeDepartmentFilter, employeeStatusFilter, employeeFaceFilter, search, sessionToken, role])
+
+  useEffect(() => {
+    if (!sessionToken || role !== 'admin') return
+    if (localStorage.getItem(onboardingStorageKey) !== 'done') {
+      setOnboardingStep(0)
+      setShowOnboardingTour(true)
+    }
+  }, [sessionToken, role, onboardingStorageKey])
+
+  function closeOnboardingTour() {
+    localStorage.setItem(onboardingStorageKey, 'done')
+    setShowOnboardingTour(false)
+  }
+
+  function moveOnboardingTour(direction: -1 | 1) {
+    const nextIndex = Math.min(ONBOARDING_STEPS.length - 1, Math.max(0, onboardingStep + direction))
+    setOnboardingStep(nextIndex)
+    setPage(ONBOARDING_STEPS[nextIndex].page)
+  }
 
   useEffect(() => {
     if (!selectedEmployee) { setEmployeeProfile(null); return }
@@ -4208,6 +4247,7 @@ function App() {
         })}
       </div>)}</nav>
       <div className="sidebar-bottom">
+        {role === 'admin' && <button className="sidebar-help-tour" type="button" onClick={() => { setOnboardingStep(0); setPage('Overview'); setShowOnboardingTour(true); setMobileSidebarOpen(false) }}><CircleHelp size={16}/> Help & Tour</button>}
         <button className="logout-btn" onClick={()=>{sessionStorage.clear();setSessionToken("")}}>Sign out</button>
         <div className="sidebar-security">
           <ShieldCheck size={17} aria-hidden="true"/>
@@ -4344,6 +4384,33 @@ function App() {
 
       <footer>AtendEase · Employee Attendance Management</footer>
     </main>
+
+    {showOnboardingTour && role === 'admin' && <div className="onboarding-tour-backdrop" role="presentation">
+      <section className="onboarding-tour-dialog" role="dialog" aria-modal="true" aria-labelledby="onboarding-tour-title" aria-describedby="onboarding-tour-description">
+        <div className="onboarding-tour-topline">
+          <span className="onboarding-tour-brand"><span className="onboarding-tour-mark">A</span> AtendEase guide</span>
+          <button type="button" className="onboarding-tour-skip" onClick={closeOnboardingTour}>Skip tour <X size={14}/></button>
+        </div>
+        <div className="onboarding-tour-progress" aria-label={`Step ${onboardingStep + 1} of ${ONBOARDING_STEPS.length}`}>
+          {ONBOARDING_STEPS.map((step,index)=><span key={step.eyebrow} className={index<=onboardingStep?'complete':''}/>)}
+        </div>
+        <div className="onboarding-tour-content">
+          <span className="onboarding-tour-eyebrow">{ONBOARDING_STEPS[onboardingStep].eyebrow}</span>
+          <h2 id="onboarding-tour-title">{ONBOARDING_STEPS[onboardingStep].title}</h2>
+          <p id="onboarding-tour-description">{ONBOARDING_STEPS[onboardingStep].description}</p>
+          <div className="onboarding-tour-location"><span className="onboarding-tour-location-dot"/>{onboardingStep===0||onboardingStep===ONBOARDING_STEPS.length-1?'Company workspace':ONBOARDING_STEPS[onboardingStep].page}</div>
+        </div>
+        <div className="onboarding-tour-footer">
+          <span className="onboarding-tour-step-count">{onboardingStep===0?'Introduction':onboardingStep===ONBOARDING_STEPS.length-1?'Complete':`Step ${onboardingStep} of 5`}</span>
+          <div className="onboarding-tour-actions">
+            {onboardingStep>0 && <button type="button" className="secondary-btn" onClick={()=>moveOnboardingTour(-1)}>Previous</button>}
+            {onboardingStep<ONBOARDING_STEPS.length-1
+              ? <button type="button" className="primary-btn" onClick={()=>moveOnboardingTour(1)}>Next <ArrowLeft size={15} className="onboarding-tour-next-icon"/></button>
+              : <button type="button" className="primary-btn" onClick={closeOnboardingTour}>Finish tour <CheckCircle2 size={15}/></button>}
+          </div>
+        </div>
+      </section>
+    </div>}
 
         {employeeImportModal && <EmployeeImportModal onClose={()=>setEmployeeImportModal(false)} onComplete={async()=>{await refresh();setNotice('Employee import completed.')}}/>}
     {employeeModal && <EmployeeModal departments={departments} employees={allEmployees} loading={loading} onClose={() => setEmployeeModal(false)} onSave={saveEmployee}/>} 
