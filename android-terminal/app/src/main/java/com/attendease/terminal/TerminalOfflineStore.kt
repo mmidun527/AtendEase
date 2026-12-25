@@ -22,8 +22,28 @@ class TerminalOfflineStore(context: Context) {
         val previous = read()
         val merged = JSONObject(bundle.toString())
         if (previous != null && previous.optInt("company_id") == bundle.optInt("company_id")) {
+            // Keep the durable outbox, but let newer server state replace stale local
+            // IN/OUT predictions. Preserve local state only when it is newer than the
+            // server snapshot (for example, a punch still waiting to sync or review).
             merged.put("pending_punches", previous.optJSONArray("pending_punches") ?: JSONArray())
-            merged.put("local_attendance_state", previous.optJSONObject("local_attendance_state") ?: JSONObject())
+            val previousLocal = previous.optJSONObject("local_attendance_state") ?: JSONObject()
+            val serverState = merged.optJSONObject("attendance_state") ?: JSONObject()
+            val reconciledLocal = JSONObject()
+            val keys = previousLocal.keys()
+            while (keys.hasNext()) {
+                val employeeId = keys.next()
+                val local = previousLocal.optJSONObject(employeeId) ?: continue
+                val localAt = local.optString("last_event_at")
+                val serverAt = serverState.optJSONObject(employeeId)?.optString("last_event_at").orEmpty()
+                val localMillis = parseStateTimestamp(localAt)
+                val serverMillis = parseStateTimestamp(serverAt)
+                if (localMillis == 0L || (serverMillis == 0L && localAt.isNotBlank()) ||
+                    (localMillis > serverMillis && localAt.isNotBlank())) {
+                    reconciledLocal.put(employeeId, JSONObject(local.toString()))
+                }
+            }
+            merged.put("local_attendance_state", reconciledLocal)
+            previous.optJSONObject("latest_punch")?.let { merged.put("latest_punch", JSONObject(it.toString())) }
         } else {
             merged.put("pending_punches", JSONArray())
             merged.put("local_attendance_state", JSONObject())
@@ -110,6 +130,15 @@ class TerminalOfflineStore(context: Context) {
 
     @Synchronized fun pendingPunchCount(): Int = read()?.optJSONArray("pending_punches")?.length() ?: 0
     @Synchronized fun clear() { file.delete() }
+
+    private fun parseStateTimestamp(value: String): Long = try {
+        java.time.OffsetDateTime.parse(value).toInstant().toEpochMilli()
+    } catch (_: Exception) {
+        try {
+            java.time.LocalDateTime.parse(value.replace(" ", "T"))
+                .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        } catch (_: Exception) { 0L }
+    }
 
     private fun writeEncrypted(bundle: JSONObject) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
