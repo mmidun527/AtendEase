@@ -4150,6 +4150,8 @@ def list_stale_attendance_sessions(db: Session = Depends(get_db), user=Depends(r
     rows = db.query(models.AttendanceSession, models.Employee).join(
         models.Employee, models.Employee.id == models.AttendanceSession.employee_id
     ).filter(
+        models.Employee.company_id == user.company_id,
+        models.AttendanceSession.company_id == user.company_id,
         models.AttendanceSession.status.in_(["stale_pending_review", "closed_pending_review"])
     ).order_by(
         models.AttendanceSession.started_at.asc()
