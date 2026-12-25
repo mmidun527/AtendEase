@@ -354,7 +354,7 @@ def test_accept_existing_stale_sequence_does_not_change_any_punch_or_calculation
     db.close()
 
 
-def test_monthly_excel_export_is_blocked_while_stale_session_overlaps_month():
+def test_monthly_excel_export_warns_about_stale_sessions_but_allows_confirmed_download():
     db = make_db()
     company, employee, _ = make_employee(db, code="EXPORT01")
     start = datetime(2026, 5, 4, 9, 0)
@@ -364,14 +364,20 @@ def test_monthly_excel_export_is_blocked_while_stale_session_overlaps_month():
         started_at=start, status="stale_pending_review",
     ))
     db.commit()
+    admin = SimpleNamespace(company_id=company.id)
+
+    warning = api_main.monthly_export_stale_warning(2026, 5, db, admin)
+    assert warning == {"stale_session_count": 1, "has_stale_sessions": True}
 
     with pytest.raises(HTTPException) as error:
-        api_main.export_monthly_attendance_report(
-            2026, 5, db,
-            SimpleNamespace(company_id=company.id),
-        )
+        api_main.export_monthly_attendance_report(2026, 5, db, admin)
     assert error.value.status_code == 409
-    assert "Resolve them in Attendance Exceptions first" in error.value.detail
+    assert "explicitly confirm the export" in error.value.detail
+
+    response = api_main.export_monthly_attendance_report(
+        2026, 5, db, admin, allow_stale=True,
+    )
+    assert response.media_type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     db.close()
 
 

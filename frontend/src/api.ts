@@ -821,10 +821,17 @@ export const reportsApi = {
       `/api/reports/monthly?${monthlyReportParams(year, month, departmentId, employeeId).toString()}`
     ),
 
-  exportMonthly: async (year: number, month: number, departmentId?: number, employeeId?: number) => {
+  staleSessionsForExport: (year: number, month: number, departmentId?: number, employeeId?: number) =>
+    request<{stale_session_count:number;has_stale_sessions:boolean}>(
+      `/api/reports/monthly/export-warning?${monthlyReportParams(year, month, departmentId, employeeId).toString()}`
+    ),
+
+  exportMonthly: async (year: number, month: number, departmentId?: number, employeeId?: number, allowStale = false) => {
     const token = sessionStorage.getItem('attendease_admin_token') || ''
+    const params = monthlyReportParams(year, month, departmentId, employeeId)
+    if (allowStale) params.set('allow_stale', 'true')
     const response = await fetch(
-      apiUrl(`/api/reports/monthly/export?${monthlyReportParams(year, month, departmentId, employeeId).toString()}`),
+      apiUrl(`/api/reports/monthly/export?${params.toString()}`),
       { headers: { Authorization: `Bearer ${token}` } },
     )
     if (!response.ok) {
