@@ -3311,10 +3311,13 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
             )
             db.add(android_device)
 
-    # Terminal devices are shared attendance kiosks and intentionally remember
-    # their login across shifts. Keep administrator sessions short-lived, but
-    # give terminal sessions a separate configurable lifetime (30 days by default).
-    if payload.client_type == "android_terminal" or user.role == "terminal":
+    # Shared Android attendance terminals are long-lived registered devices.
+    # Their server-side session remains valid for ten years unless explicitly
+    # revoked by an administrator, account-security action, or device revocation.
+    # This avoids periodic refresh traffic and does not affect web-admin sessions.
+    if payload.client_type == "android_terminal":
+        ttl_hours = 87600
+    elif user.role == "terminal":
         ttl_hours = max(1, int(os.getenv("ATTENDEASE_TERMINAL_TOKEN_TTL_HOURS", "720")))
     else:
         ttl_hours = max(1, int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")))
@@ -3344,11 +3347,10 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
             _deliver_company_notification, int(user.company_id), "account_security",
             "Important account activity", f"Administrator account {user.username} signed in."
         )
-    # Terminal JWTs are deliberately longer-lived than their server-side
-    # UserSession. The database expiry is the renewable 30-day access window;
-    # this lets an Admin extend it without touching the remote terminal device.
-    # Revocation remains immediate because every request checks UserSession.
-    jwt_ttl_hours = 8760 if (payload.client_type == "android_terminal" or user.role == "terminal") else ttl_hours
+    # Terminal access is long-lived to avoid routine sign-ins. It remains
+    # immediately revocable because every request checks the server-side session
+    # and active TerminalDevice record.
+    jwt_ttl_hours = 87600 if payload.client_type == "android_terminal" else (8760 if user.role == "terminal" else ttl_hours)
     token = issue_token(
         user.username, user.role, user.company_id, session_id, user.token_version,
         ttl_hours=jwt_ttl_hours,
