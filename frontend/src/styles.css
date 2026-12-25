@@ -2341,15 +2341,10 @@ body:has(.terminal-app-shell:fullscreen) #root,
 .settings-help-hero>div{min-width:0}
 .settings-help-hero h3{margin:7px 0 7px;color:#253d56;font:750 17px/1.3 Inter,"DM Sans",sans-serif}
 .settings-help-hero p{max-width:620px;margin:0;color:#78899c;font-size:11px;line-height:1.7}
-.settings-help-details{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;padding:19px 0}
-.settings-help-details>div{display:flex;align-items:flex-start;gap:8px;color:#62768d;font-size:10px;line-height:1.55}
-.settings-help-details svg{flex:0 0 auto;margin-top:1px;color:#3477cc}
-.settings-help-actions{display:flex;align-items:center;gap:13px;flex-wrap:wrap;padding-top:15px;border-top:1px solid #edf1f5}
+.settings-help-actions{display:flex;align-items:center;gap:13px;flex-wrap:wrap;padding-top:18px;border-top:1px solid #edf1f5}
 .settings-help-actions .primary-btn{display:inline-flex;align-items:center;gap:8px}
-.settings-help-actions>span{color:#8795a5;font-size:9px}
 @media(max-width:720px){
  .company-profile-card{padding:15px}
  .company-profile-card .settings-fields-grid{grid-template-columns:1fr}
  .settings-help-card{padding:16px}
- .settings-help-details{grid-template-columns:1fr;gap:10px;padding:15px 0}
 }
