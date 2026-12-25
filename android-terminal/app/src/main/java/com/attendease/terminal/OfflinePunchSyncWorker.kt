@@ -16,13 +16,29 @@ class OfflinePunchSyncWorker(
         val token = auth.token() ?: return@withContext Result.retry()
         val store = TerminalOfflineStore(applicationContext)
         try {
-            val batch = store.pendingPunchBatch(100)
-            if (batch.length() == 0) return@withContext Result.success()
-            val response = TerminalApi.syncOfflinePunches(token, batch)
-            val results = response.optJSONArray("results")
-                ?: throw IllegalStateException("Sync response did not contain event results.")
-            store.applySyncResults(results)
-            if (store.pendingPunchCount() > 0) Result.retry() else Result.success()
+            var remaining = store.pendingPunchCount()
+            var batches = 0
+            while (remaining > 0 && batches < 20) {
+                val batch = store.pendingPunchBatch(100)
+                if (batch.length() == 0) break
+                val response = TerminalApi.syncOfflinePunches(token, batch)
+                val results = response.optJSONArray("results")
+                    ?: throw IllegalStateException("Sync response did not contain event results.")
+                store.applySyncResults(results)
+                val nextRemaining = store.pendingPunchCount()
+                if (nextRemaining >= remaining) return@withContext Result.retry()
+                remaining = nextRemaining
+                batches++
+            }
+            if (store.pendingPunchCount() > 0) return@withContext Result.retry()
+
+            // Refresh the complete server snapshot after queued punches have been
+            // delivered. This also picks up admin stale-session corrections when
+            // the terminal reconnects, without a request before each face scan.
+            val bundle = TerminalApi.offlineBundle(token)
+            require(bundle.optInt("company_id") > 0) { "Invalid company data in sync response." }
+            store.save(bundle)
+            Result.success()
         } catch (_: Exception) {
             Result.retry()
         }
