@@ -289,14 +289,8 @@ class MainActivity : ComponentActivity() {
         refreshSettingsButton = menuActionButton
         settingsButton.setOnClickListener {
             val menu = PopupMenu(this, settingsButton)
-            menu.menu.add("Refresh employee data").setOnMenuItemClickListener {
-                downloadEmployeeData(menuActionButton); true
-            }
-            menu.menu.add("Refresh attendance settings").setOnMenuItemClickListener {
-                refreshTerminalSettings(menuActionButton); true
-            }
-            menu.menu.add("Sync attendance now").setOnMenuItemClickListener {
-                scheduleOfflinePunchSync(); dataStatus.text = "Attendance sync queued."; true
+            menu.menu.add("Sync now").setOnMenuItemClickListener {
+                syncAllTerminalData(menuActionButton); true
             }
             menu.menu.add("Check for app updates").setOnMenuItemClickListener {
                 AppUpdateManager.check(this, cameraExecutor) { message ->
@@ -311,8 +305,7 @@ class MainActivity : ComponentActivity() {
         }
 
         showStoredBundleSummary()
-        scheduleOfflinePunchSync()
-        refreshTerminalSettings(refreshSettingsButton)
+        syncAllTerminalData(menuActionButton)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
             startCamera() else permission.launch(Manifest.permission.CAMERA)
     }
@@ -388,6 +381,61 @@ class MainActivity : ComponentActivity() {
         textToSpeech?.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "punch-${System.currentTimeMillis()}")
     }
 
+    /**
+     * One terminal sync: upload durable offline punches first, then download the
+     * latest employee directory, face templates, attendance settings and server
+     * punch sequence in one company-scoped bundle.
+     */
+    private fun syncAllTerminalData(button: Button) {
+        val token = authStore.token()
+        if (token.isNullOrBlank()) { dataStatus.text = "Please sign in again."; return }
+        button.isEnabled = false
+        dataStatus.text = "Syncing employees, settings and attendance…"
+        cameraExecutor.execute {
+            try {
+                var remaining = offlineStore.pendingPunchCount()
+                var batches = 0
+                while (remaining > 0 && batches < 20) {
+                    val batch = offlineStore.pendingPunchBatch(100)
+                    if (batch.length() == 0) break
+                    val response = TerminalApi.syncOfflinePunches(token, batch)
+                    val results = response.optJSONArray("results")
+                        ?: throw IllegalStateException("Attendance sync response did not contain event results.")
+                    offlineStore.applySyncResults(results)
+                    val nextRemaining = offlineStore.pendingPunchCount()
+                    if (nextRemaining >= remaining) {
+                        throw IllegalStateException("Some offline punches could not be synchronised. They remain safely stored on this device.")
+                    }
+                    remaining = nextRemaining
+                    batches++
+                }
+                if (remaining > 0) {
+                    throw IllegalStateException("There are still $remaining offline punches waiting to sync. Please tap Sync now again.")
+                }
+                val bundle = TerminalApi.offlineBundle(token)
+                validateBundle(bundle)
+                offlineStore.save(bundle)
+                val savedBundle = offlineStore.read()
+                    ?: throw IllegalStateException("The updated offline data could not be reopened.")
+                loadRecognitionData(savedBundle)
+                val employees = savedBundle.getJSONArray("employees").length()
+                val templates = savedBundle.getJSONArray("templates").length()
+                runOnUiThread {
+                    dataStatus.text = "Synced: $employees employees • $templates face templates • ${offlineStore.pendingPunchCount()} pending offline punches"
+                    status.text = "Offline face recognition ready"
+                    button.isEnabled = true
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    dataStatus.text = "Sync incomplete: ${error.message ?: "Please try again."} Offline scanning remains available."
+                    button.isEnabled = true
+                }
+                // Keep durable punch delivery/reconciliation scheduled for the next
+                // period of connectivity; no scan is made dependent on this request.
+                scheduleOfflinePunchSync()
+            }
+        }
+    }
     private fun refreshTerminalSettings(button: Button) {
         val token = authStore.token()
         if (token.isNullOrBlank()) { dataStatus.text = "Please sign in again."; return }
