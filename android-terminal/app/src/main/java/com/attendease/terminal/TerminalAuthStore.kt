@@ -25,8 +25,18 @@ class TerminalAuthStore(context: Context) {
 
     fun deviceName(): String = "${Build.MANUFACTURER} ${Build.MODEL}".take(160)
     fun token(): String? = prefs.getString(KEY_TOKEN, null)
-    fun save(token: String) { prefs.edit().putString(KEY_TOKEN, token).apply() }
-    fun clearToken() { prefs.edit().remove(KEY_TOKEN).apply() }
+    fun companyId(): Int = prefs.getInt(KEY_COMPANY_ID, -1)
+    fun companyName(): String? = prefs.getString(KEY_COMPANY_NAME, null)
+    fun save(token: String, companyId: Int, companyName: String?) {
+        prefs.edit().putString(KEY_TOKEN, token).putInt(KEY_COMPANY_ID, companyId)
+            .putString(KEY_COMPANY_NAME, companyName).apply()
+    }
+    fun clearToken() { prefs.edit().remove(KEY_TOKEN).remove(KEY_COMPANY_ID).remove(KEY_COMPANY_NAME).apply() }
 
-    private companion object { const val KEY_DEVICE_ID = "device_installation_id"; const val KEY_TOKEN = "terminal_access_token" }
+    private companion object {
+        const val KEY_DEVICE_ID = "device_installation_id"
+        const val KEY_TOKEN = "terminal_access_token"
+        const val KEY_COMPANY_ID = "terminal_company_id"
+        const val KEY_COMPANY_NAME = "terminal_company_name"
+    }
 }
