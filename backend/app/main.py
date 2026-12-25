@@ -1892,7 +1892,7 @@ def _perform_attendance_punch(db: Session, employee_id: int, confidence: float, 
     else:
         current.out_event_id = event.id
         current.ended_at = timestamp
-        current.status = "closed"
+        current.status = "closed_pending_review" if is_stale_session else "closed"
         current.updated_at = timestamp
 
     try:
@@ -2868,12 +2868,12 @@ def sync_terminal_offline_punches(
                 minutes=max(0, int(settings.punch_cooldown_minutes or 0))
             ):
                 reason = "Punch is inside the configured duplicate cooldown; administrator review is required."
-            elif current is not None and current.status != "open":
-                reason = "Employee has a stale attendance session requiring administrator review."
-            elif item.event_type == "IN" and current is not None:
-                reason = "An IN session is already open; administrator review is required."
-            elif item.event_type == "OUT" and current is None:
-                reason = "No open IN session exists for this OUT event; administrator review is required."
+            # The server, not the Android device's possibly stale local toggle,
+            # is authoritative for IN/OUT. A stale session still accepts its
+            # next chronological punch as OUT; the following punch becomes IN.
+            elif current is not None and current.status not in {"open", "stale_pending_review"}:
+                reason = "Employee attendance state requires administrator review."
+            event_type = "OUT" if current is not None else "IN"
 
         if reason:
             receipt = models.OfflinePunchReceipt(
@@ -2898,12 +2898,12 @@ def sync_terminal_offline_punches(
 
         punch = models.PunchEvent(
             company_id=company_id, employee_id=employee.id,
-            event_type=item.event_type, occurred_at=captured_ist,
+            event_type=event_type, occurred_at=captured_ist,
             source="android_offline_face", confidence=item.confidence,
         )
         db.add(punch)
         db.flush()
-        if item.event_type == "IN":
+        if event_type == "IN":
             db.add(models.AttendanceSession(
                 company_id=company_id, employee_id=employee.id,
                 in_event_id=punch.id, started_at=captured_ist,
@@ -2912,12 +2912,12 @@ def sync_terminal_offline_punches(
         else:
             current.out_event_id = punch.id
             current.ended_at = captured_ist
-            current.status = "closed"
+            current.status = "closed_pending_review" if current.status == "stale_pending_review" else "closed"
             current.updated_at = captured_ist
 
         receipt = models.OfflinePunchReceipt(
             company_id=company_id, device_id=device.device_id, event_id=event_id,
-            employee_id=employee.id, event_type=item.event_type,
+            employee_id=employee.id, event_type=event_type,
             captured_at=captured_ist, confidence=item.confidence,
             status="accepted", punch_event_id=punch.id,
         )
@@ -2942,7 +2942,8 @@ def sync_terminal_offline_punches(
         work_date = attendance_work_date(db, captured_ist)
         refresh_daily_record(db, employee, work_date)
         results.append({
-            "event_id": event_id, "status": "accepted",
+            "event_id": event_id, "status": "accepted", "event_type": event_type,
+            "device_event_type": item.event_type,
             "punch_event_id": punch.id, "occurred_at": captured_ist.isoformat(sep=" "),
             "duplicate": False,
         })
