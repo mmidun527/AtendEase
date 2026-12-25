@@ -22,7 +22,7 @@ import cv2
 import numpy as np
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Request, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text, inspect, update, func, case
+from sqlalchemy import text, inspect, update, func, case, or_
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -2448,6 +2448,33 @@ def export_monthly_attendance_report(
     department_id: int | None = None,
     employee_id: int | None = None,
 ):
+    month_start = date(year, month, 1)
+    month_end = date(year + (1 if month == 12 else 0), 1 if month == 12 else month + 1, 1)
+    unresolved_query = db.query(models.AttendanceSession).join(
+        models.Employee, models.Employee.id == models.AttendanceSession.employee_id
+    ).filter(
+        models.Employee.company_id == admin.company_id,
+        models.AttendanceSession.status.in_(["stale_pending_review", "closed_pending_review"]),
+        models.AttendanceSession.started_at < datetime.combine(month_end, time.min),
+        or_(
+            models.AttendanceSession.ended_at.is_(None),
+            models.AttendanceSession.ended_at >= datetime.combine(month_start, time.min),
+        ),
+    )
+    if employee_id is not None:
+        unresolved_query = unresolved_query.filter(models.Employee.id == employee_id)
+    if department_id is not None:
+        unresolved_query = unresolved_query.filter(models.Employee.department_id == department_id)
+    unresolved_count = unresolved_query.count()
+    if unresolved_count:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Excel export is unavailable: {unresolved_count} stale attendance session(s) "
+                "overlap this reporting month. Resolve them in Attendance Exceptions first."
+            ),
+        )
+
     report = _advanced_monthly_report_or_http_error(
         db, year, month, department_id, employee_id
     )
@@ -4188,9 +4215,9 @@ def _resequence_employee_punches_after_stale_correction(
     later_ids = [event.id for event in later_events]
     affected_sessions = db.query(models.AttendanceSession).filter(
         models.AttendanceSession.employee_id == employee.id,
-        (
-            models.AttendanceSession.started_at >= after_at
-            | models.AttendanceSession.out_event_id.in_(later_ids or [-1])
+        or_(
+            models.AttendanceSession.started_at >= after_at,
+            models.AttendanceSession.out_event_id.in_(later_ids or [-1]),
         ),
     ).with_for_update().all()
     for old_session in affected_sessions:
