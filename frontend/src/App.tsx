@@ -7,11 +7,9 @@ import {
   Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft, Bell, BellOff, CircleHelp
 } from 'lucide-react'
 import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, type Employee, type EmployeeStatistics, type EmployeeDepartmentHistory, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, notificationsApi, type NotificationConfig, type AttendanceSettings, type CompanyProfile, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
-import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
+import { classifyCameraError, describeBackendFailure, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
 import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyReportUtils.js'
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
-import { getInstallPrompt, isPwaInstalled, pwaEvents } from './pwa'
-import { saveOfflineDirectory, readOfflineDirectory, countPendingOfflinePunches } from './offlineAttendanceStore.js'
 import { formatAtendeaseDate, formatAtendeaseTime, formatAtendeaseDateTime } from './dateTimeUtils.js'
 
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review' | 'Notifications'
@@ -1040,8 +1038,9 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
   const companyName = sessionStorage.getItem('attendease_company_name') || 'Company workspace'
   const [cameraError,setCameraError] = useState('')
   const [cameraStatus,setCameraStatus] = useState<'starting'|'ready'|'permission'|'unavailable'>('starting')
-  const [backendStatus,setBackendStatus] = useState<'checking'|'connected'|'offline'|'auth'>('checking')
+  const [backendStatus,setBackendStatus] = useState<'checking'|'connected'|'offline'|'auth'|'blocked'|'error'>('checking')
   const backendOnlineRef = useRef(false)
+  const backendFailureMessageRef = useRef('')
   const authLogoutTriggeredRef = useRef(false)
   const [cameraRetryKey,setCameraRetryKey] = useState(0)
   const [serviceState,setServiceState] = useState<'starting'|'ready'|'recognizing'|'locked'|'offline'>('starting')
@@ -1056,49 +1055,10 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
   const [scanInProgress,setScanInProgress] = useState(false)
   const [scanArmed,setScanArmed] = useState(true)
   const [fullscreenMode,setFullscreenMode] = useState(()=>autoFullscreen || Boolean(document.fullscreenElement))
-  const [pwaInstalled,setPwaInstalled] = useState(()=>isPwaInstalled())
-  const [installAvailable,setInstallAvailable] = useState(()=>Boolean(getInstallPrompt()))
-  const [showInstallHelp,setShowInstallHelp] = useState(false)
-  const companyId = Number(sessionStorage.getItem('attendease_company_id') || 0)
-  const [offlineDirectoryStatus,setOfflineDirectoryStatus] = useState('Not prepared')
-  const [offlineDirectoryCount,setOfflineDirectoryCount] = useState(0)
-  const [pendingOfflineCount,setPendingOfflineCount] = useState(0)
-  const [preparingOffline,setPreparingOffline] = useState(false)
-  const [offlinePreparationError,setOfflinePreparationError] = useState('')
 
   useEffect(()=>{
     const timer=window.setInterval(()=>setCurrentTime(new Date()),1000)
     return ()=>window.clearInterval(timer)
-  },[])
-
-  useEffect(()=>{
-    if(!companyId)return
-    let active=true
-    Promise.all([readOfflineDirectory(companyId,sessionStorage.getItem('attendease_admin_token')||''),countPendingOfflinePunches(companyId)])
-      .then(([directory,pending])=>{
-        if(!active)return
-        setOfflineDirectoryStatus(directory?'Prepared':'Not prepared')
-        setOfflineDirectoryCount(directory?.employees?.length||0)
-        setPendingOfflineCount(pending)
-      }).catch(()=>{if(active)setOfflineDirectoryStatus('Storage unavailable')})
-    return ()=>{active=false}
-  },[companyId])
-
-  useEffect(()=>{
-    const syncInstallState=()=>{
-      setPwaInstalled(isPwaInstalled())
-      setInstallAvailable(Boolean(getInstallPrompt()))
-    }
-    const displayMode=window.matchMedia('(display-mode: standalone)')
-    window.addEventListener(pwaEvents.installReady,syncInstallState)
-    window.addEventListener(pwaEvents.installed,syncInstallState)
-    displayMode.addEventListener?.('change',syncInstallState)
-    syncInstallState()
-    return ()=>{
-      window.removeEventListener(pwaEvents.installReady,syncInstallState)
-      window.removeEventListener(pwaEvents.installed,syncInstallState)
-      displayMode.removeEventListener?.('change',syncInstallState)
-    }
   },[])
 
   useEffect(()=>{
@@ -1108,24 +1068,32 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
         await settingsApi.terminalConfig()
         if(!active)return
         backendOnlineRef.current=true
+        if(backendFailureMessageRef.current){
+          backendFailureMessageRef.current=''
+          setMessage('The attendance service has reconnected. You can continue.')
+        }
         setBackendStatus('connected')
       }catch(error){
         if(!active)return
         backendOnlineRef.current=false
-        const detail=error instanceof Error?error.message:''
-        const authenticationExpired=/401|login token|login required|expired|revoked/i.test(detail)
-        if(authenticationExpired){
+        const failure=describeBackendFailure(error)
+        backendFailureMessageRef.current=failure.message
+        if(failure.kind==='auth'){
           setBackendStatus('auth')
-          setMessage('The saved terminal login has expired. Sign in again to restore attendance.')
-          // Expired or revoked terminal sessions must return to the sign-in screen automatically.
-          // The parent logout handler removes authentication keys only; offline attendance data stays intact.
+          setMessage(failure.message)
           if(onLogout && !authLogoutTriggeredRef.current){
             authLogoutTriggeredRef.current=true
             onLogout()
           }
-        }else{
+        }else if(failure.kind==='blocked'){
+          setBackendStatus('blocked')
+          setMessage(failure.message)
+        }else if(failure.kind==='connection'||failure.kind==='service'){
           setBackendStatus('offline')
-          setMessage('The attendance service is unavailable. Waiting to reconnect.')
+          setMessage(failure.message)
+        }else{
+          setBackendStatus('error')
+          setMessage(failure.message)
         }
       }
     }
@@ -1232,7 +1200,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
           const cameraTrack = streamRef.current?.getVideoTracks()[0]
           if (configLoaded && !backendOnlineRef.current) {
             setServiceState('offline')
-            setMessage('Attendance service is offline. No punch can be recorded until the connection returns.')
+            setMessage(backendFailureMessageRef.current || 'The attendance server is unavailable. Please wait and try again.')
             await sleep(900)
             continue
           }
@@ -1495,16 +1463,25 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
           }
           await sleep(650)
         } catch (error) {
-          const failure = describePunchFailure(error)
-          if(failure.connectionLost) {
+          const failure = describeBackendFailure(error)
+          backendFailureMessageRef.current = failure.message
+          if (failure.kind === 'auth') {
+            backendOnlineRef.current = false
+            setBackendStatus('auth')
+            if (onLogout && !authLogoutTriggeredRef.current) {
+              authLogoutTriggeredRef.current = true
+              onLogout()
+            }
+          } else if (failure.kind === 'blocked') {
+            backendOnlineRef.current = false
+            setBackendStatus('blocked')
+          } else if (failure.kind === 'connection' || failure.kind === 'service') {
             backendOnlineRef.current = false
             setBackendStatus('offline')
-            setServiceState('offline')
           } else {
-            // Recognition model/service failures do not necessarily mean the
-            // API or database connection is down.
-            setServiceState('ready')
+            setBackendStatus('error')
           }
+          setServiceState('offline')
           setMessage(failure.message)
           await sleep(1800)
         }
@@ -1562,43 +1539,6 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
     }
   },[cameraRetryKey])
 
-  async function prepareOfflineDirectory(){
-    setPreparingOffline(true)
-    setOfflinePreparationError('')
-    try{
-      const bundle=await settingsApi.offlineBundle()
-      const saved=await saveOfflineDirectory(bundle,sessionStorage.getItem('attendease_admin_token')||'')
-      setOfflineDirectoryStatus('Prepared')
-      setOfflineDirectoryCount(saved.employeeCount)
-      setMessage('Offline employee directory prepared. Offline face matching is not yet enabled on this build.')
-    }catch(error){
-      setOfflinePreparationError(error instanceof Error?error.message:'Could not prepare offline employee data')
-    }finally{
-      setPreparingOffline(false)
-    }
-  }
-
-  async function installPwaApp(){
-    const prompt=getInstallPrompt()
-    if(!prompt){
-      setShowInstallHelp(true)
-      return
-    }
-    try{
-      await prompt.prompt()
-      const choice=await prompt.userChoice
-      window.__attendeaseInstallPrompt=null
-      setInstallAvailable(false)
-      if(choice.outcome==='accepted'){
-        setPwaInstalled(true)
-      }else{
-        setShowInstallHelp(true)
-      }
-    }catch{
-      setShowInstallHelp(true)
-    }
-  }
-
   function startManualScan(){
     if(!manualScanButtonEnabled||!scanArmed||scanInProgress||serviceState==='offline')return
     scanRequestedRef.current = true
@@ -1647,8 +1587,10 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
     return ()=>document.removeEventListener('fullscreenchange',onFullscreenChange)
   },[])
 
-  const stateLabel = backendStatus==='auth' ? 'TERMINAL LOGIN EXPIRED'
-    : backendStatus==='offline' ? 'BACKEND OFFLINE'
+  const stateLabel = backendStatus==='auth' ? 'SIGN-IN REQUIRED'
+    : backendStatus==='blocked' ? 'ACCESS NEEDS ATTENTION'
+    : backendStatus==='error' ? 'SERVICE ERROR'
+    : backendStatus==='offline' ? 'CONNECTION PROBLEM'
     : cameraStatus==='permission' ? 'CAMERA PERMISSION NEEDED'
     : cameraStatus==='unavailable' ? 'CAMERA UNAVAILABLE'
     : serviceState==='recognizing' ? 'VERIFYING EMPLOYEE'
@@ -1657,9 +1599,11 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
   const cameraLabel = cameraStatus==='ready' ? 'Camera ready'
     : cameraStatus==='permission' ? 'Permission needed'
     : cameraStatus==='unavailable' ? 'Camera unavailable' : 'Starting camera'
-  const backendLabel = backendStatus==='connected' ? 'Backend connected'
-    : backendStatus==='auth' ? 'Login expired'
-    : backendStatus==='offline' ? 'Backend offline' : 'Checking backend'
+  const backendLabel = backendStatus==='connected' ? 'Attendance service connected'
+    : backendStatus==='auth' ? 'Sign-in required'
+    : backendStatus==='blocked' ? 'Access restricted'
+    : backendStatus==='error' ? 'Service error'
+    : backendStatus==='offline' ? 'Connection problem' : backendStatus==='checking' ? 'Checking service' : 'Needs attention'
   const dateLabel = formatAtendeaseDate(currentTime)
   const timeLabel = formatAtendeaseTime(currentTime)
   const isCameraReady = cameraStatus==='ready'
@@ -1673,9 +1617,6 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
       </div>
       <div className="terminal-header-actions">
         <div className="terminal-clock"><strong>{timeLabel}</strong><span>{dateLabel}</span></div>
-        {!pwaInstalled&&<button className="secondary-btn terminal-install-toggle" onClick={()=>void installPwaApp()} aria-label="Install AtendEase on this device">
-          <Download size={15}/>{installAvailable?'Install app':'Install guide'}
-        </button>}
         {onLogout&&<button className="secondary-btn terminal-signout-toggle" onClick={onLogout}>Sign out</button>}
         {!fullscreenMode&&<button className="secondary-btn terminal-fullscreen-toggle" onClick={toggleFullscreen}>
           <Maximize2 size={16}/> Full screen
@@ -1693,13 +1634,9 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
           {backendStatus==='connected'?<Wifi size={14}/>:<WifiOff size={14}/>} {backendLabel}
         </span>
       </div>
-      <div className="terminal-offline-preparation">
-        <span className="terminal-indicator">{offlineDirectoryStatus} · {offlineDirectoryCount} employees · {pendingOfflineCount} pending</span>
-        <button className="secondary-btn" onClick={()=>void prepareOfflineDirectory()} disabled={preparingOffline||backendStatus!=='connected'}>
-          {preparingOffline?'Preparing offline data…':'Prepare offline data'}
-        </button>
-        {offlinePreparationError&&<small role="alert">{offlinePreparationError}</small>}
-      </div>
+      <a className="secondary-btn terminal-install-toggle terminal-android-download" href="https://www.atendease.com/download" target="_blank" rel="noreferrer">
+        <Download size={15}/> Get the Android app
+      </a>
     </div>
 
     <div className="terminal-intro">
@@ -1737,7 +1674,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
             </button>
           </div>}
         {backendStatus==='offline'&&<div className="terminal-offline-note"><WifiOff size={15}/> Attendance is paused until the backend reconnects. No automatic punch retry is being sent.</div>}
-        {backendStatus==='auth'&&<div className="terminal-offline-note"><ShieldCheck size={15}/> The saved terminal login has expired. Please sign in again. {onLogout&&<button className="secondary-btn" onClick={onLogout}>Sign in again</button>}</div>}
+        {backendStatus==='auth'&&<div className="terminal-offline-note"><ShieldCheck size={15}/> Your sign-in is no longer valid. Sign in again to continue. {onLogout&&<button className="secondary-btn" onClick={onLogout}>Sign in again</button>}</div>}
         <p className="attendance-disclaimer">Keep this page open in the foreground and keep the phone powered. Android may suspend camera access when the screen sleeps or the browser is sent to the background.</p>
       </div>
 
@@ -1757,8 +1694,8 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
             </div>
           : <div className="terminal-idle-state">
               <div className="terminal-idle-icon"><ScanFace size={42}/></div>
-              <strong>{backendStatus==='auth'?'Terminal login expired':backendStatus==='offline'?'Attendance service offline':!isCameraReady?'Camera is not ready':recognitionStep==='multiple'?'Please scan one person at a time':recognitionStep==='unknown'?'Employee not recognized':recognitionStep==='recognizing'?'Verifying your identity':recognitionStep==='face_detected'?'Face detected':'Ready when you are'}</strong>
-              <p>{backendStatus==='auth'?'The saved terminal session is no longer valid. Sign in again to continue.':backendStatus==='offline'?'Please wait for the attendance service to reconnect.':!isCameraReady?'Use the camera recovery option to restore the preview.':recognitionStep==='multiple'?'Only one employee should stand in front of the camera.':recognitionStep==='unknown'?'Please try again with your face clearly visible. Contact an administrator if recognition keeps failing.':recognitionStep==='recognizing'?'Keep your face visible while the terminal verifies your identity.':recognitionStep==='face_detected'?'Keep looking straight at the camera.':'Step in front of the camera to begin your attendance scan.'}</p>
+              <strong>{backendStatus==='auth'?'Sign-in required':backendStatus==='blocked'?'Attendance access unavailable':backendStatus==='error'?'Attendance service needs attention':backendStatus==='offline'?'Attendance service unavailable':!isCameraReady?'Camera is not ready':recognitionStep==='multiple'?'Please scan one person at a time':recognitionStep==='unknown'?'Employee not recognized':recognitionStep==='recognizing'?'Verifying your identity':recognitionStep==='face_detected'?'Face detected':'Ready when you are'}</strong>
+              <p>{backendStatus==='auth'?'Your sign-in is no longer valid. Please sign in again to continue.':backendStatus==='blocked'||backendStatus==='error'?message:backendStatus==='offline'?message:!isCameraReady?'Use the camera recovery option to restore the preview.':recognitionStep==='multiple'?'Only one employee should stand in front of the camera.':recognitionStep==='unknown'?'Please try again with your face clearly visible. Contact an administrator if recognition keeps failing.':recognitionStep==='recognizing'?'Keep your face visible while the terminal verifies your identity.':recognitionStep==='face_detected'?'Keep looking straight at the camera.':'Step in front of the camera to begin your attendance scan.'}</p>
             </div>}
 
         {manualScanButtonEnabled&&<button className="primary-btn terminal-scan-button" disabled={!scanArmed||scanInProgress||terminalUnavailable} onClick={startManualScan}>
@@ -1774,19 +1711,6 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
         <div className="system-foot"><ShieldCheck size={16}/><span>Face verification and session validation are handled by the attendance server. Voice feedback is optional and may not be supported by every browser.</span></div>
       </div>
     </div>
-    {showInstallHelp&&<Modal title="Install AtendEase" subtitle="Add this attendance terminal to your Android home screen." onClose={()=>setShowInstallHelp(false)}>
-      <div className="terminal-install-guide">
-        <p>When Chrome does not show the automatic install prompt, use the browser menu:</p>
-        <ol>
-          <li>Open this page in <strong>Google Chrome</strong> over HTTPS.</li>
-          <li>Tap the Chrome menu <strong>⋮</strong> in the top corner.</li>
-          <li>Choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
-          <li>Confirm, then open AtendEase from the new home-screen icon.</li>
-        </ol>
-        <p className="field-hint">The installed app still requires internet access for employee verification and attendance punches. Sign in with the existing Terminal account on first launch.</p>
-      </div>
-      <div className="form-actions"><button className="primary-btn" onClick={()=>setShowInstallHelp(false)}>Got it</button></div>
-    </Modal>}
   </section>
 }
 function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;developerOnly?:boolean}) {

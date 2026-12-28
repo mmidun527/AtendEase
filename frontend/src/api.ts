@@ -182,6 +182,18 @@ async function requestBlob(url: string): Promise<Blob> {
   return response.blob()
 }
 
+export class ApiRequestError extends Error {
+  readonly status: number
+  readonly code?: string
+
+  constructor(status: number, message: string, code?: string) {
+    super(message)
+    this.name = 'ApiRequestError'
+    this.status = status
+    this.code = code
+  }
+}
+
 async function request<T>(
   url: string,
   options?: RequestInit
@@ -201,7 +213,14 @@ async function request<T>(
   const data = await response.json().catch(() => ({}))
 
   if (!response.ok) {
-    throw new Error(typeof data.detail === 'string' ? data.detail : data.detail?.message || `Request failed (${response.status})`)
+    const detail = data?.detail
+    const message = typeof detail === 'string'
+      ? detail
+      : typeof detail?.message === 'string'
+        ? detail.message
+        : `Request failed (${response.status})`
+    const code = typeof detail?.code === 'string' ? detail.code : undefined
+    throw new ApiRequestError(response.status, message, code)
   }
 
   return data as T

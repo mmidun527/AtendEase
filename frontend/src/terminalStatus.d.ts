@@ -2,8 +2,14 @@ export type CameraFailure = {
   kind: 'permission' | 'unavailable'
   message: string
 }
+export type BackendFailure = {
+  kind: 'auth' | 'blocked' | 'connection' | 'service' | 'error'
+  message: string
+}
+export function describeBackendFailure(error: unknown): BackendFailure
+
 export type PunchFailure = {
-  kind: 'review' | 'cooldown' | 'unknown' | 'connection' | 'service' | 'error'
+  kind: 'review' | 'cooldown' | 'unknown' | 'auth' | 'access' | 'connection' | 'service' | 'error'
   title: string
   message: string
   connectionLost: boolean

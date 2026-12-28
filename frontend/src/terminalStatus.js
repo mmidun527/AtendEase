@@ -1,4 +1,61 @@
 /**
+ * Classify backend failures by their actual HTTP status, not by broad keyword
+ * matching. In particular, a generic server message containing "expired" or
+ * "revoked" must never force a user back to the sign-in screen.
+ */
+export function describeBackendFailure(error) {
+  const status = Number(error && typeof error === 'object' && 'status' in error ? error.status : 0)
+  const detail = error && typeof error === 'object' && 'message' in error
+    ? String(error.message || '')
+    : ''
+  const value = detail.toLowerCase()
+
+  if (status === 401) {
+    return {
+      kind: 'auth',
+      message: 'Your sign-in is no longer valid. Please sign in again to continue.',
+    }
+  }
+  if (status === 403 || status === 423) {
+    if (value.includes('subscription')) {
+      return { kind: 'blocked', message: 'This company subscription is not active. Please contact your company administrator.' }
+    }
+    if (value.includes('suspend') || value.includes('workspace unavailable')) {
+      return { kind: 'blocked', message: 'This company workspace is currently unavailable. Please contact AtendEase support.' }
+    }
+    if (status === 423 || value.includes('temporarily locked')) {
+      return { kind: 'blocked', message: 'This account is temporarily locked. Please contact your company administrator.' }
+    }
+    if (value.includes('device') && (value.includes('revoked') || value.includes('registered'))) {
+      return { kind: 'blocked', message: 'This terminal is no longer authorised. Please contact your company administrator.' }
+    }
+    return { kind: 'blocked', message: 'This account does not currently have permission to use the attendance terminal. Please contact your administrator.' }
+  }
+  if (status >= 500) {
+    return {
+      kind: 'service',
+      message: 'The attendance server is temporarily having a problem. Please wait a moment and try again.',
+    }
+  }
+  if (error instanceof TypeError || /failed to fetch|networkerror|network request failed|load failed|timeout/i.test(value)) {
+    return {
+      kind: 'connection',
+      message: 'We cannot reach the attendance server. Check the internet connection and try again.',
+    }
+  }
+  if (status === 404) {
+    return {
+      kind: 'error',
+      message: 'The attendance service could not find the requested information. Refresh the page; if this continues, contact support.',
+    }
+  }
+  return {
+    kind: 'error',
+    message: 'Something unexpected stopped the attendance service. Please refresh the page and try again. If it continues, contact support.',
+  }
+}
+
+/**
  * User-facing terminal error mapping.
  * Keep transport/server details out of the employee-facing display.
  */
@@ -56,13 +113,24 @@ export function describePunchFailure(error) {
       connectionLost: false,
     }
   }
-  if (value.includes('401') || value.includes('login token is invalid') || value.includes('login token') || value.includes('login required') || value.includes('expired or revoked')) {
+  const status = Number(error && typeof error === 'object' && 'status' in error ? error.status : 0)
+  if (status === 401 || value.includes('login token is invalid') || value.includes('login token') || value.includes('login required')) {
     return {
       kind: 'auth',
-      title: 'Terminal login expired',
-      message: 'The saved terminal login is no longer valid. Sign in again to continue. No attendance punch was confirmed.',
+      title: 'Sign-in required',
+      message: 'Your sign-in is no longer valid. Please sign in again. No attendance punch was confirmed.',
       connectionLost: false,
       authenticationRequired: true,
+    }
+  }
+  if (status === 403 || status === 423) {
+    return {
+      kind: 'access',
+      title: 'Attendance access unavailable',
+      message: status === 423
+        ? 'This account is temporarily locked. Please contact your company administrator.'
+        : 'This account is not currently allowed to record attendance. Please contact your company administrator.',
+      connectionLost: false,
     }
   }
   if (value.includes('failed to fetch') || value.includes('networkerror') || value.includes('network request failed') || value.includes('load failed') || value.includes('timeout')) {
@@ -73,7 +141,7 @@ export function describePunchFailure(error) {
       connectionLost: true,
     }
   }
-  if (value.includes('503') || value.includes('service unavailable') || value.includes('face recognition service')) {
+  if (status >= 500 || value.includes('503') || value.includes('service unavailable') || value.includes('face recognition service')) {
     return {
       kind: 'service',
       title: 'Recognition service unavailable',

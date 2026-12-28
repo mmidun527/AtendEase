@@ -2348,3 +2348,8 @@ body:has(.terminal-app-shell:fullscreen) #root,
  .company-profile-card .settings-fields-grid{grid-template-columns:1fr}
  .settings-help-card{padding:16px}
 }
+
+
+/* Direct link to the dedicated Android terminal download page. */
+.terminal-android-download{min-height:44px;padding:10px 12px;white-space:nowrap;text-decoration:none}
+@media(max-width:760px){.terminal-android-download{width:100%;justify-content:center}}
