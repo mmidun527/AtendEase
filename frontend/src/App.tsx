@@ -2004,6 +2004,17 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
     }finally{setLoadingEmployees(false)}
   }
 
+  async function refreshDeveloperPage(){
+    const tasks:Promise<unknown>[]=[]
+    window.dispatchEvent(new CustomEvent('attendease:refresh-page',{detail:{tasks}}))
+    const pageTasks:Promise<unknown>[]=[loadAll(),...tasks]
+    if(tab==='Companies'&&employeeCompanyId){
+      pageTasks.push(loadCompanyEmployees(Number(employeeCompanyId),employeeDirectoryPage,employeeDirectorySearch))
+    }
+    if(tab==='Terminal sessions')pageTasks.push(loadTerminalRows())
+    await Promise.allSettled(pageTasks)
+  }
+
   async function openEmployeePermanentDelete(employee:import('./api').DeveloperEmployeeRow){
     if(!employeeCompanyId)return
     setEmployeeDeleteTarget(employee)
@@ -2164,7 +2175,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   return <div className="dev-shell">
     <aside className="dev-sidebar"><div className="dev-brand"><img src="/brand/fingerprint-a.svg" alt="" />AtendEase<small>Legacy developer tools</small></div>{tabs.map(t=><button key={t} className={`dev-nav ${tab===t?'active':''}`} onClick={()=>setTab(t)}>{t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
     <main className="dev-main">
-      <header className="dev-top"><span>Platform administration / {tab}</span><button className="secondary-btn" onClick={loadAll} disabled={loading}><RefreshCw size={14}/> Refresh</button></header>
+      <header className="dev-top"><span>Platform administration / {tab}</span><button className="secondary-btn" onClick={()=>void refreshDeveloperPage()} disabled={loading||loadingEmployees||terminalLoading}><RefreshCw size={14}/> Refresh</button></header>
       <div className="dev-title"><div className="eyebrow">ATENDEASE PLATFORM OPERATIONS</div><h1>Developer console</h1><p>Manage company accounts, subscription plans, platform activity and developer testing.</p></div>
       {error&&<div className="dev-alert">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
       {tab==='Overview'&&<><div className="dev-kpis">
@@ -2192,7 +2203,6 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
             <input className="date-input" value={employeeDirectorySearch} onChange={e=>setEmployeeDirectorySearch(e.target.value)} placeholder="Search employee ID or name"/>
             <button className="secondary-btn" type="submit" disabled={!employeeCompanyId||loadingEmployees}><Search size={14}/> Search</button>
           </form>
-          <button className="secondary-btn" onClick={()=>void loadCompanyEmployees(Number(employeeCompanyId),employeeDirectoryPage)} disabled={!employeeCompanyId||loadingEmployees}><RefreshCw size={14}/> Refresh</button>
         </div>
         {employeeCompanyId&&<div className="dev-employee-cleanup-meta"><span>{employeeDirectoryTotal} employees in selected company</span><span>Permanent deletion releases the employee code for reuse only in this company.</span></div>}
         <div className="dev-table">
@@ -2463,7 +2473,6 @@ function SessionReviewPage() {
   return <section className="page-stack session-review-page session-review-v2">
     <div className="session-review-hero">
       <div><div className="eyebrow">ATTENDANCE CONTROL CENTRE</div><h1>Session review</h1><p>Investigate attendance exceptions, review captured scans and correct incomplete sessions.</p></div>
-      <button className="secondary-btn" onClick={()=>void load()} disabled={loading}><RefreshCw size={15}/> {loading?'Refreshing…':'Refresh records'}</button>
     </div>
     {error&&<div className="notice error-notice"><AlertCircle size={16}/><span>{error}</span></div>}
     {notice&&<div className="notice success-notice"><CheckCircle2 size={16}/><span>{notice}</span></div>}
@@ -2582,6 +2591,15 @@ function NotificationHistoryPage({onNavigate}:{onNavigate:(page:Page)=>void}) {
   }
 
   useEffect(() => { void loadHistory() }, [])
+  useEffect(() => {
+    const handleRefresh = (event: Event) => {
+      const detail = (event as CustomEvent<{tasks:Promise<unknown>[]}>).detail
+      const task = loadHistory()
+      detail?.tasks?.push(task)
+    }
+    window.addEventListener('attendease:refresh-page', handleRefresh)
+    return () => window.removeEventListener('attendease:refresh-page', handleRefresh)
+  }, [])
 
   function destinationFor(eventType:string):Page {
     if (eventType === 'employee_created' || eventType === 'employee_updated') return 'Employees'
@@ -2636,9 +2654,6 @@ function NotificationHistoryPage({onNavigate}:{onNavigate:(page:Page)=>void}) {
         <span className="notification-unread-count">{unreadCount} unread</span>
         <button className="secondary-btn" type="button" onClick={markAllRead} disabled={unreadCount===0||markingAll}>
           <CheckCircle2 size={15}/>{markingAll?'Marking…':'Mark all as read'}
-        </button>
-        <button className="secondary-btn" type="button" onClick={()=>void loadHistory()} disabled={loading}>
-          <RefreshCw size={15}/>Refresh
         </button>
       </div>
     </div>
@@ -3406,6 +3421,15 @@ function TestingPage({employees,developerCompanyId}:{employees:Employee[];develo
   const [year,monthNum] = month.split('-').map(Number)
   async function load(){try{setRows(developerCompanyId?await developerApi.testingPunches(developerCompanyId,year,monthNum):await adminApi.testingPunches(year,monthNum));setError('')}catch(e){setError(e instanceof Error?e.message:'Could not load test punches')}}
   useEffect(()=>{load()},[month,developerCompanyId])
+  useEffect(()=>{
+    const handleRefresh=(event:Event)=>{
+      const detail=(event as CustomEvent<{tasks:Promise<unknown>[]}>).detail
+      const task=load()
+      detail?.tasks?.push(task)
+    }
+    window.addEventListener('attendease:refresh-page',handleRefresh)
+    return ()=>window.removeEventListener('attendease:refresh-page',handleRefresh)
+  },[month,developerCompanyId])
   useEffect(()=>{if(!developerCompanyId){setDeveloperEmployees([]);return};setDeveloperEmployees([]);setEmployeeId('');developerApi.testingEmployees(developerCompanyId).then(setDeveloperEmployees).catch(e=>setError(e instanceof Error?e.message:'Could not load employees for testing'))},[developerCompanyId])
   useEffect(()=>{if(effectiveEmployees.length&&!employeeId)setEmployeeId(String(effectiveEmployees[0].id))},[effectiveEmployees,employeeId])
   async function create(e:FormEvent){e.preventDefault();setBusy(true);setError('');setNotice('');try{await (developerCompanyId?developerApi.createTestingPunch(developerCompanyId,{employee_id:Number(employeeId),event_type:eventType,occurred_at:`${punchDate}T${punchTime}:00`}):adminApi.createTestingPunch({employee_id:Number(employeeId),event_type:eventType,occurred_at:`${punchDate}T${punchTime}:00`}));setNotice('Testing punch created.');await load()}catch(e){setError(e instanceof Error?e.message:'Could not create punch')}finally{setBusy(false)}}
@@ -3854,7 +3878,6 @@ function DepartmentManagementPage({
           <div className="search-box"><Search size={16}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search departments"/></div>
           <select className="date-input" value={status} onChange={e => setStatus(e.target.value)}><option value="all">All statuses</option><option value="active">Active only</option><option value="inactive">Inactive only</option></select>
           <select className="date-input" value={departmentSort} onChange={e => setDepartmentSort(e.target.value)}><option value="name">Sort by name</option><option value="employees">Sort by employee count</option></select>
-          <button className="icon-btn" onClick={refresh} disabled={loading}><RefreshCw size={15}/></button>
         </div>
         {loading ? <div className="department-empty">Loading departments…</div> : <div className="department-directory-grid">
           {shownDepartments.map(d => {
@@ -3907,7 +3930,7 @@ function DepartmentManagementPage({
               <td><div className="employee-row-actions"><button className="small-btn" onClick={() => onViewEmployee(employee)}><Eye size={13}/> View</button><button className="small-btn" onClick={() => onEditEmployee(employee)}>Edit</button><button className="text-btn" onClick={() => void showHistory(employee)}><History size={13}/> History</button></div></td>
             </tr>)}{!shownEmployees.length && <tr><td colSpan={6} className="empty-cell">No employees match these filters.</td></tr>}</tbody>
           </table></div>
-          <div className="department-table-footer"><span>Showing {shownEmployees.length} employees</span><button className="secondary-btn" onClick={() => void loadDetails(details.id)}><RefreshCw size={14}/> Refresh</button></div>
+           <div className="department-table-footer"><span>Showing {shownEmployees.length} employees</span></div>
         </div>
       </>}
     </div>}
@@ -4268,7 +4291,6 @@ function App() {
               <select className="date-input employee-filter" value={employeeFaceFilter} onChange={e=>setEmployeeFaceFilter(e.target.value)}>
                 <option value="all">All face statuses</option><option value="complete">Enrollment complete</option><option value="needs_attention">Needs attention</option><option value="not_enrolled">Not enrolled</option>
               </select>
-              <button className="icon-btn" onClick={refresh} title="Refresh directory" aria-label="Refresh directory"><RefreshCw size={17}/></button>
             </div>
             <div className="employee-results-heading"><div><h2>Employees</h2><p>{employees.length} records match the current filters</p></div><span className="event-count">{employees.length} shown</span></div>
             <div className="table-wrap employee-table-wrap"><table className="employee-directory-table"><thead><tr><th>EMPLOYEE ID</th><th>EMPLOYEE</th><th>DEPARTMENT</th><th>FACE ENROLLMENT</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>
