@@ -6,7 +6,6 @@
 - Offline face recognition, local punch storage and queued synchronization belong to the dedicated native Android terminal APK. Keep its Android Keystore storage, local YuNet/SFace pipeline and sync worker independent from browser terminal code.
 - Direct web-terminal users to the official Android app download page: https://www.atendease.com/download.
 
-
 ## Implemented in this branch
 - IndexedDB stores pending punch metadata and a company-scoped offline employee directory.
 - The backend exposes an authenticated `GET /api/terminal/offline-bundle` endpoint containing only the signed-in company's active employees, compatible 128-value SFace templates, model version, similarity threshold and terminal settings. Enrollment photographs are not returned.
@@ -24,7 +23,7 @@
 - Verify on the actual native Android APK: first provisioning online, airplane-mode cold start, camera permissions, local recognition, app restart, storage pressure and reconnection.
   
 ## Important operational status
-**Offline attendance is not yet enabled.** The new preparation action only downloads and encrypts the employee/template directory; the existing camera terminal remains online-only. Do not tell customers that this branch currently records attendance offline.
+**Browser offline attendance is not enabled.** The web Face terminal always requires a live connection to verify employees and record punches. The native Android APK has its own offline attendance implementation and must be prepared and tested independently. Do not use browser cached employee data as evidence that the web terminal can record offline.
 
 ## Security notes
 - No original face photos are copied into browser storage.
