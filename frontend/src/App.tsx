@@ -7,7 +7,7 @@ import {
   Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft, Bell, BellOff, CircleHelp
 } from 'lucide-react'
 import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, type Employee, type EmployeeStatistics, type EmployeeDepartmentHistory, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, notificationsApi, type NotificationConfig, type AttendanceSettings, type CompanyProfile, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
-import { classifyCameraError, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
+import { classifyCameraError, describeBackendFailure, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
 import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyReportUtils.js'
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
 import { formatAtendeaseDate, formatAtendeaseTime, formatAtendeaseDateTime } from './dateTimeUtils.js'
@@ -1040,6 +1040,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
   const [cameraStatus,setCameraStatus] = useState<'starting'|'ready'|'permission'|'unavailable'>('starting')
   const [backendStatus,setBackendStatus] = useState<'checking'|'connected'|'offline'|'auth'|'blocked'|'error'>('checking')
   const backendOnlineRef = useRef(false)
+  const backendFailureMessageRef = useRef('The attendance server is unavailable. Please wait and try again.')
   const authLogoutTriggeredRef = useRef(false)
   const [cameraRetryKey,setCameraRetryKey] = useState(0)
   const [serviceState,setServiceState] = useState<'starting'|'ready'|'recognizing'|'locked'|'offline'>('starting')
@@ -1067,12 +1068,14 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
         await settingsApi.terminalConfig()
         if(!active)return
         backendOnlineRef.current=true
+        backendFailureMessageRef.current=''
         setBackendStatus('connected')
         setMessage('Attendance service is connected. The browser terminal is ready.')
       }catch(error){
         if(!active)return
         backendOnlineRef.current=false
         const failure=describeBackendFailure(error)
+        backendFailureMessageRef.current=failure.message
         if(failure.kind==='auth'){
           setBackendStatus('auth')
           setMessage(failure.message)
@@ -1195,7 +1198,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
           const cameraTrack = streamRef.current?.getVideoTracks()[0]
           if (configLoaded && !backendOnlineRef.current) {
             setServiceState('offline')
-            setMessage('Attendance service is offline. No punch can be recorded until the connection returns.')
+            setMessage(backendFailureMessageRef.current || 'The attendance server is unavailable. Please wait and try again.')
             await sleep(900)
             continue
           }
@@ -1589,7 +1592,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
     : backendStatus==='auth' ? 'Sign-in required'
     : backendStatus==='blocked' ? 'Access restricted'
     : backendStatus==='error' ? 'Service error'
-    : backendStatus==='offline' ? 'Connection problem' : 'Checking service'
+    : backendStatus==='offline' ? 'Connection problem' : backendStatus==='checking' ? 'Checking service' : 'Needs attention'
   const dateLabel = formatAtendeaseDate(currentTime)
   const timeLabel = formatAtendeaseTime(currentTime)
   const isCameraReady = cameraStatus==='ready'
@@ -1620,7 +1623,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
           {backendStatus==='connected'?<Wifi size={14}/>:<WifiOff size={14}/>} {backendLabel}
         </span>
       </div>
-      <a className="secondary-btn terminal-android-download" href="https://www.atendease.com/download" target="_blank" rel="noreferrer">
+      <a className="secondary-btn terminal-install-toggle terminal-android-download" href="https://www.atendease.com/download" target="_blank" rel="noreferrer">
         <Download size={15}/> Get the Android app
       </a>
     </div>
@@ -1681,8 +1684,8 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
             </div>
           : <div className="terminal-idle-state">
               <div className="terminal-idle-icon"><ScanFace size={42}/></div>
-              <strong>{backendStatus==='auth'?'Terminal login expired':backendStatus==='offline'?'Attendance service offline':!isCameraReady?'Camera is not ready':recognitionStep==='multiple'?'Please scan one person at a time':recognitionStep==='unknown'?'Employee not recognized':recognitionStep==='recognizing'?'Verifying your identity':recognitionStep==='face_detected'?'Face detected':'Ready when you are'}</strong>
-              <p>{backendStatus==='auth'?'The saved terminal session is no longer valid. Sign in again to continue.':backendStatus==='offline'?'Please wait for the attendance service to reconnect.':!isCameraReady?'Use the camera recovery option to restore the preview.':recognitionStep==='multiple'?'Only one employee should stand in front of the camera.':recognitionStep==='unknown'?'Please try again with your face clearly visible. Contact an administrator if recognition keeps failing.':recognitionStep==='recognizing'?'Keep your face visible while the terminal verifies your identity.':recognitionStep==='face_detected'?'Keep looking straight at the camera.':'Step in front of the camera to begin your attendance scan.'}</p>
+              <strong>{backendStatus==='auth'?'Sign-in required':backendStatus==='blocked'?'Attendance access unavailable':backendStatus==='error'?'Attendance service needs attention':backendStatus==='offline'?'Attendance service unavailable':!isCameraReady?'Camera is not ready':recognitionStep==='multiple'?'Please scan one person at a time':recognitionStep==='unknown'?'Employee not recognized':recognitionStep==='recognizing'?'Verifying your identity':recognitionStep==='face_detected'?'Face detected':'Ready when you are'}</strong>
+              <p>{backendStatus==='auth'?'Your sign-in is no longer valid. Please sign in again to continue.':backendStatus==='blocked'||backendStatus==='error'?message:backendStatus==='offline'?message:!isCameraReady?'Use the camera recovery option to restore the preview.':recognitionStep==='multiple'?'Only one employee should stand in front of the camera.':recognitionStep==='unknown'?'Please try again with your face clearly visible. Contact an administrator if recognition keeps failing.':recognitionStep==='recognizing'?'Keep your face visible while the terminal verifies your identity.':recognitionStep==='face_detected'?'Keep looking straight at the camera.':'Step in front of the camera to begin your attendance scan.'}</p>
             </div>}
 
         {manualScanButtonEnabled&&<button className="primary-btn terminal-scan-button" disabled={!scanArmed||scanInProgress||terminalUnavailable} onClick={startManualScan}>
