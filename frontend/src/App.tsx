@@ -1070,7 +1070,6 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
         backendOnlineRef.current=true
         backendFailureMessageRef.current=''
         setBackendStatus('connected')
-        setMessage('Attendance service is connected. The browser terminal is ready.')
       }catch(error){
         if(!active)return
         backendOnlineRef.current=false
@@ -1461,16 +1460,25 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
           }
           await sleep(650)
         } catch (error) {
-          const failure = describePunchFailure(error)
-          if(failure.connectionLost) {
+          const failure = describeBackendFailure(error)
+          backendFailureMessageRef.current = failure.message
+          if (failure.kind === 'auth') {
+            backendOnlineRef.current = false
+            setBackendStatus('auth')
+            if (onLogout && !authLogoutTriggeredRef.current) {
+              authLogoutTriggeredRef.current = true
+              onLogout()
+            }
+          } else if (failure.kind === 'blocked') {
+            backendOnlineRef.current = false
+            setBackendStatus('blocked')
+          } else if (failure.kind === 'connection' || failure.kind === 'service') {
             backendOnlineRef.current = false
             setBackendStatus('offline')
-            setServiceState('offline')
           } else {
-            // Recognition model/service failures do not necessarily mean the
-            // API or database connection is down.
-            setServiceState('ready')
+            setBackendStatus('error')
           }
+          setServiceState('offline')
           setMessage(failure.message)
           await sleep(1800)
         }
