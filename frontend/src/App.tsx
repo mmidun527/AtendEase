@@ -1040,7 +1040,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
   const [cameraStatus,setCameraStatus] = useState<'starting'|'ready'|'permission'|'unavailable'>('starting')
   const [backendStatus,setBackendStatus] = useState<'checking'|'connected'|'offline'|'auth'|'blocked'|'error'>('checking')
   const backendOnlineRef = useRef(false)
-  const backendFailureMessageRef = useRef('The attendance server is unavailable. Please wait and try again.')
+  const backendFailureMessageRef = useRef('')
   const authLogoutTriggeredRef = useRef(false)
   const [cameraRetryKey,setCameraRetryKey] = useState(0)
   const [serviceState,setServiceState] = useState<'starting'|'ready'|'recognizing'|'locked'|'offline'>('starting')
@@ -1068,7 +1068,10 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
         await settingsApi.terminalConfig()
         if(!active)return
         backendOnlineRef.current=true
-        backendFailureMessageRef.current=''
+        if(backendFailureMessageRef.current){
+          backendFailureMessageRef.current=''
+          setMessage('The attendance service has reconnected. You can continue.')
+        }
         setBackendStatus('connected')
       }catch(error){
         if(!active)return
@@ -1672,7 +1675,6 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
           </div>}
         {backendStatus==='offline'&&<div className="terminal-offline-note"><WifiOff size={15}/> Attendance is paused until the backend reconnects. No automatic punch retry is being sent.</div>}
         {backendStatus==='auth'&&<div className="terminal-offline-note"><ShieldCheck size={15}/> Your sign-in is no longer valid. Sign in again to continue. {onLogout&&<button className="secondary-btn" onClick={onLogout}>Sign in again</button>}</div>}
-        {(backendStatus==='blocked'||backendStatus==='error')&&<div className="terminal-offline-note"><AlertCircle size={15}/>{message}</div>}
         <p className="attendance-disclaimer">Keep this page open in the foreground and keep the phone powered. Android may suspend camera access when the screen sleeps or the browser is sent to the background.</p>
       </div>
 
