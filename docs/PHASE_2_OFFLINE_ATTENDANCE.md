@@ -1,10 +1,17 @@
 # Phase 2 — Offline Attendance (implementation progress)
 
+## Current product boundary
+- The web application's Face terminal is an online-only browser terminal. It does not record attendance while offline.
+- The earlier browser prototype's **Prepare offline data** action has been removed from the web terminal UI. Cached browser employee data and similarity-matching helpers are not an enabled attendance workflow.
+- Offline face recognition, local punch storage and queued synchronization belong to the dedicated native Android terminal APK. Keep its Android Keystore storage, local YuNet/SFace pipeline and sync worker independent from browser terminal code.
+- Direct web-terminal users to the official Android app download page: https://www.atendease.com/download.
+
+
 ## Implemented in this branch
 - IndexedDB stores pending punch metadata and a company-scoped offline employee directory.
 - The backend exposes an authenticated `GET /api/terminal/offline-bundle` endpoint containing only the signed-in company's active employees, compatible 128-value SFace templates, model version, similarity threshold and terminal settings. Enrollment photographs are not returned.
 - Offline directory data is encrypted at rest with AES-256-GCM. The encryption key is derived from the signed-in bearer token using PBKDF2-SHA-256 (310,000 iterations); the random salt and IV are stored alongside ciphertext.
-- The terminal UI has a **Prepare offline data** action, which fetches and stores the encrypted directory while online, and displays its prepared state and pending punch count.
+- An earlier browser-terminal prototype exposed a **Prepare offline data** action. It has been removed from the current web terminal because the browser recognition and offline-punch workflow was never completed.
 - A pure local cosine-similarity matcher compares a supplied 128-value probe embedding against the cached SFace templates using the server's configured threshold.
 - Service-worker navigation now falls back to the cached application shell rather than always displaying the offline holding page.
 - Unit tests cover punch record validation and cosine-similarity matching.
@@ -14,7 +21,7 @@
 - Integrate that inference pipeline into the terminal, including no-face/multiple-face states, frame stability, cooldown and re-arm behavior.
 - Persist actual offline IN/OUT events only after local recognition is verified, with company ID, employee ID, UUID, original device timestamp, creation timestamp, clock offset and pending state.
 - Add safe server reconciliation/idempotency in Phase 3; do not post offline records to the existing one-time-token auto-punch endpoint.
-- Verify on the actual Android PWA: install and first provisioning online, airplane-mode cold start, camera permissions, local recognition, app restart, storage pressure and reconnection.
+- Verify on the actual native Android APK: first provisioning online, airplane-mode cold start, camera permissions, local recognition, app restart, storage pressure and reconnection.
   
 ## Important operational status
 **Offline attendance is not yet enabled.** The new preparation action only downloads and encrypts the employee/template directory; the existing camera terminal remains online-only. Do not tell customers that this branch currently records attendance offline.
