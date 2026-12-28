@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { classifyCameraError, describePunchFailure } from '../src/terminalStatus.js'
+import { classifyCameraError, describeBackendFailure, describePunchFailure } from '../src/terminalStatus.js'
 
 test('camera permission failures are explained without browser exception text', () => {
   const result = classifyCameraError({ name: 'NotAllowedError', message: 'Permission denied by browser' })
@@ -60,4 +60,34 @@ test('face recognition service outage is not classified as network disconnection
   const result = describePunchFailure(new Error('Request failed (503)'))
   assert.equal(result.kind, 'service')
   assert.equal(result.connectionLost, false)
+})
+
+test('only an actual HTTP 401 is treated as an invalid sign-in', () => {
+  const result = describeBackendFailure(Object.assign(new Error('Request failed (401)'), { status: 401 }))
+  assert.equal(result.kind, 'auth')
+  assert.match(result.message, /sign in again/i)
+})
+
+test('server errors mentioning expired are not misclassified as expired login', () => {
+  const result = describeBackendFailure(Object.assign(new Error('A temporary cache entry expired'), { status: 503 }))
+  assert.equal(result.kind, 'service')
+  assert.doesNotMatch(result.message, /sign in again/i)
+})
+
+test('company access restrictions explain the cause without logging the user out', () => {
+  const result = describeBackendFailure(Object.assign(new Error('This company subscription has expired.'), { status: 403 }))
+  assert.equal(result.kind, 'blocked')
+  assert.match(result.message, /subscription/i)
+})
+
+test('network failures are explained as connection problems', () => {
+  const result = describeBackendFailure(new TypeError('Failed to fetch'))
+  assert.equal(result.kind, 'connection')
+  assert.match(result.message, /internet connection/i)
+})
+
+test('HTTP 403 punch failures are not reported as expired sessions', () => {
+  const result = describePunchFailure(Object.assign(new Error('Company workspace unavailable'), { status: 403 }))
+  assert.equal(result.kind, 'access')
+  assert.doesNotMatch(result.title, /expired/i)
 })
