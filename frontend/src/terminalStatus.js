@@ -141,7 +141,7 @@ export function describePunchFailure(error) {
       connectionLost: true,
     }
   }
-  if (value.includes('503') || value.includes('service unavailable') || value.includes('face recognition service')) {
+  if (status >= 500 || value.includes('503') || value.includes('service unavailable') || value.includes('face recognition service')) {
     return {
       kind: 'service',
       title: 'Recognition service unavailable',
