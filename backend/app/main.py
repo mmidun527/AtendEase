@@ -31,7 +31,7 @@ from . import models
 from .report_service import build_monthly_report, build_advanced_monthly_report
 from .report_export import create_monthly_workbook
 from .attendance_management import build_attendance_rows, build_attendance_analytics, query_punch_events, export_rows
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import Response, StreamingResponse, JSONResponse
 from pydantic import BaseModel, Field
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -414,6 +414,28 @@ app = FastAPI(
     version=APP_VERSION,
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(Exception)
+async def record_unhandled_system_error(request: Request, exc: Exception):
+    error_id = uuid.uuid4().hex
+    logger.exception("Unhandled AtendEase API error %s on %s %s", error_id, request.method, request.url.path)
+    db = SessionLocal()
+    try:
+        db.add(models.DeveloperAuditLog(
+            actor_username="System",
+            action="system.error",
+            entity_type="system_error",
+            entity_id=error_id,
+            details=_json.dumps({"method": request.method, "path": request.url.path, "error_type": type(exc).__name__}, ensure_ascii=False),
+        ))
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Could not persist system error event %s", error_id)
+    finally:
+        db.close()
+    return JSONResponse(status_code=500, content={"detail": "An unexpected server error occurred.", "error_id": error_id})
 
 
 
