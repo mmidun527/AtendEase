@@ -12,7 +12,7 @@ import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyRep
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
 import { formatAtendeaseDate, formatAtendeaseTime, formatAtendeaseDateTime } from './dateTimeUtils.js'
 
-type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review' | 'Notifications'
+type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Terminal setup' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review' | 'Notifications'
 
 const navGroups = [
   { label: 'OVERVIEW', items: [
@@ -21,7 +21,7 @@ const navGroups = [
   { label: 'ATTENDANCE MANAGEMENT', items: [
     { label: 'Attendance' as Page, icon: Clock3 },
     { label: 'Session review' as Page, icon: AlertCircle },
-    { label: 'Face terminal' as Page, icon: ScanFace },
+    { label: 'Terminal setup' as Page, icon: ScanFace },
   ]},
   { label: 'PEOPLE MANAGEMENT', items: [
     { label: 'Employees' as Page, icon: Users },
@@ -2651,6 +2651,7 @@ function NotificationHistoryPage({onNavigate}:{onNavigate:(page:Page)=>void}) {
         <p>Review important updates and activity across your company workspace.</p>
       </div>
       <div className="notification-history-actions">
+        <NotificationSettingsCard />
         <span className="notification-unread-count">{unreadCount} unread</span>
         <button className="secondary-btn" type="button" onClick={markAllRead} disabled={unreadCount===0||markingAll}>
           <CheckCircle2 size={15}/>{markingAll?'Marking…':'Mark all as read'}
@@ -2681,6 +2682,7 @@ function NotificationHistoryPage({onNavigate}:{onNavigate:(page:Page)=>void}) {
 
 function NotificationSettingsCard() {
   const [config,setConfig] = useState<NotificationConfig|null>(null)
+  const [expanded,setExpanded] = useState(false)
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
   const [notice,setNotice] = useState('')
@@ -2740,7 +2742,12 @@ function NotificationSettingsCard() {
     } finally { setBusy(false) }
   }
 
-  return <section className="settings-card settings-config-card">
+  return <>
+    <button type="button" className="notification-preference-trigger" onClick={()=>setExpanded(true)} disabled={!config} title={config?.enabled?'Notifications enabled — manage preferences':'Notifications disabled — manage preferences'} aria-label={config?.enabled?'Manage notifications (enabled)':'Manage notifications (disabled)'}>
+      {config?.enabled ? <Bell size={19}/> : <BellOff size={19}/>}
+    </button>
+    {expanded && <Modal title="Notification preferences" subtitle="Control push notifications for this browser or installed Android PWA." onClose={()=>setExpanded(false)}>
+    <section className="settings-config-card">
     <div className="settings-card-heading">
       <span className="settings-card-heading-icon"><Bell size={17}/></span>
       <div><h3>Browser & mobile push notifications</h3><p>Receive important company account updates on this browser or installed Android PWA.</p></div>
@@ -2761,7 +2768,9 @@ function NotificationSettingsCard() {
       </button>
     </div>
     {!config?.available && config && <p className="privacy-note">Server push delivery is not configured. The platform administrator must set the VAPID public/private keys before subscriptions can be enabled.</p>}
-  </section>
+    </section>
+    </Modal>}
+  </>
 }
 
 function AdminSettingsPage({ onStartTour }: { onStartTour: () => void }) {
@@ -3171,7 +3180,6 @@ function AdminSettingsPage({ onStartTour }: { onStartTour: () => void }) {
               </div>
             </form>}
           </section>
-          <NotificationSettingsCard />
           <div className="settings-overview-bottom">
             <div className="settings-card settings-overview-guidance">
               <div className="settings-card-heading"><span className="settings-card-heading-icon"><ShieldCheck size={17} /></span><div><h3>Configuration guidance</h3><p>Keep your attendance setup aligned with company policy.</p></div></div>
@@ -3510,7 +3518,7 @@ function DailyAttendanceOverview({
 
   const quickActions=[
     {label:'Add employee',description:'Register a team member',icon:Plus,action:onAddEmployee},
-    {label:'Face terminal',description:'Open the attendance camera',icon:ScanFace,action:()=>onNavigate('Face terminal')},
+    {label:'Terminal setup',description:'Set up the Android attendance app',icon:ScanFace,action:()=>onNavigate('Terminal setup')},
     {label:'View attendance',description:'See today’s attendance records',icon:Clock3,action:()=>onNavigate('Attendance')},
     {label:'Review pending punches',description:'Resolve attendance reviews',icon:AlertCircle,action:()=>onNavigate('Session review')},
     {label:'Monthly reports',description:'View summaries and exports',icon:FileSpreadsheet,action:()=>onNavigate('Monthly reports')},
@@ -4343,7 +4351,7 @@ function App() {
         onDataChanged={refresh}
       />}
 
-      {page === 'Face terminal' && <FaceTerminal />}
+      {page === 'Terminal setup' && <TerminalSetupPage />}
 
       {page === 'Attendance' && <AttendancePage onViewEmployee={(employeeId)=>{const employee=allEmployees.find(item=>item.id===employeeId);if(employee){setSelectedEmployee(employee);setPage('Employees')}}} />}
       {page === 'Monthly reports' && <MonthlyReportsPage />}
@@ -4383,7 +4391,7 @@ function App() {
     </div>}
 
         {employeeImportModal && <EmployeeImportModal onClose={()=>setEmployeeImportModal(false)} onComplete={async()=>{await refresh();setNotice('Employee import completed.')}}/>}
-    {employeeModal && <EmployeeModal departments={departments} employees={allEmployees} loading={loading} onClose={() => setEmployeeModal(false)} onSave={saveEmployee}/>} 
+    {employeeModal && <EmployeeModal departments={departments} employees={allEmployees} loading={loading} onClose={() => setEmployeeModal(false)} onCreateDepartment={()=>{setEmployeeModal(false);setPage('Departments')}} onSave={saveEmployee}/>} 
     {departmentModal && <DepartmentModal loading={loading} onClose={() => setDepartmentModal(false)} onSave={saveDepartment}/>}
     {sampleScanEmployee && <EmployeeSampleScanModal employee={sampleScanEmployee} onClose={() => setSampleScanEmployee(null)} />}
         {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => setCameraEmployee(null)} onComplete={async () => {
@@ -4546,7 +4554,7 @@ function SystemLine({label,value,ok}:{label:string;value:string;ok?:boolean}) {
   return <div className="system-line"><span>{label}</span><span className={ok ? 'status-ok' : 'status-wait'}>{value}</span></div>
 }
 
-function EmployeeModal({departments,employees,loading,onClose,onSave}:{departments:Department[];employees:Employee[];loading:boolean;onClose:()=>void;onSave:(p:{employee_code:string;full_name:string;department_id:number|null})=>void}) {
+function EmployeeModal({departments,employees,loading,onClose,onSave,onCreateDepartment}:{departments:Department[];employees:Employee[];loading:boolean;onClose:()=>void;onSave:(p:{employee_code:string;full_name:string;department_id:number|null})=>void;onCreateDepartment:()=>void}) {
   const [code,setCode] = useState('')
   const [name,setName] = useState('')
   const [department,setDepartment] = useState('')
@@ -4556,7 +4564,7 @@ function EmployeeModal({departments,employees,loading,onClose,onSave}:{departmen
       <label>Employee ID<input required value={code} onChange={e=>setCode(e.target.value)} placeholder="e.g. EMP001" pattern="[A-Za-z0-9_-]+" /></label>
       <label>Employee full name<input required value={name} onChange={e=>setName(e.target.value)} placeholder="Enter employee name"/></label>
       {nameMatches.length>0&&<div className="employee-duplicate-warning"><strong>Similar employee name found</strong><span>{nameMatches.map(employee=>employee.employee_code).join(', ')} already use this name. Confirm this is a different person before continuing. Employee names can legitimately repeat; employee IDs must be unique.</span></div>}
-      <label>Department<select value={department} onChange={e=>setDepartment(e.target.value)}><option value="">Unassigned</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
+      {departments.length===0 ? <div className="employee-no-departments"><strong>No departments created yet</strong><span>Create a department to organize employees and select it here. You can also leave this employee unassigned for now.</span><button type="button" className="text-action" onClick={onCreateDepartment}>+ Create department</button></div> : <label>Department<select value={department} onChange={e=>setDepartment(e.target.value)}><option value="">Unassigned</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
       <div className="form-actions"><button type="button" className="secondary-btn" onClick={onClose}>Cancel</button><button className="primary-btn" disabled={loading}>{loading?'Saving...':'Create employee'}</button></div>
     </form>
   </Modal>
@@ -4690,6 +4698,18 @@ function EmployeeSampleScanModal({employee,onClose}:{employee:Employee;onClose:(
     </div>
     <p className="privacy-note"><ShieldCheck size={14}/> The live sample image and recognition result are used only for this test and are not stored. This endpoint only reads the existing company face templates; it does not change embeddings, create punch tokens, generate attendance punches, or affect attendance calculations. Close this window to discard the temporary sample.</p>
   </Modal>
+}
+
+function TerminalSetupPage() {
+  return <section className="page-stack terminal-setup-page">
+    <div className="page-heading"><div><div className="eyebrow">ATTENDANCE DEVICE</div><h1>Attendance terminal setup</h1><p>Use the AtendEase Android application as your company’s primary face-scanning attendance terminal.</p></div></div>
+    <div className="panel terminal-setup-card">
+      <div className="terminal-setup-icon"><ScanFace size={28}/></div>
+      <div><h2>Set up your Android attendance terminal</h2><p>Download the official Android app, install it on your company-controlled phone or tablet, then sign in using your company username and password. The terminal opens automatically after sign-in.</p></div>
+      <div className="terminal-setup-actions"><a className="primary-btn" href="https://www.atendease.com/download" target="_blank" rel="noreferrer"><Download size={16}/> Download Android app <ArrowRight size={15}/></a><a className="secondary-btn" href="https://www.atendease.com/download" target="_blank" rel="noreferrer">View installation instructions</a></div>
+    </div>
+    <div className="panel terminal-setup-guidance"><h2>Before the first scan</h2><ul><li>Install AtendEase on a company-controlled Android device.</li><li>Sign in with your company credentials.</li><li>Allow camera access when Android requests it.</li><li>Keep the device connected to power and positioned where employees can scan.</li><li>Check the terminal’s sync status in the Android app.</li></ul><p>Device registration, session renewal and revocation remain available under Settings → Terminal sessions.</p></div>
+  </section>
 }
 
 function FaceCaptureModal({employee,onClose,onComplete}:{employee:Employee;onClose:()=>void;onComplete:()=>void}) {
