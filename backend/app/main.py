@@ -5327,6 +5327,7 @@ def developer_system(_dev=Depends(_require_developer),db:Session=Depends(get_db)
     from shutil import disk_usage
     import platform
     out={"api":"healthy","database":"connected","app_version":APP_VERSION,"database_dialect":engine.dialect.name,"python_version":platform.python_version()}
+    out["deployment"]={"provider":"Render" if os.getenv("RENDER") else "Unknown","service_name":os.getenv("RENDER_SERVICE_NAME"),"deployment_id":os.getenv("RENDER_DEPLOY_ID"),"commit":os.getenv("RENDER_GIT_COMMIT"),"created_at":os.getenv("RENDER_DEPLOY_CREATED_AT")}
     try: db.execute(text("SELECT 1"))
     except Exception: out["database"]="unavailable"
     try:
@@ -5337,6 +5338,60 @@ def developer_system(_dev=Depends(_require_developer),db:Session=Depends(get_db)
     out["face_models"]={"yunet":(model_dir/"face_detection_yunet_2023mar.onnx").exists(),"sface":(model_dir/"face_recognition_sface_2021dec.onnx").exists()}
     out["private_storage_path_exists"]=PRIVATE_DATA_DIR.exists()
     return out
+
+
+@app.get("/api/developer/monitoring")
+def developer_monitoring(_dev=Depends(_require_developer), db: Session=Depends(get_db)):
+    """Small operational snapshot of offline attendance sync outcomes."""
+    since = datetime.utcnow() - timedelta(days=7)
+    recent = db.query(
+        models.OfflinePunchReceipt,
+        models.Company.company_name.label("company_name"),
+    ).outerjoin(
+        models.Company, models.Company.id == models.OfflinePunchReceipt.company_id,
+    ).filter(
+        models.OfflinePunchReceipt.received_at >= since,
+    )
+    accepted = db.query(models.OfflinePunchReceipt).filter(
+        models.OfflinePunchReceipt.received_at >= since,
+        models.OfflinePunchReceipt.status == "accepted",
+    ).count()
+    pending = db.query(models.OfflinePunchReceipt).filter(
+        models.OfflinePunchReceipt.received_at >= since,
+        models.OfflinePunchReceipt.status == "pending_review",
+    ).count()
+    rows = recent.filter(
+        models.OfflinePunchReceipt.status == "pending_review",
+    ).order_by(
+        models.OfflinePunchReceipt.received_at.desc(),
+        models.OfflinePunchReceipt.id.desc(),
+    ).limit(25).all()
+    return {
+        "period_days": 7,
+        "sync": {
+            "accepted_events": accepted,
+            "pending_review_events": pending,
+            "last_receipt_at": db.query(func.max(models.OfflinePunchReceipt.received_at)).scalar(),
+        },
+        "recent_sync_reviews": [
+            {
+                "id": receipt.id,
+                "company_id": receipt.company_id,
+                "company_name": company_name or f"Company #{receipt.company_id}",
+                "device_id": receipt.device_id,
+                "employee_id": receipt.employee_id,
+                "event_type": receipt.event_type,
+                "status": receipt.status,
+                "reason": receipt.reason,
+                "received_at": receipt.received_at.isoformat() if receipt.received_at else None,
+            }
+            for receipt, company_name in rows
+        ],
+        "backend_error_history": {
+            "available": False,
+            "message": "Persistent backend error history is not currently collected by AtendEase.",
+        },
+    }
 
 
 
