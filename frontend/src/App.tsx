@@ -1902,7 +1902,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
   </form></div>
 }
 function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
-  const [tab,setTab]=useState<'Overview'|'Companies'|'User Management'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Testing'>('Overview')
+  const [tab,setTab]=useState<'Overview'|'Companies'|'User Management'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Platform Monitoring'|'Testing'>('Overview')
   const [companyDirectory,setCompanyDirectory]=useState<any[]>([])
   const [companyDirectorySearch,setCompanyDirectorySearch]=useState('')
   const [companyDirectoryStatus,setCompanyDirectoryStatus]=useState('all')
@@ -1932,6 +1932,9 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [plans,setPlans]=useState<SubscriptionPlan[]>([])
   const [audit,setAudit]=useState<any[]>([])
   const [system,setSystem]=useState<any>(null)
+  const [monitoring,setMonitoring]=useState<any>(null)
+  const [monitoringLoading,setMonitoringLoading]=useState(false)
+  const [frontendOnline,setFrontendOnline]=useState(typeof navigator==='undefined'?true:navigator.onLine)
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
   const [loading,setLoading]=useState(false)
@@ -1972,7 +1975,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [terminalLoading,setTerminalLoading]=useState(false)
   const [terminalRenewingId,setTerminalRenewingId]=useState('')
   const [terminalRenewingAll,setTerminalRenewingAll]=useState(false)
-  const tabs:('Overview'|'Companies'|'User Management'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Testing')[]=['Overview','Companies','User Management','Terminal sessions','Plans','Audit','System','Testing']
+  const tabs:('Overview'|'Companies'|'User Management'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Platform Monitoring'|'Testing')[]=['Overview','Companies','User Management','Terminal sessions','Plans','Audit','System','Platform Monitoring','Testing']
   async function loadAll(){
     setLoading(true);setError('')
     try{const [o,p,a,s]=await Promise.all([developerApi.overview(),developerApi.plans(),developerApi.audit(),developerApi.system()]);setData(o);setPlans(p);setAudit(a);setSystem(s)}
@@ -2026,6 +2029,9 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
     }catch(e){setError(e instanceof Error?e.message:'Could not update user account')}
     finally{setUserActionLoading(false)}
   }
+  useEffect(()=>{if(tab==='Platform Monitoring')void loadMonitoring()},[tab])
+  useEffect(()=>{const online=()=>setFrontendOnline(true),offline=()=>setFrontendOnline(false);window.addEventListener('online',online);window.addEventListener('offline',offline);return()=>{window.removeEventListener('online',online);window.removeEventListener('offline',offline)}},[])
+  async function loadMonitoring(){setMonitoringLoading(true);setError('');try{const [snapshot,health]=await Promise.all([developerApi.monitoring(),developerApi.system()]);setMonitoring(snapshot);setSystem(health)}catch(e){setError(e instanceof Error?e.message:'Could not load platform monitoring data')}finally{setMonitoringLoading(false)}}
   useEffect(()=>{if(tab==='Terminal sessions')void loadTerminalRows()},[tab])
   async function loadTerminalRows(){
     setTerminalLoading(true);setError('')
@@ -2415,6 +2421,28 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
           {!terminalRows.length&&<tr><td colSpan={6} className="empty-cell">{terminalLoading?'Loading terminal sessions…':'No terminal login sessions match this filter.'}</td></tr>}
         </tbody></table></div>
         <p className="dev-muted">Security: renewal is restricted to non-revoked sessions for active terminal accounts in active companies. All renewal actions are recorded in the developer audit log. For a revoked session, sign in on the terminal device again.</p>
+      </div>}
+      {tab==='Platform Monitoring'&&<div className="dev-panel">
+        <div className="dev-employee-cleanup-toolbar"><div><h2>Platform monitoring</h2><p className="dev-muted">Operational health and offline attendance reconciliation across company workspaces.</p></div><button className="secondary-btn" type="button" onClick={()=>void loadMonitoring()} disabled={monitoringLoading}>{monitoringLoading?'Refreshing…':'Refresh status'}</button></div>
+        <div className="dev-kpis">
+          {[{label:'Backend API',value:system?.api||'Unknown'},{label:'Database',value:system?.database||'Unknown'},{label:'Browser network',value:frontendOnline?'Online':'Offline'},{label:'Sync events accepted · 7 days',value:monitoring?.sync?.accepted_events??'—'},{label:'Sync events needing review · 7 days',value:monitoring?.sync?.pending_review_events??'—'}].map(item=><div className="dev-kpi" key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}
+        </div>
+        <h3>Service availability</h3>
+        <div className="system-line"><span>Backend API</span><strong>{system?.api||'Not checked'}</strong></div>
+        <div className="system-line"><span>Database connection</span><strong>{system?.database||'Not checked'}</strong></div>
+        <div className="system-line"><span>Browser network connection</span><strong>{frontendOnline?'Online':'Offline'}</strong></div>
+        <div className="system-line"><span>Last attendance sync receipt</span><strong>{monitoring?.sync?.last_receipt_at?formatAtendeaseDateTime(monitoring.sync.last_receipt_at):'No sync receipts recorded'}</strong></div>
+        <h3>Failed / review-required attendance synchronization</h3>
+        <p className="dev-muted">Shows offline attendance events that the server placed in pending review during the last 7 days. These are not necessarily transport failures; they require administrator review.</p>
+        <div className="dev-table"><table><thead><tr><th>Received</th><th>Company</th><th>Device</th><th>Employee ID</th><th>Event</th><th>Reason</th></tr></thead><tbody>{(monitoring?.recent_sync_reviews||[]).map((item:any)=><tr key={item.id}><td>{item.received_at?formatAtendeaseDateTime(item.received_at):'—'}</td><td>{item.company_name}</td><td>{item.device_id}</td><td>{item.employee_id}</td><td>{item.event_type}</td><td>{item.reason||'Administrator review required'}</td></tr>)}{!monitoring?.recent_sync_reviews?.length&&<tr><td colSpan={6} className="empty-cell">{monitoringLoading?'Loading synchronization records…':'No review-required offline sync events in the last 7 days.'}</td></tr>}</tbody></table></div>
+        <h3>Deployment information</h3>
+        <div className="system-line"><span>Backend deployment provider</span><strong>{system?.deployment?.provider||'Unknown'}</strong></div>
+        <div className="system-line"><span>Service</span><strong>{system?.deployment?.service_name||'Not exposed by hosting environment'}</strong></div>
+        <div className="system-line"><span>Running deployment ID</span><strong>{system?.deployment?.deployment_id||'Not exposed by hosting environment'}</strong></div>
+        <div className="system-line"><span>Running commit</span><strong>{system?.deployment?.commit||'Not exposed by hosting environment'}</strong></div>
+        <p className="dev-muted">This identifies the deployment currently serving the API. A historical last-successful-deployment timeline is not available from the current backend configuration.</p>
+        <h3>Recent backend errors</h3>
+        <p className="dev-muted">{monitoring?.backend_error_history?.message||'Persistent backend error history is not currently collected by AtendEase. Use the hosting provider runtime logs to investigate server exceptions.'}</p>
       </div>}
       {tab==='System'&&<div className="dev-grid"><div className="dev-panel"><h2>Service health</h2>{[['API',system?.api],['Database',system?.database],['Version',system?.app_version],['Database engine',system?.database_dialect],['Python',system?.python_version],['Private storage path',system?.private_storage_path_exists?'Available':'Missing'],['YuNet model',system?.face_models?.yunet?'Available':'Missing'],['SFace model',system?.face_models?.sface?'Available':'Missing']].map(([k,v])=><div className="system-line" key={String(k)}><span>{k}</span><strong>{v??'—'}</strong></div>)}</div><div className="dev-panel"><h2>Disk usage</h2><p className="dev-muted">Filesystem metrics for private data volume or app directory.</p><strong>{system?.disk?.free_bytes?bytes(system.disk.free_bytes)+' free':'—'}</strong><div className="dev-pre">{system?.disk?JSON.stringify(system.disk,null,2):'No disk data available'}</div></div></div>}
       <div className="dev-footer">AtendEase · Developer console</div>
