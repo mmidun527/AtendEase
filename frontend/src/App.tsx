@@ -1902,7 +1902,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
   </form></div>
 }
 function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
-  const [tab,setTab]=useState<'Overview'|'Companies'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Testing'>('Overview')
+  const [tab,setTab]=useState<'Overview'|'Companies'|'User Management'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Testing'>('Overview')
   const [companyDirectory,setCompanyDirectory]=useState<any[]>([])
   const [companyDirectorySearch,setCompanyDirectorySearch]=useState('')
   const [companyDirectoryStatus,setCompanyDirectoryStatus]=useState('all')
@@ -1913,6 +1913,20 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [companyDirectoryLoading,setCompanyDirectoryLoading]=useState(false)
   const [selectedCompanyProfile,setSelectedCompanyProfile]=useState<any>(null)
   const [selectedCompanyProfileLoading,setSelectedCompanyProfileLoading]=useState(false)
+  const [platformUsers,setPlatformUsers]=useState<any[]>([])
+  const [userSearch,setUserSearch]=useState('')
+  const [userRoleFilter,setUserRoleFilter]=useState('all')
+  const [userStatusFilter,setUserStatusFilter]=useState('all')
+  const [userSort,setUserSort]=useState('created_desc')
+  const [userPage,setUserPage]=useState(1)
+  const [userPages,setUserPages]=useState(1)
+  const [userTotal,setUserTotal]=useState(0)
+  const [usersLoading,setUsersLoading]=useState(false)
+  const [selectedUser,setSelectedUser]=useState<any>(null)
+  const [selectedUserLoading,setSelectedUserLoading]=useState(false)
+  const [userActionLoading,setUserActionLoading]=useState(false)
+  const [userLockDuration,setUserLockDuration]=useState('60')
+  const [userActionReason,setUserActionReason]=useState('Developer account administration')
   const [testingCompanyId,setTestingCompanyId]=useState('')
   const [data,setData]=useState<DeveloperOverviewData|null>(null)
   const [plans,setPlans]=useState<SubscriptionPlan[]>([])
@@ -1958,7 +1972,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [terminalLoading,setTerminalLoading]=useState(false)
   const [terminalRenewingId,setTerminalRenewingId]=useState('')
   const [terminalRenewingAll,setTerminalRenewingAll]=useState(false)
-  const tabs:('Overview'|'Companies'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Testing')[]=['Overview','Companies','Terminal sessions','Plans','Audit','System','Testing']
+  const tabs:('Overview'|'Companies'|'User Management'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Testing')[]=['Overview','Companies','User Management','Terminal sessions','Plans','Audit','System','Testing']
   async function loadAll(){
     setLoading(true);setError('')
     try{const [o,p,a,s]=await Promise.all([developerApi.overview(),developerApi.plans(),developerApi.audit(),developerApi.system()]);setData(o);setPlans(p);setAudit(a);setSystem(s)}
@@ -1981,6 +1995,37 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
     finally{setSelectedCompanyProfileLoading(false)}
   }
 
+  useEffect(()=>{if(tab==='User Management')void loadPlatformUsers(1)},[tab,userRoleFilter,userStatusFilter,userSort])
+  async function loadPlatformUsers(page= userPage,query=userSearch){
+    setUsersLoading(true);setError('')
+    try{const result=await developerApi.users({search:query.trim()||undefined,role:userRoleFilter,status:userStatusFilter,sort:userSort,page,page_size:20});setPlatformUsers(result.users||[]);setUserPage(result.page||page);setUserPages(Math.max(1,result.pages||1));setUserTotal(result.total||0)}
+    catch(e){setError(e instanceof Error?e.message:'Could not load company user accounts')}
+    finally{setUsersLoading(false)}
+  }
+  async function openPlatformUser(userId:number){
+    setSelectedUserLoading(true);setSelectedUser(null);setError('')
+    try{setSelectedUser(await developerApi.userProfile(userId))}
+    catch(e){setError(e instanceof Error?e.message:'Could not load user profile')}
+    finally{setSelectedUserLoading(false)}
+  }
+  async function runUserAction(user:any,action:'deactivate'|'reactivate'|'lock'|'unlock'|'reset'|'revoke'){
+    const labels={deactivate:'deactivate this account and revoke its sessions',reactivate:'reactivate this account',lock:'temporarily lock this account and revoke its sessions',unlock:'unlock this account',reset:'require a password change at next login and revoke sessions',revoke:'revoke all active sessions'}
+    if(!(await appConfirm('Are you sure you want to '+labels[action]+' for '+user.username+'?')))return
+    setUserActionLoading(true);setError('');setNotice('')
+    try{
+      let result:any
+      if(action==='deactivate')result=await developerApi.deactivateUser(user.id,userActionReason)
+      else if(action==='reactivate')result=await developerApi.reactivateUser(user.id,userActionReason)
+      else if(action==='lock')result=await developerApi.lockUser(user.id,{duration_minutes:Number(userLockDuration),reason:userActionReason})
+      else if(action==='unlock')result=await developerApi.unlockUser(user.id,userActionReason)
+      else if(action==='reset')result=await developerApi.forcePasswordReset(user.id,userActionReason)
+      else result=await developerApi.revokeUserSessions(user.id,userActionReason)
+      setNotice(result?.message||'User account updated.')
+      await loadPlatformUsers(userPage)
+      if(selectedUser?.user?.id===user.id)await openPlatformUser(user.id)
+    }catch(e){setError(e instanceof Error?e.message:'Could not update user account')}
+    finally{setUserActionLoading(false)}
+  }
   useEffect(()=>{if(tab==='Terminal sessions')void loadTerminalRows()},[tab])
   async function loadTerminalRows(){
     setTerminalLoading(true);setError('')
@@ -2324,6 +2369,30 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
       </form></div><div className="dev-panel"><h2>Subscription plans</h2><div className="dev-table"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Annual</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>{plans.map(p=><tr key={p.id}><td><strong>{p.name}</strong></td><td>₹{p.monthly_price.toLocaleString('en-IN')}</td><td>₹{p.annual_price.toLocaleString('en-IN')}</td><td>{p.max_employees}</td><td>{p.max_admins}</td><td>{p.storage_limit_mb} MB</td><td><span className={`dev-pill ${p.is_active?'':'off'}`}>{p.is_active?'Active':'Disabled'}</span></td><td><button className="icon-btn" onClick={()=>togglePlan(p)} title={p.is_active?'Disable plan':'Enable plan'} aria-label={p.is_active?'Disable plan':'Enable plan'}>{p.is_active?<Power size={16}/>:<RotateCcw size={16}/>}</button></td></tr>)}</tbody></table></div></div></>}
       {tab==='Audit'&&<div className="dev-panel"><h2>Developer audit log</h2><p className="dev-muted">Authentication outcomes and developer changes to company and plan configuration.</p><div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>{audit.map(x=><tr key={x.id}><td>{formatAtendeaseDateTime(x.created_at)}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td><small>{x.details||'—'}</small></td></tr>)}</tbody></table></div>{!audit.length&&<p className="dev-muted">No developer audit events yet.</p>}</div>}
       {tab==='Testing'&&<div className="dev-panel"><h2>Developer attendance testing</h2><p className="dev-muted">Choose a company workspace to create and remove isolated test punches. These operations are developer-authorized and scoped to the selected company.</p><label>Company workspace<select className="date-input" value={testingCompanyId} onChange={e=>setTestingCompanyId(e.target.value)}><option value="">Select company</option>{(data?.companies||[]).map(company=><option key={company.company_id} value={company.company_id}>{company.company_name} · ID {company.company_id}</option>)}</select></label>{testingCompanyId?<TestingPage employees={[]} developerCompanyId={Number(testingCompanyId)}/>:<p className="dev-muted">Select a company to load its active employees and testing punches.</p>}</div>}
+      {tab==='User Management'&&<div className='dev-panel'>
+  <h2>Company user accounts</h2>
+  <p className='dev-muted'>View and manage company Admin and Terminal accounts across registered workspaces. Account actions are recorded in the platform activity logs.</p>
+  <form className='dev-employee-cleanup-toolbar' onSubmit={e=>{e.preventDefault();void loadPlatformUsers(1,userSearch)}}>
+    <input className='date-input dev-search' value={userSearch} onChange={e=>setUserSearch(e.target.value)} placeholder='Search username or company'/>
+    <select className='date-input' value={userRoleFilter} onChange={e=>{setUserRoleFilter(e.target.value);setUserPage(1)}}><option value='all'>All company roles</option><option value='admin'>Admin</option><option value='terminal'>Terminal</option></select>
+    <select className='date-input' value={userStatusFilter} onChange={e=>{setUserStatusFilter(e.target.value);setUserPage(1)}}><option value='all'>All account statuses</option><option value='active'>Active</option><option value='deactivated'>Deactivated</option><option value='locked'>Locked</option><option value='password_reset_required'>Password reset required</option><option value='never_logged_in'>Never logged in</option><option value='login_unknown'>Login status unknown</option><option value='inactive_7d'>Inactive 7+ days</option><option value='inactive_30d'>Inactive 30+ days</option><option value='inactive_90d'>Inactive 90+ days</option></select>
+    <select className='date-input' value={userSort} onChange={e=>setUserSort(e.target.value)}><option value='created_desc'>Newest accounts</option><option value='created_asc'>Oldest accounts</option><option value='username'>Username A–Z</option><option value='last_login_desc'>Latest login</option><option value='last_login_asc'>Oldest login</option><option value='role'>Role</option><option value='company'>Company</option></select>
+    <button className='secondary-btn' type='submit' disabled={usersLoading}><Search size={14}/> Search</button>
+  </form>
+  <div className='dev-employee-cleanup-meta'><span>{userTotal} user accounts</span><span>Showing {platformUsers.length} on this page</span></div>
+  <div className='dev-table'><table><thead><tr><th>Username</th><th>Company</th><th>Role</th><th>Status</th><th>Last login</th><th>Created</th><th>Details</th></tr></thead><tbody>
+    {platformUsers.map(u=><tr key={u.id}><td><strong>{u.username}</strong><small>Account #{u.id}</small></td><td>{u.company_name}<small>ID {u.company_id}</small></td><td>{u.role}</td><td><span className={'dev-pill '+(u.status==='Active'?'': 'off')}>{u.status}</span></td><td>{u.last_login_at?formatAtendeaseDateTime(u.last_login_at):'Never / unknown'}</td><td>{u.created_at?formatAtendeaseDate(u.created_at):'—'}</td><td><button className='secondary-btn' type='button' onClick={()=>void openPlatformUser(u.id)}>View details</button></td></tr>)}
+    {!platformUsers.length&&<tr><td colSpan={7} className='empty-cell'>{usersLoading?'Loading user accounts…':'No user accounts match the selected filters.'}</td></tr>}
+  </tbody></table></div>
+  <div className='dev-employee-cleanup-pagination'><button className='secondary-btn' disabled={userPage<=1||usersLoading} onClick={()=>void loadPlatformUsers(userPage-1)}>Previous</button><span>Page {userPage} of {userPages}</span><button className='secondary-btn' disabled={userPage>=userPages||usersLoading} onClick={()=>void loadPlatformUsers(userPage+1)}>Next</button></div>
+  {(selectedUserLoading||selectedUser)&&<div className='dev-panel' style={{marginTop:18}}><div className='dev-employee-cleanup-toolbar'><div><h2>User account details</h2><p className='dev-muted'>Account security, active sessions and recent authentication events.</p></div><button className='secondary-btn' type='button' onClick={()=>setSelectedUser(null)}>Close details</button></div>
+    {selectedUserLoading?<p className='dev-muted'>Loading user profile…</p>:<><div className='dev-kpis'>{[{label:'Active sessions',value:selectedUser.security?.active_sessions??0},{label:'Session records',value:selectedUser.security?.session_records??0},{label:'Failed login attempts',value:selectedUser.security?.failed_login_attempts??0}].map(x=><div className='dev-kpi' key={x.label}><span>{x.label}</span><strong>{x.value}</strong></div>)}</div>
+    <div className='system-line'><span>Username</span><strong>{selectedUser.user?.username||'—'}</strong></div><div className='system-line'><span>Company</span><strong>{selectedUser.user?.company_name||'—'}</strong></div><div className='system-line'><span>Role</span><strong>{selectedUser.user?.role||'—'}</strong></div><div className='system-line'><span>Status</span><strong>{selectedUser.user?.status||'—'}</strong></div><div className='system-line'><span>Last login</span><strong>{selectedUser.user?.last_login_at?formatAtendeaseDateTime(selectedUser.user.last_login_at):'Never / unknown'}</strong></div><div className='system-line'><span>Lock expiry</span><strong>{selectedUser.security?.locked_until?formatAtendeaseDateTime(selectedUser.security.locked_until):'—'}</strong></div><div className='system-line'><span>Password reset required</span><strong>{selectedUser.security?.force_password_reset?'Yes':'No'}</strong></div>
+    <label>Reason for account action<input className='date-input' value={userActionReason} onChange={e=>setUserActionReason(e.target.value)} /></label><label>Temporary lock duration<select className='date-input' value={userLockDuration} onChange={e=>setUserLockDuration(e.target.value)}><option value='15'>15 minutes</option><option value='60'>1 hour</option><option value='240'>4 hours</option><option value='1440'>24 hours</option><option value='10080'>7 days</option></select></label>
+    <div className='dev-dashboard-actions'>{selectedUser.user?.is_active?<><button className='secondary-btn' disabled={userActionLoading} onClick={()=>void runUserAction(selectedUser.user,'deactivate')}>Deactivate</button>{selectedUser.security?.is_locked?<button className='secondary-btn' disabled={userActionLoading} onClick={()=>void runUserAction(selectedUser.user,'unlock')}>Unlock</button>:<button className='secondary-btn' disabled={userActionLoading} onClick={()=>void runUserAction(selectedUser.user,'lock')}>Lock account</button>}</>:<button className='secondary-btn' disabled={userActionLoading} onClick={()=>void runUserAction(selectedUser.user,'reactivate')}>Reactivate</button>}<button className='secondary-btn' disabled={userActionLoading} onClick={()=>void runUserAction(selectedUser.user,'reset')}>Force password reset</button><button className='secondary-btn' disabled={userActionLoading} onClick={()=>void runUserAction(selectedUser.user,'revoke')}>Revoke sessions</button></div>
+    <h3>Recent sessions</h3><div className='dev-table'><table><thead><tr><th>Status</th><th>Created</th><th>Last activity</th><th>Expires</th><th>IP address</th></tr></thead><tbody>{(selectedUser.sessions||[]).slice(0,10).map((x:any)=><tr key={x.session_id}><td>{x.status}</td><td>{x.created_at?formatAtendeaseDateTime(x.created_at):'—'}</td><td>{x.last_activity_at?formatAtendeaseDateTime(x.last_activity_at):'—'}</td><td>{x.expires_at?formatAtendeaseDateTime(x.expires_at):'—'}</td><td>{x.ip_address||'—'}</td></tr>)}{!selectedUser.sessions?.length&&<tr><td colSpan={5} className='empty-cell'>No session records.</td></tr>}</tbody></table></div>
+    <h3>Recent account events</h3><div className='dev-table'><table><thead><tr><th>Time</th><th>Event</th><th>Result</th><th>Reason</th><th>Actor</th></tr></thead><tbody>{(selectedUser.events||[]).slice(0,10).map((x:any)=><tr key={x.id}><td>{x.created_at?formatAtendeaseDateTime(x.created_at):'—'}</td><td>{x.event_type}</td><td>{x.result}</td><td>{x.reason||'—'}</td><td>{x.actor||'—'}</td></tr>)}{!selectedUser.events?.length&&<tr><td colSpan={5} className='empty-cell'>No account events recorded.</td></tr>}</tbody></table></div></>}</div>}
+</div>}
       {tab==='Terminal sessions'&&<div className="dev-panel">
         <h2>Platform terminal session management</h2>
         <p className="dev-muted">View terminal login sessions across companies. Renewing extends the server-side access window for 30 days without requiring the terminal device to log in again. Revoked sessions cannot be restored.</p>
