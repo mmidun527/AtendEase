@@ -4811,7 +4811,7 @@ class DeveloperPlanPayload(BaseModel):
     features: list[str] = Field(default_factory=list, max_length=50)
     is_active: bool = True
 
-def _require_developer(credentials=Depends(__import__("app.auth_service", fromlist=["bearer"]).bearer)):
+def _require_developer(credentials=Depends(__import__("app.auth_service", fromlist=["bearer"]).bearer), db: Session = Depends(get_db)):
     from .auth_service import _b64, TOKEN_SECRET
     import hmac as _hmac, base64 as _base64
     if credentials is None or str(getattr(credentials, "scheme", "")).lower() != "bearer":
@@ -4820,22 +4820,30 @@ def _require_developer(credentials=Depends(__import__("app.auth_service", fromli
         body, signature = credentials.credentials.split(".", 1)
         expected = _b64(_hmac.new(TOKEN_SECRET.encode(), body.encode(), hashlib.sha256).digest())
         data = _json.loads(_base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        now = datetime.utcnow()
         now_epoch = int(datetime.now(ZoneInfo("UTC")).timestamp())
-        issued_at = int(data["iat"])
-        expires_at = int(data["exp"])
-        if (
-            len(TOKEN_SECRET) < 32
-            or not _hmac.compare_digest(signature, expected)
-            or data.get("role") != "developer"
-            or data.get("company_id") != 0
-            or data.get("sub") != os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun")
-            or issued_at > now_epoch + 60
-            or expires_at <= now_epoch
-            or expires_at <= issued_at
-        ):
+        issued_at = int(data["iat"]); expires_at = int(data["exp"])
+        account = db.query(models.DeveloperAccount).filter(models.DeveloperAccount.id == 1).first()
+        if (len(TOKEN_SECRET) < 32 or not _hmac.compare_digest(signature, expected)
+            or data.get("role") != "developer" or data.get("company_id") != 0
+            or issued_at > now_epoch + 60 or expires_at <= now_epoch or expires_at <= issued_at):
             raise ValueError()
-    except Exception as exc: raise HTTPException(status_code=401,detail="Developer session is invalid or expired.") from exc
-    return data
+        if account is not None:
+            if data.get("sub") != account.username or int(data.get("ver", -1)) != account.token_version:
+                raise ValueError()
+            session_id = data.get("sid")
+            if not session_id:
+                raise ValueError()
+            session = db.query(models.DeveloperSession).filter(models.DeveloperSession.session_id == session_id, models.DeveloperSession.username == account.username).first()
+            if session is None or session.revoked_at is not None or session.expires_at <= now:
+                raise ValueError()
+            session.last_activity_at = now
+        else:
+            if data.get("sub") != os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun"):
+                raise ValueError()
+        return data
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Developer session is invalid, revoked or expired.") from exc
 
 @app.post("/api/developer/companies/{company_id}/notifications")
 def developer_send_company_notification(
@@ -5038,15 +5046,32 @@ def _company_usage_map(db: Session, company_ids: list[int]) -> dict[int, dict[st
     return usage
 
 @app.post("/api/developer/login")
-def developer_login(payload:DeveloperLoginPayload,db:Session=Depends(get_db)):
-    username=os.getenv("ATTENDEASE_DEVELOPER_USERNAME","Midun"); password=os.getenv("ATTENDEASE_DEVELOPER_PASSWORD","")
-    if not password: raise HTTPException(status_code=503,detail="Developer login is not configured. Set ATTENDEASE_DEVELOPER_PASSWORD in the server environment.")
-    if not secrets.compare_digest(payload.username,username) or not secrets.compare_digest(payload.password,password):
-        _dev_audit(db,payload.username,"developer.login_failed","session");db.commit()
-        raise HTTPException(status_code=401,detail="Incorrect developer credentials.")
-    token=issue_token(username,"developer",0)
-    _dev_audit(db,username,"developer.login_succeeded","session");db.commit()
-    return {"access_token":token,"token_type":"bearer","role":"developer","username":username,"expires_in":int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS","8"))*3600}
+def developer_login(payload: DeveloperLoginPayload, request: Request, db: Session = Depends(get_db)):
+    account = db.query(models.DeveloperAccount).filter(models.DeveloperAccount.id == 1).first()
+    if account is None:
+        env_username = os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun")
+        env_password = os.getenv("ATTENDEASE_DEVELOPER_PASSWORD", "")
+        if not env_password:
+            raise HTTPException(status_code=503, detail="Developer login is not configured. Set ATTENDEASE_DEVELOPER_PASSWORD in the server environment.")
+        valid = secrets.compare_digest(payload.username, env_username) and secrets.compare_digest(payload.password, env_password)
+        if valid:
+            account = models.DeveloperAccount(id=1, username=env_username, password_hash=hash_password(env_password), token_version=0, session_ttl_hours=max(1, min(24, int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")))))
+            db.add(account); db.flush()
+    else:
+        valid = secrets.compare_digest(payload.username, account.username) and verify_password(payload.password, account.password_hash)
+    if not valid:
+        _dev_audit(db, payload.username, "developer.login_failed", "session"); db.commit()
+        raise HTTPException(status_code=401, detail="Incorrect developer credentials.")
+    ttl = account.session_ttl_hours
+    session_id = uuid.uuid4().hex
+    now = datetime.utcnow()
+    expires_at = now + timedelta(hours=ttl)
+    client_ip = request.client.host if request.client else None
+    db.add(models.DeveloperSession(session_id=session_id, username=account.username, ip_address=client_ip, created_at=now, expires_at=expires_at))
+    token = issue_token(account.username, "developer", 0, session_id=session_id, token_version=account.token_version, ttl_hours=ttl)
+    _dev_audit(db, account.username, "developer.login_succeeded", "session", session_id, {"ip_address": client_ip, "expires_at": expires_at.isoformat()})
+    db.commit()
+    return {"access_token": token, "token_type": "bearer", "role": "developer", "username": account.username, "expires_in": ttl * 3600}
 
 @app.get("/api/developer/companies/{company_id}/permanent-delete-preview")
 def developer_company_permanent_delete_preview(
