@@ -1378,6 +1378,7 @@ export const developerApi = {
   updatePlan:(id:number,payload:Omit<SubscriptionPlan,'id'>)=>developerRequest<{message:string}>(`/api/developer/plans/${id}`,{method:'PATCH',body:JSON.stringify(payload)}),
   audit:()=>developerRequest<any[]>('/api/developer/audit?limit=200'),
   system:()=>developerRequest<any>('/api/developer/system'),
+  monitoring:()=>developerRequest<any>('/api/developer/monitoring'),
   companyEmployees:(companyId:number,search='',page=1,pageSize=100)=>developerRequest<DeveloperEmployeeListResponse>(
     `/api/developer/companies/${companyId}/employees?${new URLSearchParams({search,page:String(page),page_size:String(pageSize)}).toString()}`
   ),
