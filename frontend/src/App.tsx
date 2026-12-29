@@ -4429,7 +4429,7 @@ function App() {
     </div>}
 
         {employeeImportModal && <EmployeeImportModal onClose={()=>setEmployeeImportModal(false)} onComplete={async()=>{await refresh();setNotice('Employee import completed.')}}/>}
-    {employeeModal && <EmployeeModal departments={departments} employees={allEmployees} loading={loading} onClose={() => setEmployeeModal(false)} onCreateDepartment={()=>{setEmployeeModal(false);setPage('Departments')}} onSave={saveEmployee}/>} 
+    {employeeModal && <EmployeeModal departments={departments} employees={allEmployees} loading={loading} onClose={() => setEmployeeModal(false)} onCreateDepartment={()=>{setEmployeeModal(false);setDepartmentModal(true)}} onSave={saveEmployee}/>} 
     {departmentModal && <DepartmentModal loading={loading} onClose={() => setDepartmentModal(false)} onSave={saveDepartment}/>}
     {sampleScanEmployee && <EmployeeSampleScanModal employee={sampleScanEmployee} onClose={() => {setSampleScanEmployee(null);if(onboardingStep===9){setPage('Employees');setShowOnboardingTour(true)}}} />}
         {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => {setCameraEmployee(null);if(onboardingStep===9){setPage('Employees');setShowOnboardingTour(true)}}} onComplete={async () => {
