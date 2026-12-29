@@ -4138,11 +4138,30 @@ function App() {
     if (dialog) {
       const anchor = target.getBoundingClientRect()
       const bubble = dialog.getBoundingClientRect()
-      const left = Math.max(12,Math.min(window.innerWidth-bubble.width-12,anchor.left+(anchor.width-bubble.width)/2))
-      let top = anchor.bottom+14
-      if (top+bubble.height>window.innerHeight-12) top = anchor.top-bubble.height-14
-      top = Math.max(12,Math.min(window.innerHeight-bubble.height-12,top))
-      setOnboardingDialogPosition({top,left,right:'auto',bottom:'auto'})
+      const margin = 16
+      const maxLeft = Math.max(margin,window.innerWidth-bubble.width-margin)
+      const maxTop = Math.max(margin,window.innerHeight-bubble.height-margin)
+      const candidates = [
+        {left:margin,top:margin},
+        {left:maxLeft,top:margin},
+        {left:margin,top:maxTop},
+        {left:maxLeft,top:maxTop},
+        {left:Math.min(maxLeft,Math.max(margin,anchor.right+16)),top:Math.min(maxTop,Math.max(margin,anchor.top+(anchor.height-bubble.height)/2))},
+        {left:Math.min(maxLeft,Math.max(margin,anchor.left-bubble.width-16)),top:Math.min(maxTop,Math.max(margin,anchor.top+(anchor.height-bubble.height)/2))},
+      ]
+      const overlapArea = (r:{left:number;top:number},a:DOMRect) => {
+        const width=Math.max(0,Math.min(r.left+bubble.width,a.right)-Math.max(r.left,a.left))
+        const height=Math.max(0,Math.min(r.top+bubble.height,a.bottom)-Math.max(r.top,a.top))
+        return width*height
+      }
+      const anchorX=anchor.left+anchor.width/2,anchorY=anchor.top+anchor.height/2
+      const chosen=candidates.map(candidate=>{
+        const overlap=overlapArea(candidate,anchor)
+        const centerX=candidate.left+bubble.width/2,centerY=candidate.top+bubble.height/2
+        const distance=Math.hypot(centerX-anchorX,centerY-anchorY)
+        return {...candidate,score:overlap*1000-distance}
+      }).sort((x,y)=>x.score-y.score)[0]
+      setOnboardingDialogPosition({position:'fixed',top:chosen.top,left:chosen.left,right:'auto',bottom:'auto'})
     }
     return () => target.classList.remove('onboarding-spotlight')
   }, [showOnboardingTour, onboardingStep, page])
