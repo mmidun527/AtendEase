@@ -2391,3 +2391,33 @@ body:has(.terminal-app-shell:fullscreen) #root,
 
 /* Overview snapshot: absent uses a neutral white icon tile. */
 .overview-kpi-icon.white{background:#fff;color:#8794a5;border:1px solid #e6ebf1}
+
+
+/* Consistent icon-only action controls across the admin app */
+.employee-row-actions .icon-btn,
+.employee-mobile-card-actions .icon-btn,
+.monthly-punch-actions .icon-btn,
+.punch-admin-actions .icon-btn,
+.punch-mobile-actions .icon-btn,
+.dev-actions .icon-btn,
+.employee-profile-actions .icon-btn,
+.department-detail-actions .icon-btn,
+.settings-audit-table .icon-btn,
+.settings-calendar-table .icon-btn {
+  width:34px;
+  height:34px;
+  min-width:34px;
+  padding:0;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  flex:0 0 34px;
+}
+.icon-btn:focus-visible {
+  outline:2px solid #4b83df;
+  outline-offset:2px;
+}
+.icon-btn:disabled {
+  opacity:.45;
+  cursor:not-allowed;
+}
