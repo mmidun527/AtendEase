@@ -2208,9 +2208,9 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
           <div className="dev-panel">
             <h2>Platform services</h2>
             <p className="dev-muted">Latest health information returned by the backend.</p>
-            <div className="dev-service-row"><span>API</span><strong>{system?.api??'Checking'}</strong></div>
-            <div className="dev-service-row"><span>Database</span><strong>{system?.database??'Checking'}</strong></div>
-            <div className="dev-service-row"><span>Application version</span><strong>{system?.app_version??'—'}</strong></div>
+            <div className="system-line"><span>API</span><strong>{system?.api??'—'}</strong></div>
+            <div className="system-line"><span>Database</span><strong>{system?.database??'—'}</strong></div>
+            <div className="system-line"><span>Application version</span><strong>{system?.app_version??'—'}</strong></div>
             <button className="secondary-btn" onClick={()=>setTab('System')}>View system details</button>
           </div>
         </div>
@@ -2223,7 +2223,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
         <div className="dev-panel">
           <h2>Recent developer activity</h2>
           <p className="dev-muted">Latest recorded platform administration events.</p>
-          <div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th></tr></thead><tbody>{audit.slice(0,5).map(x=><tr key={x.id}><td>{x.created_at?formatAtendeaseDateTime(x.created_at):'—'}</td><td>{x.actor_username||'—'}</td><td>{x.action||'—'}</td><td>{x.entity_type||'—'} · {x.entity_id||'—'}</td></tr>)}{!audit.length&&<tr><td colSpan={4} className="empty-cell">{loading?'Loading activity…':'No recent activity recorded.'}</td></tr>}</tbody></table></div>
+          <div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th></tr></thead><tbody>{audit.slice(0,5).map(x=><tr key={x.id}><td>{x.created_at?new Date(x.created_at).toLocaleString():'—'}</td><td>{x.actor_username||'—'}</td><td>{x.action||'—'}</td><td>{x.entity_type||'—'} · {x.entity_id||'—'}</td></tr>)}{!audit.length&&<tr><td colSpan={4} className="empty-cell">{loading?'Loading activity…':'No recent activity recorded.'}</td></tr>}</tbody></table></div>
           <button className="secondary-btn" onClick={()=>setTab('Audit')}>Open full activity log</button>
         </div>
       </>}
