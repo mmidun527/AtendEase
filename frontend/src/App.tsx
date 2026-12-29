@@ -480,7 +480,7 @@ function MonthlyReportsPage() {
         </div>
 
         <div className="panel report-chart-panel">
-          <div className="panel-heading"><div><h2>Department attendance comparison</h2><p>Attendance percentage by department, including employees without a department</p></div><button className="secondary-btn" onClick={() => setTab('departments')}>View details</button></div>
+          <div className="panel-heading"><div><h2>Department attendance comparison</h2><p>Attendance percentage by department, including employees without a department</p></div><button className="icon-btn" onClick={() => setTab('departments')} title="View department details" aria-label="View department details"><Eye size={16}/></button></div>
           {report.departments.length ? <div className="report-department-bars">
             {report.departments.map(item => <button key={String(item.department_id)} className="report-department-bar" onClick={() => selectDepartment(item.department_id)}>
               <span>{item.department}</span><div className="report-progress-track"><i style={{ width: (item.attendance_percentage / maxDepartmentAttendance * 100) + '%' }} /></div><strong>{percentage(item.attendance_percentage)}</strong>
@@ -500,7 +500,7 @@ function MonthlyReportsPage() {
                 <td><strong>{item.department}</strong></td><td>{item.total_employees}</td><td>{item.employees_attended}</td><td>{item.present_days}</td><td>{item.absent_days}</td><td>{item.scheduled_workdays}</td>
                 <td><strong>{percentage(item.attendance_percentage)}</strong><small>{old ? change(item.attendance_percentage, old.attendance_percentage, ' pp') + ' vs prior' : 'No prior data'}</small></td>
                 <td>{worked(item.total_overtime_minutes)}</td><td>{item.short_hours_occurrences}</td><td>{worked(item.average_worked_minutes)}</td>
-                <td><button className="table-link-button" onClick={() => selectDepartment(item.department_id)}>View report</button></td>
+                <td><button className="icon-btn" onClick={() => selectDepartment(item.department_id)} title="View department report" aria-label="View department report"><Eye size={16}/></button></td>
               </tr>
             })}
             {!report.departments.length && <tr><td colSpan={11} className="empty-cell">No department records for this month.</td></tr>}
@@ -534,7 +534,7 @@ function MonthlyReportsPage() {
                 <td>{row.employee_code}</td><td><strong>{row.full_name}</strong>{!row.is_active && <small>Inactive</small>}</td><td>{row.department || 'Unassigned'}</td>
                 <td>{row.scheduled_workdays}</td><td>{row.present_scheduled_days}</td><td>{row.absent_days}</td><td>{percentage(row.attendance_percentage)}</td>
                 <td>{worked(row.total_worked_minutes)}</td><td>{worked(row.total_ot_minutes)}</td><td>{row.short_hours_days}</td>
-                <td><button className="table-link-button" onClick={() => setEmployeeFilter(String(row.employee_id))}>View report</button></td>
+                <td><button className="icon-btn" onClick={() => setEmployeeFilter(String(row.employee_id))} title="View employee report" aria-label="View employee report"><Eye size={16}/></button></td>
               </tr>)}
               {!report.summary.length && <tr><td colSpan={11} className="empty-cell">No employee reports for this selection.</td></tr>}
             </tbody>
@@ -792,7 +792,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
       </div>
     </div>
     {error&&<div className="inline-error">{error}</div>}
-    {notice&&<div className="report-notice">{notice}<button className="text-action" onClick={()=>setNotice('')}>Dismiss</button></div>}
+    {notice&&<div className="report-notice">{notice}<button className="icon-btn" onClick={()=>setNotice('')} title="Dismiss notification" aria-label="Dismiss notification"><X size={16}/></button></div>}
 
     <div className="attendance-tabs" role="tablist" aria-label="Attendance sections">
       <button role="tab" aria-selected={tab==='daily'} className={tab==='daily'?'active':''} onClick={()=>setTab('daily')}><CalendarDays size={15}/> Daily Summary</button>
@@ -889,7 +889,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
               <div><small>Extra / short</small><strong className={row.extra_minutes<0?'short-hours-value':''}>{row.open_session?'00:00':signedMinutes(row.extra_minutes)}</strong></div>
               <div><small>Overtime</small><strong>{hhmm(Math.round(row.ot_hours*60))}</strong></div>
             </div>
-            <button className="attendance-mobile-details-btn" onClick={()=>setExpandedEmployee(expandedEmployee===row.employee_id?null:row.employee_id)}>{expandedEmployee===row.employee_id?'Hide details':'View details'}</button>
+            <button className="icon-btn" onClick={()=>setExpandedEmployee(expandedEmployee===row.employee_id?null:row.employee_id)} title={expandedEmployee===row.employee_id?'Hide attendance details':'View attendance details'} aria-label={expandedEmployee===row.employee_id?'Hide attendance details':'View attendance details'}><Eye size={16}/></button>
             {expandedEmployee===row.employee_id&&<div className="attendance-mobile-expanded">
               <section><h3>Working sessions</h3>
                 {!row.sessions.length&&<p className="attendance-muted">No valid attendance sessions for this date.</p>}
@@ -930,7 +930,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
         <label>Source<select value={punchSource} onChange={e=>setPunchSource(e.target.value)}><option value="all">All sources</option><option value="auto_face">Face terminal</option><option value="mobile_camera">Mobile camera</option><option value="admin_correction">Admin correction</option><option value="testing">Testing</option></select></label>
         <label>Record status<select value={punchStatus} onChange={e=>setPunchStatus(e.target.value)}><option value="all">Valid and voided</option><option value="valid">Valid only</option><option value="voided">Voided only</option></select></label>
         <label>Sort by time<select value={punchSort} onChange={e=>setPunchSort(e.target.value as 'asc'|'desc')}><option value="desc">Newest first</option><option value="asc">Oldest first</option></select></label>
-        <button className="secondary-btn punch-reset" onClick={()=>{setPunchStartDate(selectedDate);setPunchEndDate(selectedDate);setPunchTimeFrom('');setPunchTimeTo('');setPunchSearch('');setPunchDepartment('all');setPunchEventType('all');setPunchSource('all');setPunchStatus('all');setPunchSort('desc')}}>Reset filters</button>
+        <button className="icon-btn punch-reset" onClick={()=>{setPunchStartDate(selectedDate);setPunchEndDate(selectedDate);setPunchTimeFrom('');setPunchTimeTo('');setPunchSearch('');setPunchDepartment('all');setPunchEventType('all');setPunchSource('all');setPunchStatus('all');setPunchSort('desc')}} title="Reset filters" aria-label="Reset filters"><RotateCcw size={16}/></button>
       </div>
       <div className="table-wrap attendance-table-wrap"><table className="attendance-table punch-management-table">
         <thead><tr><th>DATE & TIME</th><th>EMPLOYEE</th><th>DEPARTMENT</th><th>EVENT</th><th>SOURCE</th><th>MATCH SCORE</th><th>RECORD STATUS</th><th>ADMIN ACTIONS</th></tr></thead>
@@ -958,8 +958,8 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
         {punchEvents.map(event=><article className={'punch-mobile-card '+(event.is_voided?'voided-event-row':'')} key={'mobile-punch-'+event.id}>
           <div className="punch-mobile-card-top"><div><strong>{event.full_name}</strong><small>{event.employee_code} · {event.department||'Unassigned'}</small></div><span className={'punch-record-status '+(event.is_voided?'voided':'valid')}>{event.is_voided?'Voided':'Valid'}</span></div>
           <div className="punch-mobile-card-meta"><div><small>Date & time</small><strong>{formatAtendeaseDateTime(event.occurred_at)}</strong></div><div><small>Event</small><strong><span className={'punch-pill '+event.event_type.toLowerCase()}>{event.event_type}</span></strong></div><div><small>Source</small><strong>{event.source.replace(/_/g,' ')}</strong></div><div><small>Match score</small><strong>{event.confidence===null?'—':(event.confidence*100).toFixed(1)+'%'}</strong></div></div>
-          <div className="punch-mobile-actions">{!event.is_voided&&<button className="text-action" onClick={()=>openCorrection(event)}>Correct time</button>}{event.source==='admin_correction'&&<button className="text-action" onClick={()=>showCorrectionHistory(event.id)}>{historyEventId===event.id?'Hide audit history':'Audit history'}</button>}</div>
-          {historyEventId===event.id&&<div className="punch-audit-panel"><div><strong>Correction audit history</strong><button className="text-action" onClick={()=>setHistoryEventId(null)}>Close</button></div>
+          <div className="punch-mobile-actions">{!event.is_voided&&<button className="icon-btn" onClick={()=>openCorrection(event)} title="Correct punch time" aria-label="Correct punch time"><Pencil size={16}/></button>}{event.source==='admin_correction'&&<button className="icon-btn" onClick={()=>showCorrectionHistory(event.id)} title={historyEventId===event.id?'Hide audit history':'View audit history'} aria-label={historyEventId===event.id?'Hide audit history':'View audit history'}><History size={16}/></button>}</div>
+          {historyEventId===event.id&&<div className="punch-audit-panel"><div><strong>Correction audit history</strong><button className="icon-btn" onClick={()=>setHistoryEventId(null)} title="Close audit history" aria-label="Close audit history"><X size={16}/></button></div>
             {historyLoading?<p>Loading audit history…</p>:!correctionHistory.length?<p>No correction audit entries were found.</p>:correctionHistory.map((entry,index)=><article key={index}><span>Corrected by {entry.actor} · {formatAtendeaseDateTime(entry.created_at)}</span><p><b>Original:</b> {entry.before.occurred_at?formatAtendeaseDateTime(entry.before.occurred_at):'—'} <b>Corrected:</b> {entry.after.occurred_at?formatAtendeaseDateTime(entry.after.occurred_at):'—'}</p><small>Reason: {entry.reason||'Not recorded'}</small></article>)}
           </div>}
         </article>)}
@@ -1674,7 +1674,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
         {(cameraError||cameraStatus==='permission'||cameraStatus==='unavailable')&&
           <div className="terminal-recovery">
             <span>{cameraError || 'The camera is not ready yet.'}</span>
-            <button className="secondary-btn" onClick={retryCamera} disabled={cameraStatus==='starting'}>
+            <button className="icon-btn" onClick={retryCamera} disabled={cameraStatus==='starting'} title="Retry camera connection" aria-label="Retry camera connection"><RefreshCw size={16}/></button>{/* camera retry action */}<button className="secondary-btn" style={{display:'none'}} onClick={retryCamera} disabled={cameraStatus==='starting'}>
               <RefreshCw size={14}/> Retry camera
             </button>
           </div>}
@@ -2180,7 +2180,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   return <div className="dev-shell">
     <aside className="dev-sidebar"><div className="dev-brand"><img src="/brand/fingerprint-a.svg" alt="" />AtendEase<small>Legacy developer tools</small></div>{tabs.map(t=><button key={t} className={`dev-nav ${tab===t?'active':''}`} onClick={()=>setTab(t)}>{t}</button>)}<div style={{marginTop:'auto'}}><button className="logout-btn" onClick={onLogout}>Sign out</button></div></aside>
     <main className="dev-main">
-      <header className="dev-top"><span>Platform administration / {tab}</span><button className="secondary-btn" onClick={()=>void refreshDeveloperPage()} disabled={loading||loadingEmployees||terminalLoading}><RefreshCw size={14}/> Refresh</button></header>
+      <header className="dev-top"><span>Platform administration / {tab}</span><button className="icon-btn" onClick={()=>void refreshDeveloperPage()} disabled={loading||loadingEmployees||terminalLoading} title="Refresh developer overview" aria-label="Refresh developer overview"><RefreshCw size={16}/></button></header>
       <div className="dev-title"><div className="eyebrow">ATENDEASE PLATFORM OPERATIONS</div><h1>Developer console</h1><p>Manage company accounts, subscription plans, platform activity and developer testing.</p></div>
       {error&&<div className="dev-alert">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
       {tab==='Overview'&&<><div className="dev-kpis">
@@ -3328,7 +3328,7 @@ function AdminSettingsPage({ onStartTour }: { onStartTour: () => void }) {
           <section className="settings-card settings-calendar-list">
             <div className="settings-card-heading"><span className="settings-card-heading-icon"><CalendarDays size={17} /></span><div><h3>Calendar entries</h3><p>Special dates recorded for the selected month.</p></div></div>
             <div className="table-wrap"><table className="attendance-table settings-calendar-table"><thead><tr><th>Date</th><th>Description</th><th>Day type</th><th>Added by</th><th></th></tr></thead><tbody>
-              {calendarEntries.map(entry => <tr key={entry.id}><td><strong>{entry.calendar_date}</strong></td><td>{entry.title}</td><td><span className={'settings-calendar-pill ' + entry.day_type}>{calendarTypeLabel(entry.day_type)}</span></td><td>{entry.created_by}</td><td><button type="button" className="text-action danger" onClick={() => removeDay(entry.id)} disabled={removingCalendar}>Remove</button></td></tr>)}
+              {calendarEntries.map(entry => <tr key={entry.id}><td><strong>{entry.calendar_date}</strong></td><td>{entry.title}</td><td><span className={'settings-calendar-pill ' + entry.day_type}>{calendarTypeLabel(entry.day_type)}</span></td><td>{entry.created_by}</td><td><button type="button" className="icon-btn employee-action-danger" onClick={() => removeDay(entry.id)} disabled={removingCalendar} title="Remove calendar date" aria-label="Remove calendar date"><Trash2 size={16}/></button></td></tr>)}
               {!calendarEntries.length && <tr><td colSpan={5} className="empty-cell">{loading ? 'Loading calendar entries…' : 'No special dates recorded for this month.'}</td></tr>}
             </tbody></table></div>
           </section>
@@ -3348,7 +3348,7 @@ function AdminSettingsPage({ onStartTour }: { onStartTour: () => void }) {
               <label className="settings-field">Temporary password<input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} minLength={8} autoComplete="new-password" required /><small>Must contain at least 8 characters.</small></label>
               <div className="settings-account-actions"><span>Share the password securely with the new account holder.</span><button className="primary-btn" type="submit" disabled={creatingAccount || newUsername.trim().length < 3 || newPassword.length < 8}>{creatingAccount ? 'Creating account…' : 'Create account'}</button></div>
             </form>
-            {accountNotice && <div className="settings-alert settings-alert-success" role="status"><CheckCircle2 size={16} /><span>{accountNotice}</span><button type="button" onClick={() => setAccountNotice('')}>Dismiss</button></div>}
+            {accountNotice && <div className="settings-alert settings-alert-success" role="status"><CheckCircle2 size={16} /><span>{accountNotice}</span><button type="button" className="icon-btn" onClick={() => setAccountNotice('')} title="Dismiss message" aria-label="Dismiss message"><X size={16}/></button></div>}
           </section>
           <div className="settings-info-note settings-account-note"><ShieldCheck size={16} /><span>Account creation continues to use the existing registration endpoint and the current company-scoped authorization.</span></div>
         </>}
@@ -3464,7 +3464,7 @@ function TestingPage({employees,developerCompanyId}:{employees:Employee[];develo
     <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Bulk test vector</h2><p>Paste one punch per line in chronological or reverse order. Format: YYYY-MM-DD HH:MM,IN or OUT.</p></div></div><label>Test vector<textarea rows={7} value={vector} onChange={e=>setVector(e.target.value)} placeholder="2026-11-05 23:00,IN&#10;2026-11-06 09:00,OUT" /></label><button className="primary-btn" disabled={busy||!employeeId||!vector.trim()} onClick={importVector}>{busy?'Importing…':'Validate & import vector'}</button><p className="attendance-disclaimer">All rows are assigned to the selected employee. Review the text carefully before importing; imported events affect attendance calculations and reports.</p></div>
     <div className="panel attendance-panel"><div className="panel-heading"><div><h2>Test punches</h2><p>Only events created from this page are listed here. You can remove them without touching real camera punches.</p></div><input className="date-input" type="month" value={month} onChange={e=>setMonth(e.target.value)}/></div>
       <div className="table-wrap"><table className="attendance-table"><thead><tr><th>Date & time</th><th>Employee</th><th>Event</th><th></th></tr></thead><tbody>
-        {rows.map(x=><tr key={x.id}><td>{formatAtendeaseDateTime(x.occurred_at)}</td><td><strong>{x.full_name}</strong><small>{x.employee_code}</small></td><td><span className={`punch-pill ${x.event_type.toLowerCase()}`}>{x.event_type}</span></td><td><button className="text-action danger" onClick={()=>remove(x.id)}>Delete</button></td></tr>)}
+        {rows.map(x=><tr key={x.id}><td>{formatAtendeaseDateTime(x.occurred_at)}</td><td><strong>{x.full_name}</strong><small>{x.employee_code}</small></td><td><span className={`punch-pill ${x.event_type.toLowerCase()}`}>{x.event_type}</span></td><td><button className="icon-btn employee-action-danger" onClick={()=>remove(x.id)} title="Delete test punch" aria-label="Delete test punch"><Trash2 size={16}/></button></td></tr>)}
         {!rows.length&&<tr><td colSpan={4} className="empty-cell">No testing punches for this month.</td></tr>}
       </tbody></table></div>
     </div>
@@ -4575,7 +4575,7 @@ function EmployeeImportModal({onClose,onComplete}:{onClose:()=>void;onComplete:(
     finally{setBusy(false)}
   }
   return <Modal title="Import employees" subtitle="Upload a CSV or Excel file, review every row, then import valid records." onClose={busy?()=>{}:onClose}>
-    <div className="employee-import-help"><p><strong>Required columns:</strong> Employee ID and Employee Name. Department is optional and must match an existing active department.</p><button className="text-action" type="button" onClick={downloadTemplate} disabled={busy}><Download size={14}/> Download sample CSV template</button></div>
+    <div className="employee-import-help"><p><strong>Required columns:</strong> Employee ID and Employee Name. Department is optional and must match an existing active department.</p><button className="icon-btn" type="button" onClick={downloadTemplate} disabled={busy} title="Download sample CSV template" aria-label="Download sample CSV template"><Download size={16}/></button></div>
     <label className="employee-file-picker">Employee file<input type="file" accept=".csv,.xlsx" onChange={e=>{setFile(e.target.files?.[0]||null);setPreview(null);setResult(null);setError('')}}/></label>
     {file&&<div className="employee-selected-file"><FileSpreadsheet size={16}/><span>{file.name}</span><small>{(file.size/1024).toFixed(1)} KB</small></div>}
     {error&&<div className="inline-error">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
