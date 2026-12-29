@@ -5213,7 +5213,7 @@ def developer_permanently_delete_company(
 def developer_overview(_developer=Depends(_require_developer),db:Session=Depends(get_db)):
     previous=_developer_unscoped(db)
     try:
-        companies=db.query(models.Company).order_by(models.Company.created_at.desc()).all()
+        companies=db.query(models.Company).filter(models.Company.name != "AtendEase Developer Sandbox [Internal]").order_by(models.Company.created_at.desc()).all()
         usage_by_company = _company_usage_map(db, [company.id for company in companies])
         plan_ids = {company.plan_id for company in companies if company.plan_id is not None}
         plans_by_id = {
@@ -5420,11 +5420,48 @@ def _developer_test_restore_scope(db: Session, previous):
     if previous is not None:
         db.info["company_id"] = previous
 
+_DEVELOPER_SANDBOX_NAME = "AtendEase Developer Sandbox [Internal]"
+_DEVELOPER_SANDBOX_EMAIL = "developer-sandbox@internal.atendease"
+
+def _require_developer_sandbox(company: models.Company):
+    if company.email != _DEVELOPER_SANDBOX_EMAIL or company.name != _DEVELOPER_SANDBOX_NAME:
+        raise HTTPException(status_code=403, detail="Developer testing is restricted to the isolated Developer Sandbox. Customer company attendance cannot be used here.")
+
+@app.get("/api/developer/sandbox")
+def developer_get_sandbox(developer=Depends(_require_developer), db: Session=Depends(get_db)):
+    """Provision and return the isolated developer-only test tenant."""
+    previous = _developer_unscoped(db)
+    try:
+        company = db.query(models.Company).filter(models.Company.email == _DEVELOPER_SANDBOX_EMAIL, models.Company.name == _DEVELOPER_SANDBOX_NAME).first()
+        created = False
+        if company is None:
+            company = models.Company(name=_DEVELOPER_SANDBOX_NAME, email=_DEVELOPER_SANDBOX_EMAIL, is_active=True, max_employees=25, max_admins=0, storage_limit_mb=50)
+            db.add(company)
+            db.flush()
+            created = True
+        db.info["company_id"] = company.id
+        employees = db.query(models.Employee).order_by(models.Employee.employee_code.asc()).all()
+        if not employees:
+            seed = [("TEST001", "Sandbox Employee 01"), ("TEST002", "Sandbox Employee 02"), ("TEST003", "Sandbox Employee 03"), ("TEST004", "Sandbox Employee 04"), ("TEST005", "Sandbox Employee 05"), ("TEST006", "Sandbox Employee 06")]
+            for code, name in seed:
+                db.add(models.Employee(company_id=company.id, employee_code=code, full_name=name, is_active=True))
+            db.flush()
+            employees = db.query(models.Employee).order_by(models.Employee.employee_code.asc()).all()
+        db.commit()
+        return {"company_id": company.id, "name": "Developer Sandbox", "created": created, "employee_count": len(employees), "employees": [{"id": employee.id, "employee_code": employee.employee_code, "full_name": employee.full_name} for employee in employees], "is_isolated": True}
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        _restore_scope(db, previous)
+
+
 
 @app.get("/api/developer/companies/{company_id}/testing/employees")
 def developer_testing_employees(company_id: int, developer=Depends(_require_developer), db: Session=Depends(get_db)):
     company, previous = _developer_test_company(db, company_id, developer)
     try:
+        _require_developer_sandbox(company)
         employees = db.query(models.Employee).filter(models.Employee.is_active.is_(True)).order_by(models.Employee.employee_code).all()
         return [employee_to_read(employee, db).model_dump() for employee in employees]
     finally:
@@ -5665,6 +5702,7 @@ def developer_testing_punches(company_id:int, year:int, month:int, developer=Dep
         raise HTTPException(status_code=422,detail="Provide a valid year and month")
     company, previous = _developer_test_company(db, company_id, developer)
     try:
+        _require_developer_sandbox(company)
         from calendar import monthrange
         start = datetime(year,month,1)
         end = datetime(year,month,monthrange(year,month)[1],23,59,59)
@@ -5683,6 +5721,7 @@ def developer_testing_punches(company_id:int, year:int, month:int, developer=Dep
 def developer_create_testing_punch(company_id:int,payload:TestingPunchPayload,developer=Depends(_require_developer),db:Session=Depends(get_db)):
     company, previous = _developer_test_company(db,company_id,developer)
     try:
+        _require_developer_sandbox(company)
         employee=db.query(models.Employee).filter(models.Employee.id==payload.employee_id,models.Employee.is_active.is_(True)).first()
         if employee is None: raise HTTPException(status_code=404,detail="Active employee not found")
         stamp=payload.occurred_at
@@ -5705,6 +5744,7 @@ def developer_create_testing_punch(company_id:int,payload:TestingPunchPayload,de
 def developer_bulk_testing_punches(company_id:int,payload:TestingPunchBulkPayload,developer=Depends(_require_developer),db:Session=Depends(get_db)):
     company, previous = _developer_test_company(db,company_id,developer)
     try:
+        _require_developer_sandbox(company)
         employee=db.query(models.Employee).filter(models.Employee.id==payload.employee_id,models.Employee.is_active.is_(True)).first()
         if employee is None: raise HTTPException(status_code=404,detail="Active employee not found")
         records=[]
@@ -5733,6 +5773,7 @@ def developer_bulk_testing_punches(company_id:int,payload:TestingPunchBulkPayloa
 def developer_delete_testing_punch(company_id:int,event_id:int,developer=Depends(_require_developer),db:Session=Depends(get_db)):
     company, previous = _developer_test_company(db,company_id,developer)
     try:
+        _require_developer_sandbox(company)
         event=db.query(models.PunchEvent).filter(models.PunchEvent.id==event_id,models.PunchEvent.company_id==company_id,models.PunchEvent.source=="testing").first()
         if event is None: raise HTTPException(status_code=404,detail="Testing punch not found")
         employee=db.query(models.Employee).filter(models.Employee.id==event.employee_id).first()
@@ -5771,7 +5812,7 @@ def developer_saas_overview(period: str = "30d", developer=Depends(_require_deve
     previous = _developer_unscoped(db)
     try:
         _phase28_restore_expired_companies(db)
-        companies = db.query(models.Company).order_by(models.Company.created_at.desc()).all()
+        companies = db.query(models.Company).filter(models.Company.name != "AtendEase Developer Sandbox [Internal]").order_by(models.Company.created_at.desc()).all()
         usage_by_company = _company_usage_map(db, [company.id for company in companies])
         employees = sum(int(item["employees"]) for item in usage_by_company.values())
         accounts = sum(int(item["accounts"]) for item in usage_by_company.values())
@@ -5824,7 +5865,7 @@ def developer_company_list(search:str="",status:str="all",sort:str="created_desc
     previous=_developer_unscoped(db)
     try:
         _phase28_restore_expired_companies(db)
-        q=db.query(models.Company)
+        q=db.query(models.Company).filter(models.Company.name != "AtendEase Developer Sandbox [Internal]")
         if search.strip():
             if search.strip().isdigit(): q=q.filter(models.Company.id==int(search.strip()))
             else: q=q.filter(models.Company.name.ilike(f"%{search.strip()}%"))
