@@ -4066,7 +4066,7 @@ function App() {
   const [dataRefreshVersion, setDataRefreshVersion] = useState(0)
   const [showOnboardingTour, setShowOnboardingTour] = useState(false)
   const [onboardingStep, setOnboardingStep] = useState(0)
-  const [onboardingDialogPosition, setOnboardingDialogPosition] = useState<{top?:number;left?:number;right?:string;bottom?:string}>({})
+  const [onboardingDialogPosition, setOnboardingDialogPosition] = useState<{position?:'fixed';top?:number;left?:number;right?:string;bottom?:string}>({})
   const onboardingStorageKey = `attendease_onboarding_v1_${sessionStorage.getItem('attendease_company_id') || 'company'}_${sessionStorage.getItem('attendease_admin_username') || 'admin'}`
 
   async function refresh() {
