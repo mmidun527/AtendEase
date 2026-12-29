@@ -4083,7 +4083,7 @@ function App() {
       setEmployeeStats(stats)
       setAllEmployees(all)
       setError('')
-      if (localStorage.getItem(onboardingStorageKey) !== 'done' && e.length === 0 && d.length === 0 && !showOnboardingTour) {
+      if (localStorage.getItem(onboardingStorageKey) !== 'done' && all.length === 0 && d.length === 0 && !showOnboardingTour) {
         setOnboardingStep(0)
         setShowOnboardingTour(true)
       }
