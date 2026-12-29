@@ -2296,11 +2296,11 @@ body:has(.terminal-app-shell:fullscreen) #root,
   --ae-chart-track:#eff6ff;
 }
 .overview-trend-track{background:var(--ae-chart-track)}
-/* Match the Overview present/absent palette requested in PR #107. */
-.overview-trend-present{background:var(--ae-chart-secondary)}
-.overview-trend-absent{background:#fff;border:1px solid #d9e2ee;box-sizing:border-box}
-.overview-trend-legend .present-dot{background:var(--ae-chart-secondary)}
-.overview-trend-legend .absent-dot{background:#fff;border:1px solid #b9c6d6;box-sizing:border-box}
+/* Overview trend: vivid present progress over a very light absent track. */
+.overview-trend-present{background:linear-gradient(90deg,#60a5fa 0%,#2563eb 100%)}
+.overview-trend-absent{background:transparent;border:0}
+.overview-trend-legend .present-dot{background:#2563eb}
+.overview-trend-legend .absent-dot{background:#eff6ff;border:1px solid #dbeafe;box-sizing:border-box}
 .report-trend-bar-track{background:var(--ae-chart-track)}
 .report-trend-bar-track i{background:linear-gradient(180deg,var(--ae-chart-secondary),var(--ae-chart-primary))}
 .report-overtime-chart .report-trend-bar-track i{background:linear-gradient(180deg,var(--ae-chart-soft),var(--ae-chart-tertiary))}
