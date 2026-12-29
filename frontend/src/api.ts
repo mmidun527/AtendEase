@@ -1389,6 +1389,7 @@ export const developerApi = {
     `/api/developer/companies/${companyId}/employees/${employeeId}/permanent-delete`,
     {method:'POST',body:JSON.stringify(payload)}
   ),
+  sandbox:()=>developerRequest<any>("/api/developer/sandbox"),
   testingEmployees:(companyId:number)=>developerRequest<Employee[]>(`/api/developer/companies/${companyId}/testing/employees`),
   testingPunches:(companyId:number,year:number,month:number)=>developerRequest<TestingPunch[]>(`/api/developer/companies/${companyId}/testing/punches?year=${year}&month=${month}`),
   createTestingPunch:(companyId:number,payload:{employee_id:number;event_type:'IN'|'OUT';occurred_at:string})=>developerRequest<TestingPunch>(`/api/developer/companies/${companyId}/testing/punches`,{method:'POST',body:JSON.stringify(payload)}),

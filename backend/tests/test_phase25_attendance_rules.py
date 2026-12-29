@@ -17,57 +17,64 @@ def make_db():
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)()
 
 
-def test_developer_testing_endpoints_are_company_scoped_and_only_mutate_testing_punches():
+def test_developer_testing_is_sandbox_only_and_customer_company_data_is_protected():
     db = make_db()
-    company_a = models.Company(name="Developer Test A")
-    company_b = models.Company(name="Developer Test B")
-    db.add_all([company_a, company_b])
+    customer = models.Company(name="Real Customer Company")
+    db.add(customer)
     db.flush()
-
-    employee_a = models.Employee(
-        employee_code="D25-A01", full_name="Company A Employee",
-        company_id=company_a.id, created_at=datetime(2020, 1, 1),
+    customer_employee = models.Employee(
+        employee_code="CUST-001", full_name="Customer Employee",
+        company_id=customer.id, created_at=datetime(2020, 1, 1),
     )
-    employee_b = models.Employee(
-        employee_code="D25-B01", full_name="Company B Employee",
-        company_id=company_b.id, created_at=datetime(2020, 1, 1),
-    )
-    inactive_a = models.Employee(
-        employee_code="D25-A02", full_name="Inactive Employee",
-        company_id=company_a.id, is_active=False, created_at=datetime(2020, 1, 1),
-    )
-    db.add_all([employee_a, employee_b, inactive_a])
+    db.add(customer_employee)
     db.flush()
-    foreign_testing_event = models.PunchEvent(
-        employee_id=employee_b.id, event_type="IN",
-        occurred_at=datetime(2026, 6, 1, 9, 0), source="testing",
+    customer_event = models.PunchEvent(
+        employee_id=customer_employee.id, company_id=customer.id,
+        event_type="IN", occurred_at=datetime(2026, 6, 1, 9, 0), source="manual",
     )
-    db.add(foreign_testing_event)
+    db.add(customer_event)
     db.commit()
     developer = {"sub": "developer-test"}
 
-    employees = api_main.developer_testing_employees(company_a.id, developer, db)
-    assert [row["employee_code"] for row in employees] == ["D25-A01"]
+    sandbox = api_main.developer_get_sandbox(developer, db)
+    assert sandbox["is_isolated"] is True
+    assert sandbox["employee_count"] == 6
+    sandbox_id = sandbox["company_id"]
+    sandbox_employee_id = sandbox["employees"][0]["id"]
+
+    # Developer testing endpoints must reject real customer company IDs.
+    try:
+        api_main.developer_testing_employees(customer.id, developer, db)
+    except api_main.HTTPException as exc:
+        assert exc.status_code == 403
+    else:
+        raise AssertionError("Customer company must not be used for developer testing")
 
     payload = api_main.TestingPunchPayload(
-        employee_id=employee_a.id,
+        employee_id=sandbox_employee_id,
         event_type="IN",
         occurred_at=datetime(2026, 6, 1, 9, 0),
     )
-    created = api_main.developer_create_testing_punch(company_a.id, payload, developer, db)
+    created = api_main.developer_create_testing_punch(sandbox_id, payload, developer, db)
     assert created["source"] == "testing"
-    assert created["employee_code"] == "D25-A01"
-
-    listed = api_main.developer_testing_punches(company_a.id, 2026, 6, developer, db)
+    listed = api_main.developer_testing_punches(sandbox_id, 2026, 6, developer, db)
     assert len(listed) == 1
-    assert listed[0]["employee_code"] == "D25-A01"
+    assert listed[0]["employee_code"] == sandbox["employees"][0]["employee_code"]
 
-    removed = api_main.developer_delete_testing_punch(company_a.id, created["id"], developer, db)
+    removed = api_main.developer_delete_testing_punch(sandbox_id, created["id"], developer, db)
     assert removed["message"] == "Testing punch deleted"
-    assert api_main.developer_testing_punches(company_a.id, 2026, 6, developer, db) == []
-    assert db.query(models.PunchEvent).filter(models.PunchEvent.employee_id == employee_b.id).count() == 1
-    db.close()
+    assert api_main.developer_testing_punches(sandbox_id, 2026, 6, developer, db) == []
 
+    # Confirm the real customer's attendance record remains untouched.
+    previous_scope = db.info.pop("company_id", None)
+    customer_events = db.query(models.PunchEvent).filter(
+        models.PunchEvent.id == customer_event.id,
+        models.PunchEvent.company_id == customer.id,
+    ).count()
+    if previous_scope is not None:
+        db.info["company_id"] = previous_scope
+    assert customer_events == 1
+    db.close()
 
 # Phase 26 Developer Control Center regression checks
 def test_developer_company_create_rejects_whitespace_name():

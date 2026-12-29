@@ -1928,6 +1928,8 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [userLockDuration,setUserLockDuration]=useState('60')
   const [userActionReason,setUserActionReason]=useState('Developer account administration')
   const [testingCompanyId,setTestingCompanyId]=useState('')
+  const [sandboxLoading,setSandboxLoading]=useState(false)
+  const [sandboxInfo,setSandboxInfo]=useState<any>(null)
   const [data,setData]=useState<DeveloperOverviewData|null>(null)
   const [plans,setPlans]=useState<SubscriptionPlan[]>([])
   const [audit,setAudit]=useState<any[]>([])
@@ -1982,6 +1984,8 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
     catch(e){setError(e instanceof Error?e.message:'Could not load platform data')}finally{setLoading(false)}
   }
   useEffect(()=>{loadAll()},[])
+  useEffect(()=>{if(tab==='Testing'&&!sandboxInfo&&!sandboxLoading)void loadDeveloperSandbox()},[tab])
+  async function loadDeveloperSandbox(){setSandboxLoading(true);setError('');try{const result=await developerApi.sandbox();setSandboxInfo(result);setTestingCompanyId(String(result.company_id))}catch(e){setError(e instanceof Error?e.message:'Could not open Developer Sandbox')}finally{setSandboxLoading(false)}}
   useEffect(()=>{if(tab==='Companies')void loadCompanyDirectory(1)},[tab,companyDirectoryStatus,companyDirectorySort])
   async function loadCompanyDirectory(page=companyDirectoryPage,query=companyDirectorySearch){
     setCompanyDirectoryLoading(true);setError('')
@@ -2374,7 +2378,12 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
         <label>Plan name<input value={planName} onChange={e=>setPlanName(e.target.value)} required minLength={2}/></label><label>Monthly price (₹)<input type="number" min="0" value={monthly} onChange={e=>setMonthly(e.target.value)} required/></label><label>Annual price (₹)<input type="number" min="0" value={annual} onChange={e=>setAnnual(e.target.value)} required/></label><label>Max employees<input type="number" min="1" value={maxEmployees} onChange={e=>setMaxEmployees(e.target.value)} required/></label><label>Max admins<input type="number" min="1" value={maxAdmins} onChange={e=>setMaxAdmins(e.target.value)} required/></label><label>Storage limit (MB)<input type="number" min="1" value={storage} onChange={e=>setStorage(e.target.value)} required/></label><button className="primary-btn">Create plan</button>
       </form></div><div className="dev-panel"><h2>Subscription plans</h2><div className="dev-table"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Annual</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>{plans.map(p=><tr key={p.id}><td><strong>{p.name}</strong></td><td>₹{p.monthly_price.toLocaleString('en-IN')}</td><td>₹{p.annual_price.toLocaleString('en-IN')}</td><td>{p.max_employees}</td><td>{p.max_admins}</td><td>{p.storage_limit_mb} MB</td><td><span className={`dev-pill ${p.is_active?'':'off'}`}>{p.is_active?'Active':'Disabled'}</span></td><td><button className="icon-btn" onClick={()=>togglePlan(p)} title={p.is_active?'Disable plan':'Enable plan'} aria-label={p.is_active?'Disable plan':'Enable plan'}>{p.is_active?<Power size={16}/>:<RotateCcw size={16}/>}</button></td></tr>)}</tbody></table></div></div></>}
       {tab==='Audit'&&<div className="dev-panel"><h2>Developer audit log</h2><p className="dev-muted">Authentication outcomes and developer changes to company and plan configuration.</p><div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>{audit.map(x=><tr key={x.id}><td>{formatAtendeaseDateTime(x.created_at)}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td><small>{x.details||'—'}</small></td></tr>)}</tbody></table></div>{!audit.length&&<p className="dev-muted">No developer audit events yet.</p>}</div>}
-      {tab==='Testing'&&<div className="dev-panel"><h2>Developer attendance testing</h2><p className="dev-muted">Choose a company workspace to create and remove isolated test punches. These operations are developer-authorized and scoped to the selected company.</p><label>Company workspace<select className="date-input" value={testingCompanyId} onChange={e=>setTestingCompanyId(e.target.value)}><option value="">Select company</option>{(data?.companies||[]).map(company=><option key={company.company_id} value={company.company_id}>{company.company_name} · ID {company.company_id}</option>)}</select></label>{testingCompanyId?<TestingPage employees={[]} developerCompanyId={Number(testingCompanyId)}/>:<p className="dev-muted">Select a company to load its active employees and testing punches.</p>}</div>}
+      {tab==='Testing'&&<div className="dev-panel">
+  <div className="dev-employee-cleanup-toolbar"><div><h2>Developer Sandbox</h2><p className="dev-muted">A dedicated internal workspace for testing attendance behaviour. Customer company records are not available here.</p></div><button className="secondary-btn" type="button" disabled={sandboxLoading} onClick={()=>void loadDeveloperSandbox()}>{sandboxLoading?'Opening…':'Refresh sandbox'}</button></div>
+  <div className="dev-kpis"><div className="dev-kpi"><span>Workspace</span><strong>Developer Sandbox</strong></div><div className="dev-kpi"><span>Sandbox employees</span><strong>{sandboxInfo?.employee_count??'—'}</strong></div><div className="dev-kpi"><span>Isolation</span><strong>Enabled</strong></div></div>
+  <p className="dev-muted">Test punches created here are stored under the internal sandbox company and excluded from customer company listings and platform company metrics.</p>
+  {sandboxLoading&&!sandboxInfo?<p className="dev-muted">Provisioning isolated sandbox…</p>:testingCompanyId?<TestingPage employees={[]} developerCompanyId={Number(testingCompanyId)}/>:<p className="dev-muted">Sandbox is not available yet.</p>}
+</div>}
       {tab==='User Management'&&<div className='dev-panel'>
   <h2>Company user accounts</h2>
   <p className='dev-muted'>View and manage company Admin and Terminal accounts across registered workspaces. Account actions are recorded in the platform activity logs.</p>
