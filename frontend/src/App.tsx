@@ -1902,7 +1902,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
   </form></div>
 }
 function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
-  const [tab,setTab]=useState<'Overview'|'Companies'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Testing'>('Overview')
+  const [tab,setTab]=useState<'Overview'|'Companies'|'User Management'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Testing'>('Overview')
   const [companyDirectory,setCompanyDirectory]=useState<any[]>([])
   const [companyDirectorySearch,setCompanyDirectorySearch]=useState('')
   const [companyDirectoryStatus,setCompanyDirectoryStatus]=useState('all')
