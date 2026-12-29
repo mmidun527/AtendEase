@@ -1674,9 +1674,7 @@ function FaceTerminal({ onLogout, autoFullscreen = false }: { onLogout?: () => v
         {(cameraError||cameraStatus==='permission'||cameraStatus==='unavailable')&&
           <div className="terminal-recovery">
             <span>{cameraError || 'The camera is not ready yet.'}</span>
-            <button className="icon-btn" onClick={retryCamera} disabled={cameraStatus==='starting'} title="Retry camera connection" aria-label="Retry camera connection"><RefreshCw size={16}/></button>{/* camera retry action */}<button className="secondary-btn" style={{display:'none'}} onClick={retryCamera} disabled={cameraStatus==='starting'}>
-              <RefreshCw size={14}/> Retry camera
-            </button>
+            <button className="icon-btn" onClick={retryCamera} disabled={cameraStatus==='starting'} title="Retry camera connection" aria-label="Retry camera connection"><RefreshCw size={16}/></button>
           </div>}
         {backendStatus==='offline'&&<div className="terminal-offline-note"><WifiOff size={15}/> Attendance is paused until the backend reconnects. No automatic punch retry is being sent.</div>}
         {backendStatus==='auth'&&<div className="terminal-offline-note"><ShieldCheck size={15}/> Your sign-in is no longer valid. Sign in again to continue. {onLogout&&<button className="secondary-btn" onClick={onLogout}>Sign in again</button>}</div>}
@@ -3092,7 +3090,7 @@ function AdminSettingsPage({ onStartTour }: { onStartTour: () => void }) {
     </header>
 
     {error && <div className="settings-alert settings-alert-error" role="alert"><AlertCircle size={16} /><span>{error}</span></div>}
-    {notice && <div className="settings-alert settings-alert-success" role="status"><CheckCircle2 size={16} /><span>{notice}</span><button type="button" onClick={() => setNotice('')}>Dismiss</button></div>}
+    {notice && <div className="settings-alert settings-alert-success" role="status"><CheckCircle2 size={16} /><span>{notice}</span><button type="button" className="icon-btn" onClick={() => setNotice('')} title="Dismiss message" aria-label="Dismiss message"><X size={16}/></button></div>}
 
     <div className="settings-layout">
       <nav className="settings-navigation" role="tablist" aria-label="Settings categories">
