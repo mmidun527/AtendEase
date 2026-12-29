@@ -1902,7 +1902,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
   </form></div>
 }
 function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
-  const [tab,setTab]=useState<'Overview'|'Companies'|'User Management'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Platform Monitoring'|'Testing'>('Overview')
+  const [tab,setTab]=useState<'Overview'|'Companies'|'User Management'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Platform Monitoring'|'Testing'|'Settings'>('Overview')
   const [companyDirectory,setCompanyDirectory]=useState<any[]>([])
   const [companyDirectorySearch,setCompanyDirectorySearch]=useState('')
   const [companyDirectoryStatus,setCompanyDirectoryStatus]=useState('all')
@@ -1933,6 +1933,26 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [data,setData]=useState<DeveloperOverviewData|null>(null)
   const [plans,setPlans]=useState<SubscriptionPlan[]>([])
   const [audit,setAudit]=useState<any[]>([])
+  const [auditEvents,setAuditEvents]=useState<any[]>([])
+  const [auditSearch,setAuditSearch]=useState('')
+  const [auditActionFilter,setAuditActionFilter]=useState('all')
+  const [auditEntityFilter,setAuditEntityFilter]=useState('all')
+  const [auditStartDate,setAuditStartDate]=useState('')
+  const [auditEndDate,setAuditEndDate]=useState('')
+  const [auditPage,setAuditPage]=useState(1)
+  const [auditPages,setAuditPages]=useState(1)
+  const [auditTotal,setAuditTotal]=useState(0)
+  const [auditLoading,setAuditLoading]=useState(false)
+  const [developerProfile,setDeveloperProfile]=useState<any>(null)
+  const [developerSessions,setDeveloperSessions]=useState<any[]>([])
+  const [settingsLoading,setSettingsLoading]=useState(false)
+  const [settingsSaving,setSettingsSaving]=useState(false)
+  const [profileUsername,setProfileUsername]=useState('')
+  const [profileCurrentPassword,setProfileCurrentPassword]=useState('')
+  const [passwordCurrent,setPasswordCurrent]=useState('')
+  const [passwordNew,setPasswordNew]=useState('')
+  const [securityCurrentPassword,setSecurityCurrentPassword]=useState('')
+  const [sessionTtlHours,setSessionTtlHours]=useState('8')
   const [system,setSystem]=useState<any>(null)
   const [monitoring,setMonitoring]=useState<any>(null)
   const [monitoringLoading,setMonitoringLoading]=useState(false)
@@ -1977,13 +1997,21 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [terminalLoading,setTerminalLoading]=useState(false)
   const [terminalRenewingId,setTerminalRenewingId]=useState('')
   const [terminalRenewingAll,setTerminalRenewingAll]=useState(false)
-  const tabs:('Overview'|'Companies'|'User Management'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Platform Monitoring'|'Testing')[]=['Overview','Companies','User Management','Terminal sessions','Plans','Audit','System','Platform Monitoring','Testing']
+  const tabs:('Overview'|'Companies'|'User Management'|'Terminal sessions'|'Plans'|'Audit'|'System'|'Platform Monitoring'|'Testing'|'Settings')[]=['Overview','Companies','User Management','Terminal sessions','Plans','Audit','System','Platform Monitoring','Testing','Settings']
   async function loadAll(){
     setLoading(true);setError('')
     try{const [o,p,a,s]=await Promise.all([developerApi.overview(),developerApi.plans(),developerApi.audit(),developerApi.system()]);setData(o);setPlans(p);setAudit(a);setSystem(s)}
     catch(e){setError(e instanceof Error?e.message:'Could not load platform data')}finally{setLoading(false)}
   }
   useEffect(()=>{loadAll()},[])
+  useEffect(()=>{if(tab==='Audit')void loadAuditEvents(1)},[tab,auditActionFilter,auditEntityFilter,auditStartDate,auditEndDate])
+  useEffect(()=>{if(tab==='Settings'&&!developerProfile)void loadDeveloperSettings()},[tab])
+  async function loadAuditEvents(page= auditPage,searchValue=auditSearch){setAuditLoading(true);setError('');try{const result=await developerApi.auditEvents({search:searchValue.trim()||undefined,action:auditActionFilter,entity_type:auditEntityFilter,start_date:auditStartDate||undefined,end_date:auditEndDate||undefined,page,page_size:25});setAuditEvents(result.events||[]);setAuditPage(result.page||page);setAuditPages(Math.max(1,result.pages||1));setAuditTotal(result.total||0)}catch(e){setError(e instanceof Error?e.message:'Could not load activity history')}finally{setAuditLoading(false)}}
+  async function loadDeveloperSettings(){setSettingsLoading(true);setError('');try{const [profile,sessions]=await Promise.all([developerApi.developerProfile(),developerApi.developerSessions()]);setDeveloperProfile(profile);setProfileUsername(profile.username||'');setSessionTtlHours(String(profile.session_ttl_hours||8));setDeveloperSessions(sessions.sessions||[])}catch(e){setError(e instanceof Error?e.message:'Could not load Developer settings')}finally{setSettingsLoading(false)}}
+  async function saveDeveloperProfile(e:React.FormEvent){e.preventDefault();setSettingsSaving(true);setError('');try{const result=await developerApi.updateDeveloperProfile({current_password:profileCurrentPassword,username:profileUsername.trim()});setNotice(result.message||'Profile updated.');setProfileCurrentPassword('');onLogout()}catch(err){setError(err instanceof Error?err.message:'Could not update Developer profile')}finally{setSettingsSaving(false)}}
+  async function saveDeveloperPassword(e:React.FormEvent){e.preventDefault();setSettingsSaving(true);setError('');try{const result=await developerApi.changeDeveloperPassword({current_password:passwordCurrent,new_password:passwordNew});setNotice(result.message||'Password changed.');setPasswordCurrent('');setPasswordNew('');onLogout()}catch(err){setError(err instanceof Error?err.message:'Could not change Developer password')}finally{setSettingsSaving(false)}}
+  async function saveDeveloperSecurity(e:React.FormEvent){e.preventDefault();setSettingsSaving(true);setError('');setNotice('');try{const result=await developerApi.updateDeveloperSecurity({current_password:securityCurrentPassword,session_ttl_hours:Number(sessionTtlHours)});setNotice(result.message||'Security settings updated.');setSecurityCurrentPassword('');await loadDeveloperSettings()}catch(err){setError(err instanceof Error?err.message:'Could not update security settings')}finally{setSettingsSaving(false)}}
+  async function logoutAllDeveloperDevices(){if(!(await appConfirm('Sign out every Developer Console session, including this device? You will need to sign in again.')))return;setSettingsSaving(true);setError('');try{await developerApi.logoutAllDeveloperSessions();onLogout()}catch(err){setError(err instanceof Error?err.message:'Could not revoke Developer sessions')}finally{setSettingsSaving(false)}}
   useEffect(()=>{if(tab==='Testing'&&!sandboxInfo&&!sandboxLoading)void loadDeveloperSandbox()},[tab])
   async function loadDeveloperSandbox(){setSandboxLoading(true);setError('');try{const result=await developerApi.sandbox();setSandboxInfo(result);setTestingCompanyId(String(result.company_id))}catch(e){setError(e instanceof Error?e.message:'Could not open Developer Sandbox')}finally{setSandboxLoading(false)}}
   useEffect(()=>{if(tab==='Companies')void loadCompanyDirectory(1)},[tab,companyDirectoryStatus,companyDirectorySort])
@@ -2377,7 +2405,21 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
       {tab==='Plans'&&<><div className="dev-panel"><h2>Create subscription plan</h2><p className="dev-muted">Prices and entitlements are metadata only; billing and payment collection are not connected in this phase.</p><form className="dev-form" onSubmit={savePlan}>
         <label>Plan name<input value={planName} onChange={e=>setPlanName(e.target.value)} required minLength={2}/></label><label>Monthly price (₹)<input type="number" min="0" value={monthly} onChange={e=>setMonthly(e.target.value)} required/></label><label>Annual price (₹)<input type="number" min="0" value={annual} onChange={e=>setAnnual(e.target.value)} required/></label><label>Max employees<input type="number" min="1" value={maxEmployees} onChange={e=>setMaxEmployees(e.target.value)} required/></label><label>Max admins<input type="number" min="1" value={maxAdmins} onChange={e=>setMaxAdmins(e.target.value)} required/></label><label>Storage limit (MB)<input type="number" min="1" value={storage} onChange={e=>setStorage(e.target.value)} required/></label><button className="primary-btn">Create plan</button>
       </form></div><div className="dev-panel"><h2>Subscription plans</h2><div className="dev-table"><table><thead><tr><th>Plan</th><th>Monthly</th><th>Annual</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>{plans.map(p=><tr key={p.id}><td><strong>{p.name}</strong></td><td>₹{p.monthly_price.toLocaleString('en-IN')}</td><td>₹{p.annual_price.toLocaleString('en-IN')}</td><td>{p.max_employees}</td><td>{p.max_admins}</td><td>{p.storage_limit_mb} MB</td><td><span className={`dev-pill ${p.is_active?'':'off'}`}>{p.is_active?'Active':'Disabled'}</span></td><td><button className="icon-btn" onClick={()=>togglePlan(p)} title={p.is_active?'Disable plan':'Enable plan'} aria-label={p.is_active?'Disable plan':'Enable plan'}>{p.is_active?<Power size={16}/>:<RotateCcw size={16}/>}</button></td></tr>)}</tbody></table></div></div></>}
-      {tab==='Audit'&&<div className="dev-panel"><h2>Developer audit log</h2><p className="dev-muted">Authentication outcomes and developer changes to company and plan configuration.</p><div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>{audit.map(x=><tr key={x.id}><td>{formatAtendeaseDateTime(x.created_at)}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td><small>{x.details||'—'}</small></td></tr>)}</tbody></table></div>{!audit.length&&<p className="dev-muted">No developer audit events yet.</p>}</div>}
+      {tab==='Audit'&&<div className="dev-panel">
+  <div className="dev-employee-cleanup-toolbar"><div><h2>Activity &amp; audit logs</h2><p className="dev-muted">Developer sign-ins, company registrations and access changes, account administration, and other recorded platform actions.</p></div><button className="secondary-btn" type="button" disabled={auditLoading} onClick={()=>void loadAuditEvents(1)}>{auditLoading?'Refreshing…':'Refresh logs'}</button></div>
+  <form className="dev-employee-cleanup-toolbar" onSubmit={e=>{e.preventDefault();void loadAuditEvents(1,auditSearch)}}>
+    <input className="date-input dev-search" value={auditSearch} onChange={e=>setAuditSearch(e.target.value)} placeholder="Search actor, action, company ID or details"/>
+    <select className="date-input" value={auditActionFilter} onChange={e=>{setAuditActionFilter(e.target.value);setAuditPage(1)}}><option value="all">All activities</option><option value="developer.login_succeeded">Successful developer logins</option><option value="developer.login_failed">Failed developer logins</option><option value="company.registered">Company registrations</option><option value="company_suspended">Company suspensions</option><option value="company_reactivated">Company reactivations</option><option value="developer.company_permanently_deleted">Company deletions</option></select>
+    <select className="date-input" value={auditEntityFilter} onChange={e=>setAuditEntityFilter(e.target.value)}><option value="all">All record types</option><option value="company">Companies</option><option value="admin_user">User accounts</option><option value="session">Developer sessions</option><option value="developer_account">Developer account</option></select>
+    <label className="dev-muted">From <input className="date-input" type="date" value={auditStartDate} onChange={e=>setAuditStartDate(e.target.value)}/></label>
+    <label className="dev-muted">To <input className="date-input" type="date" value={auditEndDate} onChange={e=>setAuditEndDate(e.target.value)}/></label>
+    <button className="secondary-btn" type="submit" disabled={auditLoading}>Search</button>
+  </form>
+  <div className="dev-employee-cleanup-meta"><span>{auditTotal} recorded events</span><span>Page {auditPage} of {auditPages}</span></div>
+  <div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>{auditEvents.map(x=><tr key={x.id}><td>{formatAtendeaseDateTime(x.created_at)}</td><td>{x.actor_username}</td><td>{x.action}</td><td>{x.entity_type} · {x.entity_id||'—'}</td><td><small>{x.details||'—'}</small></td></tr>)}{!auditEvents.length&&<tr><td colSpan={5} className="empty-cell">{auditLoading?'Loading activity…':'No audit events match these filters.'}</td></tr>}</tbody></table></div>
+  <div className="dev-employee-cleanup-pagination"><button className="secondary-btn" disabled={auditPage<=1||auditLoading} onClick={()=>void loadAuditEvents(auditPage-1)}>Previous</button><span>Page {auditPage} of {auditPages}</span><button className="secondary-btn" disabled={auditPage>=auditPages||auditLoading} onClick={()=>void loadAuditEvents(auditPage+1)}>Next</button></div>
+  <p className="dev-muted">Persistent backend exception history is not yet collected. Investigate runtime exceptions in the hosting provider logs; this page shows actions recorded by AtendEase.</p>
+</div>}
       {tab==='Testing'&&<div className="dev-panel">
   <div className="dev-employee-cleanup-toolbar"><div><h2>Developer Sandbox</h2><p className="dev-muted">A dedicated internal workspace for testing attendance behaviour. Customer company records are not available here.</p></div><button className="secondary-btn" type="button" disabled={sandboxLoading} onClick={()=>void loadDeveloperSandbox()}>{sandboxLoading?'Opening…':'Refresh sandbox'}</button></div>
   <div className="dev-kpis"><div className="dev-kpi"><span>Workspace</span><strong>Developer Sandbox</strong></div><div className="dev-kpi"><span>Sandbox employees</span><strong>{sandboxInfo?.employee_count??'—'}</strong></div><div className="dev-kpi"><span>Isolation</span><strong>Enabled</strong></div></div>
@@ -2453,6 +2495,15 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
         <h3>Recent backend errors</h3>
         <p className="dev-muted">{monitoring?.backend_error_history?.message||'Persistent backend error history is not currently collected by AtendEase. Use the hosting provider runtime logs to investigate server exceptions.'}</p>
       </div>}
+      {tab==='Settings'&&<div className="dev-panel">
+  <div className="dev-employee-cleanup-toolbar"><div><h2>Developer settings</h2><p className="dev-muted">Manage your Developer Console identity, password, active sessions and sign-in security.</p></div><button className="secondary-btn" type="button" disabled={settingsLoading} onClick={()=>void loadDeveloperSettings()}>{settingsLoading?'Loading…':'Refresh settings'}</button></div>
+  {settingsLoading&&!developerProfile?<p className="dev-muted">Loading account settings…</p>:<>
+    <div className="dev-panel"><h3>Developer profile</h3><p className="dev-muted">Change the username used for future Developer Console sign-ins. Updating it signs out existing sessions.</p><form className="dialog-form" onSubmit={saveDeveloperProfile}><label>Developer username<input className="date-input" minLength={3} maxLength={80} pattern="[A-Za-z0-9_.-]+" value={profileUsername} onChange={e=>setProfileUsername(e.target.value)} required/></label><label>Current password<input className="date-input" type="password" autoComplete="current-password" value={profileCurrentPassword} onChange={e=>setProfileCurrentPassword(e.target.value)} required/></label><button className="primary-btn" disabled={settingsSaving}>{settingsSaving?'Saving…':'Update profile'}</button></form></div>
+    <div className="dev-panel"><h3>Change password</h3><p className="dev-muted">Use at least 12 characters. All active sessions will be revoked after the password changes.</p><form className="dialog-form" onSubmit={saveDeveloperPassword}><label>Current password<input className="date-input" type="password" autoComplete="current-password" value={passwordCurrent} onChange={e=>setPasswordCurrent(e.target.value)} required/></label><label>New password<input className="date-input" type="password" autoComplete="new-password" minLength={12} value={passwordNew} onChange={e=>setPasswordNew(e.target.value)} required/></label><button className="primary-btn" disabled={settingsSaving||passwordNew.length<12}>{settingsSaving?'Saving…':'Change password'}</button></form></div>
+    <div className="dev-panel"><h3>Active sessions</h3><p className="dev-muted">Review recent sign-ins and revoke every device when you suspect an account has been exposed.</p><div className="dev-table"><table><thead><tr><th>Created</th><th>Last activity</th><th>IP address</th><th>Expires</th><th>Status</th></tr></thead><tbody>{developerSessions.map(x=><tr key={x.session_id}><td>{formatAtendeaseDateTime(x.created_at)} {x.is_current?'(This device)':''}</td><td>{x.last_activity_at?formatAtendeaseDateTime(x.last_activity_at):'—'}</td><td>{x.ip_address||'Not available'}</td><td>{formatAtendeaseDateTime(x.expires_at)}</td><td>{x.status}</td></tr>)}{!developerSessions.length&&<tr><td colSpan={5} className="empty-cell">No session history available.</td></tr>}</tbody></table></div><button className="danger-btn" type="button" disabled={settingsSaving||!developerSessions.some(x=>x.status==='Active')} onClick={()=>void logoutAllDeveloperDevices()}>Log out from all devices</button></div>
+    <div className="dev-panel"><h3>Security settings</h3><p className="dev-muted">Choose how long a Developer Console session remains valid before sign-in is required again.</p><form className="dialog-form" onSubmit={saveDeveloperSecurity}><label>Session duration<select className="date-input" value={sessionTtlHours} onChange={e=>setSessionTtlHours(e.target.value)}><option value="1">1 hour</option><option value="2">2 hours</option><option value="4">4 hours</option><option value="8">8 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select></label><label>Current password<input className="date-input" type="password" autoComplete="current-password" value={securityCurrentPassword} onChange={e=>setSecurityCurrentPassword(e.target.value)} required/></label><button className="primary-btn" disabled={settingsSaving}>{settingsSaving?'Saving…':'Save security settings'}</button></form></div>
+  </>}
+</div>}
       {tab==='System'&&<div className="dev-grid"><div className="dev-panel"><h2>Service health</h2>{[['API',system?.api],['Database',system?.database],['Version',system?.app_version],['Database engine',system?.database_dialect],['Python',system?.python_version],['Private storage path',system?.private_storage_path_exists?'Available':'Missing'],['YuNet model',system?.face_models?.yunet?'Available':'Missing'],['SFace model',system?.face_models?.sface?'Available':'Missing']].map(([k,v])=><div className="system-line" key={String(k)}><span>{k}</span><strong>{v??'—'}</strong></div>)}</div><div className="dev-panel"><h2>Disk usage</h2><p className="dev-muted">Filesystem metrics for private data volume or app directory.</p><strong>{system?.disk?.free_bytes?bytes(system.disk.free_bytes)+' free':'—'}</strong><div className="dev-pre">{system?.disk?JSON.stringify(system.disk,null,2):'No disk data available'}</div></div></div>}
       <div className="dev-footer">AtendEase · Developer console</div>
     </main>
