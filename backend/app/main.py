@@ -1592,6 +1592,8 @@ async def upload_face_enrollment_images(
             # failed image never counts toward the employee's photo limit.
             try:
                 detected_count = detect_face_count(content)
+            except FaceModelUnavailable as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
             except FaceProcessingError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
             if detected_count == 0:
