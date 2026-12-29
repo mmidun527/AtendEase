@@ -130,9 +130,15 @@ class MainActivity : ComponentActivity() {
         }
         val password = EditText(this).apply {
             hint = "Password"
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine()
+            textSize = 16f
+            // Always mask the password; do not offer keyboard suggestions or autofill.
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
-            setSingleLine(); textSize = 16f
+            setAutofillHints()
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             setTextColor(Color.rgb(38, 60, 83)); setHintTextColor(Color.rgb(139, 154, 173))
             backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(40, 105, 223))
         }
