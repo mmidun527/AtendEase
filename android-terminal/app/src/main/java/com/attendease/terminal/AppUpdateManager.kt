@@ -23,7 +23,7 @@ object AppUpdateManager {
         "https://github.com/mmidun527/AtendEase/releases/latest/download/update.json"
     private const val APK_FILE_NAME = "AtendEase-terminal.apk"
 
-    fun check(activity: Activity, executor: ExecutorService, onStatus: (String) -> Unit) {
+    fun check(activity: Activity, executor: ExecutorService, onStatus: (String) -> Unit, showUpToDateDialog: Boolean = true, silentFailure: Boolean = false) {
         executor.execute {
             try {
                 onStatus("Checking for app updates…")
@@ -39,10 +39,12 @@ object AppUpdateManager {
                 activity.runOnUiThread {
                     if (latestCode <= current) {
                         onStatus("AtendEase is up to date.")
-                        AlertDialog.Builder(activity)
-                            .setTitle("You're up to date")
-                            .setMessage("Installed version: ${activity.packageManager.getPackageInfo(activity.packageName, 0).versionName}")
-                            .setPositiveButton("OK", null).show()
+                        if (showUpToDateDialog) {
+                            AlertDialog.Builder(activity)
+                                .setTitle("You're up to date")
+                                .setMessage("Installed version: ${activity.packageManager.getPackageInfo(activity.packageName, 0).versionName}")
+                                .setPositiveButton("OK", null).show()
+                        }
                     } else {
                         onStatus("Update available: v$latestName")
                         AlertDialog.Builder(activity)
@@ -59,10 +61,12 @@ object AppUpdateManager {
             } catch (error: Exception) {
                 activity.runOnUiThread {
                     onStatus("Update check failed.")
-                    AlertDialog.Builder(activity)
-                        .setTitle("Couldn't check for updates")
-                        .setMessage(error.message ?: "Please try again when internet is available.")
-                        .setPositiveButton("OK", null).show()
+                    if (!silentFailure) {
+                        AlertDialog.Builder(activity)
+                            .setTitle("Couldn't check for updates")
+                            .setMessage(error.message ?: "Please try again when internet is available.")
+                            .setPositiveButton("OK", null).show()
+                    }
                 }
             }
         }
