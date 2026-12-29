@@ -1377,6 +1377,13 @@ export const developerApi = {
   createPlan:(payload:Omit<SubscriptionPlan,'id'>)=>developerRequest<SubscriptionPlan>('/api/developer/plans',{method:'POST',body:JSON.stringify(payload)}),
   updatePlan:(id:number,payload:Omit<SubscriptionPlan,'id'>)=>developerRequest<{message:string}>(`/api/developer/plans/${id}`,{method:'PATCH',body:JSON.stringify(payload)}),
   audit:()=>developerRequest<any[]>('/api/developer/audit?limit=200'),
+    auditEvents:(params:{search?:string;action?:string;entity_type?:string;start_date?:string;end_date?:string;page?:number;page_size?:number}={})=>developerRequest<any>('/api/developer/audit/events?'+new URLSearchParams(Object.entries(params).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)] as [string,string])).toString()),
+    developerProfile:()=>developerRequest<any>('/api/developer/settings/profile'),
+    updateDeveloperProfile:(payload:{current_password:string;username:string})=>developerRequest<any>('/api/developer/settings/profile',{method:'PUT',body:JSON.stringify(payload)}),
+    changeDeveloperPassword:(payload:{current_password:string;new_password:string})=>developerRequest<any>('/api/developer/settings/password',{method:'POST',body:JSON.stringify(payload)}),
+    developerSessions:()=>developerRequest<any>('/api/developer/settings/sessions'),
+    logoutAllDeveloperSessions:()=>developerRequest<any>('/api/developer/settings/sessions/logout-all',{method:'POST'}),
+    updateDeveloperSecurity:(payload:{current_password:string;session_ttl_hours:number})=>developerRequest<any>('/api/developer/settings/security',{method:'PUT',body:JSON.stringify(payload)}),
   system:()=>developerRequest<any>('/api/developer/system'),
   monitoring:()=>developerRequest<any>('/api/developer/monitoring'),
   companyEmployees:(companyId:number,search='',page=1,pageSize=100)=>developerRequest<DeveloperEmployeeListResponse>(
