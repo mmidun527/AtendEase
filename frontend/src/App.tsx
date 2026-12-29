@@ -4809,7 +4809,7 @@ function FaceCaptureModal({employee,onClose,onComplete}:{employee:Employee;onClo
     <div className="capture-dots">{Array.from({length:5},(_,i)=><i key={i} className={i<captures.length?'done':''}/>)}</div>
     <div className="form-actions">
       <button className="secondary-btn" onClick={()=>setCaptures([])} disabled={!captures.length}><Trash2 size={15}/> Retake all</button>
-      <button className="secondary-btn" onClick={capture} disabled={captures.length>=5||saving}><Camera size={15}/> Capture image}</button>
+      <button className="secondary-btn" onClick={capture} disabled={captures.length>=5||saving}><Camera size={15}/> Capture image</button>
       <button className="primary-btn" onClick={submit} disabled={captures.length<5||saving}>{saving?'Uploading...':'Save 5 images'}</button>
     </div>
     <p className="privacy-note"><ShieldCheck size={14}/> Captures are processed into a recognition template and stored in the company’s private enrollment area. Obtain employee notice/authorization and restrict access.</p>
