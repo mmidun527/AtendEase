@@ -4066,6 +4066,7 @@ function App() {
   const [dataRefreshVersion, setDataRefreshVersion] = useState(0)
   const [showOnboardingTour, setShowOnboardingTour] = useState(false)
   const [onboardingStep, setOnboardingStep] = useState(0)
+  const [onboardingDialogPosition, setOnboardingDialogPosition] = useState<{top?:number;left?:number;right?:string;bottom?:string}>({})
   const onboardingStorageKey = `attendease_onboarding_v1_${sessionStorage.getItem('attendease_company_id') || 'company'}_${sessionStorage.getItem('attendease_admin_username') || 'admin'}`
 
   async function refresh() {
@@ -4120,19 +4121,29 @@ function App() {
 
   function openTerminalDownloadFromTour() {
     window.open('https://www.atendease.com/download', '_blank', 'noopener,noreferrer')
-    setOnboardingStep(7)
+    setOnboardingStep(11)
   }
 
   useEffect(() => {
-    if (!showOnboardingTour) return
+    if (!showOnboardingTour) { setOnboardingDialogPosition({}); return }
     const targets = ['','overview-nav','employees-nav','departments-nav','attendance-nav','monthly-reports-nav','settings-nav','create-department','create-employee','','terminal-download','']
     const targetId = targets[onboardingStep]
     document.querySelectorAll('.onboarding-spotlight').forEach(node=>node.classList.remove('onboarding-spotlight'))
-    if (!targetId) return
+    if (!targetId) { setOnboardingDialogPosition({}); return }
     const target = document.querySelector<HTMLElement>(`[data-onboarding-target="${targetId}"]`)
-    if (!target) return
+    if (!target) { setOnboardingDialogPosition({}); return }
     target.classList.add('onboarding-spotlight')
     target.scrollIntoView({behavior:'smooth',block:'center',inline:'nearest'})
+    const dialog = document.querySelector<HTMLElement>('.onboarding-tour-dialog')
+    if (dialog) {
+      const anchor = target.getBoundingClientRect()
+      const bubble = dialog.getBoundingClientRect()
+      const left = Math.max(12,Math.min(window.innerWidth-bubble.width-12,anchor.left+(anchor.width-bubble.width)/2))
+      let top = anchor.bottom+14
+      if (top+bubble.height>window.innerHeight-12) top = anchor.top-bubble.height-14
+      top = Math.max(12,Math.min(window.innerHeight-bubble.height-12,top))
+      setOnboardingDialogPosition({top,left,right:'auto',bottom:'auto'})
+    }
     return () => target.classList.remove('onboarding-spotlight')
   }, [showOnboardingTour, onboardingStep, page])
 
@@ -4385,7 +4396,7 @@ function App() {
     </main>
 
     {showOnboardingTour && role === 'admin' && <div className="onboarding-tour-backdrop" role="presentation">
-      <section className="onboarding-tour-dialog" role="dialog" aria-modal="true" aria-labelledby="onboarding-tour-title" aria-describedby="onboarding-tour-description">
+      <section className="onboarding-tour-dialog" style={onboardingDialogPosition} role="dialog" aria-modal="true" aria-labelledby="onboarding-tour-title" aria-describedby="onboarding-tour-description">
         <div className="onboarding-tour-topline">
           <span className="onboarding-tour-brand"><span className="onboarding-tour-mark">A</span> AtendEase guide</span>
           <button type="button" className="onboarding-tour-skip" onClick={closeOnboardingTour}>Skip tour <X size={14}/></button>
