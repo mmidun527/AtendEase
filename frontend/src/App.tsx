@@ -2425,12 +2425,12 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
       {tab==='Platform Monitoring'&&<div className="dev-panel">
         <div className="dev-employee-cleanup-toolbar"><div><h2>Platform monitoring</h2><p className="dev-muted">Operational health and offline attendance reconciliation across company workspaces.</p></div><button className="secondary-btn" type="button" onClick={()=>void loadMonitoring()} disabled={monitoringLoading}>{monitoringLoading?'Refreshing…':'Refresh status'}</button></div>
         <div className="dev-kpis">
-          {[{label:'Backend API',value:system?.api||'Unknown'},{label:'Database',value:system?.database||'Unknown'},{label:'Frontend connection',value:frontendOnline?'Online':'Offline'},{label:'Sync events accepted · 7 days',value:monitoring?.sync?.accepted_events??'—'},{label:'Sync events needing review · 7 days',value:monitoring?.sync?.pending_review_events??'—'}].map(item=><div className="dev-kpi" key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}
+          {[{label:'Backend API',value:system?.api||'Unknown'},{label:'Database',value:system?.database||'Unknown'},{label:'Browser network',value:frontendOnline?'Online':'Offline'},{label:'Sync events accepted · 7 days',value:monitoring?.sync?.accepted_events??'—'},{label:'Sync events needing review · 7 days',value:monitoring?.sync?.pending_review_events??'—'}].map(item=><div className="dev-kpi" key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}
         </div>
         <h3>Service availability</h3>
         <div className="system-line"><span>Backend API</span><strong>{system?.api||'Not checked'}</strong></div>
         <div className="system-line"><span>Database connection</span><strong>{system?.database||'Not checked'}</strong></div>
-        <div className="system-line"><span>Frontend availability</span><strong>{frontendOnline?'Browser is online':'Browser is offline'}</strong></div>
+        <div className="system-line"><span>Browser network connection</span><strong>{frontendOnline?'Online':'Offline'}</strong></div>
         <div className="system-line"><span>Last attendance sync receipt</span><strong>{monitoring?.sync?.last_receipt_at?formatAtendeaseDateTime(monitoring.sync.last_receipt_at):'No sync receipts recorded'}</strong></div>
         <h3>Failed / review-required attendance synchronization</h3>
         <p className="dev-muted">Shows offline attendance events that the server placed in pending review during the last 7 days. These are not necessarily transport failures; they require administrator review.</p>
