@@ -44,13 +44,14 @@ type OnboardingStep = {
 }
 
 const ONBOARDING_STEPS: OnboardingStep[] = [
-  { eyebrow: 'WELCOME', title: 'Welcome to AtendEase', description: 'Your company workspace brings employee records, attendance, reports and settings together. This quick tour will show you where to find the essentials.', page: 'Overview' },
-  { eyebrow: 'STEP 1 OF 5 · OVERVIEW', title: 'Your attendance at a glance', description: 'The Overview dashboard summarizes today’s attendance, employee status and key activity. Use it as your starting point each day.', page: 'Overview' },
-  { eyebrow: 'STEP 2 OF 5 · PEOPLE', title: 'Manage your employees', description: 'Add employees, organize departments, update employee details and complete face enrollment in Employees, and organize teams in Departments.', page: 'Employees' },
-  { eyebrow: 'STEP 3 OF 5 · ATTENDANCE', title: 'Review attendance activity', description: 'Use Attendance to inspect daily punches and records. Session review helps you investigate attendance sessions that need administrator attention.', page: 'Attendance' },
-  { eyebrow: 'STEP 4 OF 5 · REPORTING', title: 'Understand your attendance reports', description: 'Monthly reports help you review working hours, overtime and employee or department summaries. You can export the report to Excel.', page: 'Monthly reports' },
-  { eyebrow: 'STEP 5 OF 5 · ADMINISTRATION', title: 'Configure your workspace', description: 'Settings is where you maintain your company profile, attendance and shift rules, working calendar, administrator accounts and terminal access.', page: 'Settings' },
-  { eyebrow: 'ALL SET', title: 'You’re ready to get started', description: 'That’s the tour! You can revisit it at any time using Help & Tour in the sidebar. Your existing attendance setup and company data are unchanged.', page: 'Settings' },
+  { eyebrow: 'WELCOME', title: 'Welcome to AtendEase!', description: 'Let’s set up your attendance workspace together. I’ll introduce the important areas, then guide you through creating your first department and employee.', page: 'Overview' },
+  { eyebrow: 'YOUR WORKSPACE', title: 'Your daily overview', description: 'This is your starting point. You can see attendance activity, employee status and useful shortcuts from here.', page: 'Overview' },
+  { eyebrow: 'STEP 1 · ORGANISE YOUR TEAM', title: 'First, create a department', description: 'Departments help you organise employees. I’ll take you there now. Select Add department and save your first department; I’ll wait while you do that.', page: 'Departments' },
+  { eyebrow: 'YOUR TURN', title: 'Create your first department', description: 'Choose Add department, enter a name such as Production or Office, and save it. This guide will continue automatically after it is created.', page: 'Departments' },
+  { eyebrow: 'STEP 2 · ADD YOUR PEOPLE', title: 'Now add your first employee', description: 'Open Add employee, enter the employee ID and name, select the department you just created, and save. I’ll wait for the employee record to be created.', page: 'Employees' },
+  { eyebrow: 'GREAT WORK', title: 'Your first employee is created', description: 'Excellent! You can edit the employee’s name and department later, and manage their face enrollment from the employee record.', page: 'Employees' },
+  { eyebrow: 'STEP 3 · YOUR ATTENDANCE TERMINAL', title: 'Let’s prepare your first scan', description: 'AtendEase uses the Android app as the primary face-scanning terminal. Open the download page on your company phone, install the app and sign in with your company credentials.', page: 'Terminal setup' },
+  { eyebrow: 'ALL SET', title: 'You’re ready to go!', description: 'Your workspace is ready. You can restart this guide any time from Settings → Help & Tour. Happy attendance tracking!', page: 'Terminal setup' },
 ]
 
 type AppDialogRequest =
@@ -3864,7 +3865,7 @@ function DepartmentManagementPage({
       <div><div className="eyebrow">ORGANIZATION</div><h1>Departments</h1><p>Manage department structure, employee allocation and history.</p></div>
       <div className="department-header-actions">
         {selectedId !== null && <button className="secondary-btn" onClick={() => setSelectedId(null)}><ArrowLeft size={15}/> All departments</button>}
-        <button className="primary-btn" onClick={() => openEditor(null)}><Plus size={16}/> Add department</button>
+        <button className="primary-btn" data-onboarding-target="create-department" onClick={() => openEditor(null)}><Plus size={16}/> Add department</button>
       </div>
     </div>
     {(error || notice) && <div className={error ? 'notice error-notice' : 'notice success-notice'}>
@@ -4082,6 +4083,14 @@ function App() {
       setEmployeeStats(stats)
       setAllEmployees(all)
       setError('')
+      if (localStorage.getItem(onboardingStorageKey) !== 'done' && e.length === 0 && d.length === 0 && !showOnboardingTour) {
+        setOnboardingStep(0)
+        setShowOnboardingTour(true)
+      }
+      if (showOnboardingTour && onboardingStep === 3 && d.length > 0) {
+        setOnboardingStep(4)
+        setPage('Employees')
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load employee data')
     } finally {
@@ -4090,14 +4099,6 @@ function App() {
   }
 
   useEffect(() => { if(sessionToken && role === 'admin') refresh() }, [employeeDepartmentFilter, employeeStatusFilter, employeeFaceFilter, search, sessionToken, role])
-
-  useEffect(() => {
-    if (!sessionToken || role !== 'admin') return
-    if (localStorage.getItem(onboardingStorageKey) !== 'done') {
-      setOnboardingStep(0)
-      setShowOnboardingTour(true)
-    }
-  }, [sessionToken, role, onboardingStorageKey])
 
   function closeOnboardingTour() {
     localStorage.setItem(onboardingStorageKey, 'done')
@@ -4108,15 +4109,26 @@ function App() {
     const nextIndex = Math.min(ONBOARDING_STEPS.length - 1, Math.max(0, onboardingStep + direction))
     setOnboardingStep(nextIndex)
     setPage(ONBOARDING_STEPS[nextIndex].page)
+    if (nextIndex === 3) setPage('Departments')
+    if (nextIndex === 4) setPage('Employees')
+  }
+
+  function openTerminalDownloadFromTour() {
+    window.open('https://www.atendease.com/download', '_blank', 'noopener,noreferrer')
+    setOnboardingStep(7)
   }
 
   useEffect(() => {
     if (!showOnboardingTour) return
-    const nav = document.querySelector<HTMLElement>('.sidebar-nav')
-    const selected = nav?.querySelector<HTMLElement>('.nav-item.selected')
-    if (!nav || !selected) return
-    const targetTop = selected.offsetTop - nav.offsetTop - Math.max(0, (nav.clientHeight - selected.offsetHeight) / 2)
-    nav.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' })
+    const targets = ['','overview-nav','departments-nav','create-department','create-employee','','terminal-download','']
+    const targetId = targets[onboardingStep]
+    document.querySelectorAll('.onboarding-spotlight').forEach(node=>node.classList.remove('onboarding-spotlight'))
+    if (!targetId) return
+    const target = document.querySelector<HTMLElement>(`[data-onboarding-target="${targetId}"]`)
+    if (!target) return
+    target.classList.add('onboarding-spotlight')
+    target.scrollIntoView({behavior:'smooth',block:'center',inline:'nearest'})
+    return () => target.classList.remove('onboarding-spotlight')
   }, [showOnboardingTour, onboardingStep, page])
 
   useEffect(() => {
@@ -4151,6 +4163,10 @@ function App() {
       const created = await api.createEmployee(payload)
       setEmployeeModal(false)
       setCameraEmployee(created)
+      if (showOnboardingTour && onboardingStep === 4) {
+        setOnboardingStep(5)
+        setShowOnboardingTour(false)
+      }
       setNotice('Employee created. Complete face enrollment to create the stored recognition template, then test live recognition.')
       await refresh()
     } catch (err) {
@@ -4221,7 +4237,7 @@ function App() {
         <div className="nav-caption">{group.label}</div>
         {group.items.map(item => {
           const Icon = item.icon
-          return <button key={item.label} data-page={item.label} onClick={() => { setPage(item.label); setMobileSidebarOpen(false) }} className={`nav-item ${page === item.label ? 'selected' : ''}`}>
+          return <button key={item.label} data-page={item.label} data-onboarding-target={item.label==='Overview'?'overview-nav':item.label==='Departments'?'departments-nav':item.label==='Employees'?'employees-nav':undefined} onClick={() => { setPage(item.label); setMobileSidebarOpen(false) }} className={`nav-item ${page === item.label ? 'selected' : ''}`}>
             <Icon size={18}/><span>{item.label}</span>{page === item.label && <i/>}
           </button>
         })}
@@ -4277,7 +4293,7 @@ function App() {
               <button className="secondary-btn" onClick={()=>setEmployeeImportModal(true)}><Upload size={15}/> Import</button>
               <button className="secondary-btn" onClick={()=>downloadEmployeeFile('csv')}><Download size={15}/> CSV</button>
               <button className="secondary-btn" onClick={()=>downloadEmployeeFile('xlsx')}><FileSpreadsheet size={15}/> Excel</button>
-              <button className="primary-btn" onClick={() => setEmployeeModal(true)}><Plus size={17}/> Add employee</button>
+              <button className="primary-btn" data-onboarding-target="create-employee" onClick={() => setEmployeeModal(true)}><Plus size={17}/> Add employee</button>
             </div>
           </div>
 
@@ -4381,10 +4397,16 @@ function App() {
         <div className="onboarding-tour-footer">
           <span className="onboarding-tour-step-count">{onboardingStep===0?'Introduction':onboardingStep===ONBOARDING_STEPS.length-1?'Complete':`Step ${onboardingStep} of 5`}</span>
           <div className="onboarding-tour-actions">
-            {onboardingStep>0 && <button type="button" className="secondary-btn" onClick={()=>moveOnboardingTour(-1)}>Previous</button>}
-            {onboardingStep<ONBOARDING_STEPS.length-1
-              ? <button type="button" className="primary-btn" onClick={()=>moveOnboardingTour(1)}>Next <ArrowLeft size={15} className="onboarding-tour-next-icon"/></button>
-              : <button type="button" className="primary-btn" onClick={closeOnboardingTour}>Finish tour <CheckCircle2 size={15}/></button>}
+            {onboardingStep>0 && onboardingStep!==3 && onboardingStep!==4 && <button type="button" className="secondary-btn" onClick={()=>moveOnboardingTour(-1)}>Previous</button>}
+            {onboardingStep===3
+              ? <button type="button" className="primary-btn" onClick={closeOnboardingTour}>I’ll do this later</button>
+              : onboardingStep===4
+                ? <button type="button" className="primary-btn" onClick={closeOnboardingTour}>I’ll add an employee later</button>
+                : onboardingStep===6
+                  ? <button type="button" className="primary-btn" onClick={openTerminalDownloadFromTour}>Open download page <ArrowRight size={15}/></button>
+                  : onboardingStep<ONBOARDING_STEPS.length-1
+                    ? <button type="button" className="primary-btn" onClick={()=>moveOnboardingTour(1)}>Next <ArrowLeft size={15} className="onboarding-tour-next-icon"/></button>
+                    : <button type="button" className="primary-btn" onClick={closeOnboardingTour}>Finish tour <CheckCircle2 size={15}/></button>}
           </div>
         </div>
       </section>
@@ -4393,8 +4415,8 @@ function App() {
         {employeeImportModal && <EmployeeImportModal onClose={()=>setEmployeeImportModal(false)} onComplete={async()=>{await refresh();setNotice('Employee import completed.')}}/>}
     {employeeModal && <EmployeeModal departments={departments} employees={allEmployees} loading={loading} onClose={() => setEmployeeModal(false)} onCreateDepartment={()=>{setEmployeeModal(false);setPage('Departments')}} onSave={saveEmployee}/>} 
     {departmentModal && <DepartmentModal loading={loading} onClose={() => setDepartmentModal(false)} onSave={saveDepartment}/>}
-    {sampleScanEmployee && <EmployeeSampleScanModal employee={sampleScanEmployee} onClose={() => setSampleScanEmployee(null)} />}
-        {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => setCameraEmployee(null)} onComplete={async () => {
+    {sampleScanEmployee && <EmployeeSampleScanModal employee={sampleScanEmployee} onClose={() => {setSampleScanEmployee(null);if(onboardingStep===5){setPage('Terminal setup');setOnboardingStep(6);setShowOnboardingTour(true)}}} />}
+        {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => {setCameraEmployee(null);if(onboardingStep===5){setPage('Terminal setup');setOnboardingStep(6);setShowOnboardingTour(true)}}} onComplete={async () => {
       const employeeId=cameraEmployee.id
       const enrolledEmployee = cameraEmployee
       setCameraEmployee(null)
@@ -4706,7 +4728,7 @@ function TerminalSetupPage() {
     <div className="panel terminal-setup-card">
       <div className="terminal-setup-icon"><ScanFace size={28}/></div>
       <div><h2>Set up your Android attendance terminal</h2><p>Download the official Android app, install it on your company-controlled phone or tablet, then sign in using your company username and password. The terminal opens automatically after sign-in.</p></div>
-      <div className="terminal-setup-actions"><a className="primary-btn" href="https://www.atendease.com/download" target="_blank" rel="noreferrer"><Download size={16}/> Download Android app <ArrowRight size={15}/></a><a className="secondary-btn" href="https://www.atendease.com/download" target="_blank" rel="noreferrer">View installation instructions</a></div>
+      <div className="terminal-setup-actions"><a className="primary-btn" data-onboarding-target="terminal-download" href="https://www.atendease.com/download" target="_blank" rel="noreferrer"><Download size={16}/> Download Android app <ArrowRight size={15}/></a><a className="secondary-btn" href="https://www.atendease.com/download" target="_blank" rel="noreferrer">View installation instructions</a></div>
     </div>
     <div className="panel terminal-setup-guidance"><h2>Before the first scan</h2><ul><li>Install AtendEase on a company-controlled Android device.</li><li>Sign in with your company credentials.</li><li>Allow camera access when Android requests it.</li><li>Keep the device connected to power and positioned where employees can scan.</li><li>Check the terminal’s sync status in the Android app.</li></ul><p>Device registration, session renewal and revocation remain available under Settings → Terminal sessions.</p></div>
   </section>
