@@ -2387,3 +2387,7 @@ body:has(.terminal-app-shell:fullscreen) #root,
 .employee-action-icon:disabled{opacity:.4;cursor:not-allowed}
 .employee-action-icon.employee-action-danger{color:#c04a4a}
 .employee-action-icon.employee-action-danger:hover{background:#fff0f0;border-color:#f2d1d1;color:#b42318}
+
+
+/* Overview snapshot: absent uses a neutral white icon tile. */
+.overview-kpi-icon.white{background:#fff;color:#8794a5;border:1px solid #e6ebf1}
