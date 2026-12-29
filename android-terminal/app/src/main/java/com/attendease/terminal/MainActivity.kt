@@ -463,6 +463,7 @@ class MainActivity : ComponentActivity() {
                     status.text = "Offline face recognition ready"
                     button.isEnabled = true
                 }
+                checkForUpdatesAfterSync()
             } catch (error: Exception) {
                 runOnUiThread {
                     dataStatus.text = "Sync incomplete: ${error.message ?: "Please try again."} Offline scanning remains available."
@@ -576,6 +577,22 @@ class MainActivity : ComponentActivity() {
             ExistingWorkPolicy.KEEP,
             request,
         )
+    }
+
+    private fun checkForUpdatesAfterSync() {
+        if (isFinishing || isDestroyed) return
+        AppUpdateManager.check(this, cameraExecutor, { message ->
+            runOnUiThread { if (::dataStatus.isInitialized) dataStatus.text = message }
+        }, showUpToDateDialog = false, silentFailure = true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val prefs = getSharedPreferences("attendease_update_checks", MODE_PRIVATE)
+        if (prefs.getBoolean("check_after_background_sync", false)) {
+            prefs.edit().putBoolean("check_after_background_sync", false).apply()
+            root.post { checkForUpdatesAfterSync() }
+        }
     }
 
     private fun signOut() {
