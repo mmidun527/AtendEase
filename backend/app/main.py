@@ -2750,6 +2750,7 @@ def register_company(payload: CompanyRegistrationPayload, db: Session = Depends(
         db.info["company_id"] = company.id
         user = models.AdminUser(username=username, password_hash=password_hash, role="admin", company_name=company.name, company_id=company.id)
         db.add(user)
+        _dev_audit(db, "Registration", "company.registered", "company", str(company.id), {"company_name": company.name, "admin_username": user.username, "registration_email": email})
         db.commit()
         db.refresh(user)
         return {"id": user.id, "username": user.username, "role": user.role, "company_name": company.name, "company_id": company.id}
@@ -5066,7 +5067,7 @@ def developer_login(payload: DeveloperLoginPayload, request: Request, db: Sessio
             raise HTTPException(status_code=503, detail="Developer login is not configured. Set ATTENDEASE_DEVELOPER_PASSWORD in the server environment.")
         valid = secrets.compare_digest(payload.username, env_username) and secrets.compare_digest(payload.password, env_password)
         if valid:
-            account = models.DeveloperAccount(id=1, username=env_username, password_hash=hash_password(env_password), token_version=0, session_ttl_hours=max(1, min(24, int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")))))
+            account = models.DeveloperAccount(id=1, username=env_username, password_hash=hash_password(env_password, min_length=8), token_version=0, session_ttl_hours=max(1, min(24, int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")))))
             db.add(account); db.flush()
     else:
         valid = secrets.compare_digest(payload.username, account.username) and verify_password(payload.password, account.password_hash)
