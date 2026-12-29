@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode, FormEvent } from 'react'
 import {
-  Activity, Users, Clock3, CalendarDays, FileSpreadsheet, Settings,
+  Activity, Users, Clock3, CalendarDays, FileSpreadsheet, Settings, Power,
   ScanFace, ShieldCheck, Wifi, WifiOff, Building2, Plus, Search, Pencil, RotateCcw, History, ArrowRightLeft,
   Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle, Menu,
   Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft, Bell, BellOff, CircleHelp
@@ -4325,10 +4325,10 @@ function App() {
                 <td><FaceEnrollmentBadge status={employee.face_enrollment_status}/></td>
                 <td><span className={employee.is_active ? 'status-badge active' : 'status-badge inactive'}>{employee.is_active ? 'Active' : 'Inactive'}</span></td>
                 <td><div className="employee-row-actions">
-                  <button className="small-btn" onClick={()=>setSelectedEmployee(employee)} title="View employee profile"><Eye size={14}/><span>View</span></button>
-                  <button className="small-btn" onClick={()=>openEmployeeEdit(employee)} title="Edit employee details">Edit</button>
-                  <button className="small-btn" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)} title="Manage face enrollment"><Camera size={14}/><span>Face</span></button>
-                  <button className="text-btn" onClick={() => toggleActive(employee)}>{employee.is_active ? 'Deactivate' : 'Reactivate'}</button>
+                  <button className="icon-btn employee-action-icon" onClick={()=>setSelectedEmployee(employee)} title="View employee profile" aria-label="View employee profile"><Eye size={16}/></button>
+                  <button className="icon-btn employee-action-icon" onClick={()=>openEmployeeEdit(employee)} title="Edit employee details" aria-label="Edit employee details"><Pencil size={16}/></button>
+                  <button className="icon-btn employee-action-icon" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)} title="Manage face enrollment" aria-label="Manage face enrollment"><Camera size={16}/></button>
+                  <button className="icon-btn employee-action-icon employee-action-danger" onClick={() => toggleActive(employee)} title={employee.is_active?'Deactivate employee':'Reactivate employee'} aria-label={employee.is_active?'Deactivate employee':'Reactivate employee'}>{employee.is_active?<Power size={16}/>:<RotateCcw size={16}/>}</button>
                 </div></td>
               </tr>)}
               {employees.length === 0 && <tr><td colSpan={6} className="empty-cell">{search || employeeDepartmentFilter !== 'all' || employeeStatusFilter !== 'all' || employeeFaceFilter !== 'all' ? 'No employees match these filters.' : 'No employees yet. Add your first employee to get started.'}</td></tr>}
@@ -4348,10 +4348,10 @@ function App() {
                   <div className="employee-mobile-face"><span>Face enrollment</span><FaceEnrollmentBadge status={employee.face_enrollment_status}/></div>
                 </div>
                 <div className="employee-mobile-card-actions">
-                  <button className="small-btn" onClick={()=>setSelectedEmployee(employee)}><Eye size={14}/> View</button>
-                  <button className="small-btn" onClick={()=>openEmployeeEdit(employee)}><Pencil size={14}/> Edit</button>
-                  <button className="small-btn" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)}><Camera size={14}/> Face</button>
-                  <button className="text-btn" onClick={() => toggleActive(employee)}>{employee.is_active ? 'Deactivate' : 'Reactivate'}</button>
+                  <button className="icon-btn employee-action-icon" onClick={()=>setSelectedEmployee(employee)} title="View employee profile" aria-label="View employee profile"><Eye size={16}/></button>
+                  <button className="icon-btn employee-action-icon" onClick={()=>openEmployeeEdit(employee)} title="Edit employee details" aria-label="Edit employee details"><Pencil size={16}/></button>
+                  <button className="icon-btn employee-action-icon" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)} title="Manage face enrollment" aria-label="Manage face enrollment"><Camera size={16}/></button>
+                  <button className="icon-btn employee-action-icon employee-action-danger" onClick={() => toggleActive(employee)} title={employee.is_active?'Deactivate employee':'Reactivate employee'} aria-label={employee.is_active?'Deactivate employee':'Reactivate employee'}>{employee.is_active?<Power size={16}/>:<RotateCcw size={16}/>}</button>
                 </div>
               </article>)}
               {employees.length === 0 && <div className="employee-mobile-empty">{search || employeeDepartmentFilter !== 'all' || employeeStatusFilter !== 'all' || employeeFaceFilter !== 'all' ? 'No employees match these filters.' : 'No employees yet. Add your first employee to get started.'}</div>}
@@ -4415,8 +4415,8 @@ function App() {
         {employeeImportModal && <EmployeeImportModal onClose={()=>setEmployeeImportModal(false)} onComplete={async()=>{await refresh();setNotice('Employee import completed.')}}/>}
     {employeeModal && <EmployeeModal departments={departments} employees={allEmployees} loading={loading} onClose={() => setEmployeeModal(false)} onCreateDepartment={()=>{setEmployeeModal(false);setPage('Departments')}} onSave={saveEmployee}/>} 
     {departmentModal && <DepartmentModal loading={loading} onClose={() => setDepartmentModal(false)} onSave={saveDepartment}/>}
-    {sampleScanEmployee && <EmployeeSampleScanModal employee={sampleScanEmployee} onClose={() => {setSampleScanEmployee(null);if(onboardingStep===5){setPage('Terminal setup');setOnboardingStep(6);setShowOnboardingTour(true)}}} />}
-        {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => {setCameraEmployee(null);if(onboardingStep===5){setPage('Terminal setup');setOnboardingStep(6);setShowOnboardingTour(true)}}} onComplete={async () => {
+    {sampleScanEmployee && <EmployeeSampleScanModal employee={sampleScanEmployee} onClose={() => {setSampleScanEmployee(null);if(onboardingStep===5){setPage('Employees');setShowOnboardingTour(true)}}} />}
+        {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => {setCameraEmployee(null);if(onboardingStep===5){setPage('Employees');setShowOnboardingTour(true)}}} onComplete={async () => {
       const employeeId=cameraEmployee.id
       const enrolledEmployee = cameraEmployee
       setCameraEmployee(null)
