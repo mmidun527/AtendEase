@@ -331,9 +331,9 @@ class MainActivity : ComponentActivity() {
                 syncAllTerminalData(menuActionButton); true
             }
             menu.menu.add("Check for app updates").setOnMenuItemClickListener {
-                AppUpdateManager.check(this, cameraExecutor) { message ->
+                AppUpdateManager.check(this, cameraExecutor, onStatus = { message ->
                     runOnUiThread { if (::dataStatus.isInitialized) dataStatus.text = message }
-                }
+                })
                 true
             }
             menu.menu.add("Sign out").setOnMenuItemClickListener {
