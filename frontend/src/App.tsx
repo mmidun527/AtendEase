@@ -3530,9 +3530,9 @@ function DailyAttendanceOverview({
   ]
 
   const snapshot=[
-    {label:'Present today',value:data?.snapshot.present_today,note:'Employees with valid attendance',icon:Users,tone:'blue'},
+    {label:'Present today',value:data?.snapshot.present_today,note:'Employees with valid attendance',icon:Users,tone:'amber'},
     {label:'Currently inside',value:data?.snapshot.currently_inside,note:'Open attendance sessions',icon:Clock3,tone:'green'},
-    {label:'Absent today',value:data?.snapshot.absent_today,note:'Scheduled employees not yet present',icon:AlertCircle,tone:'amber'},
+    {label:'Absent today',value:data?.snapshot.absent_today,note:'Scheduled employees not yet present',icon:AlertCircle,tone:'white'},
   ]
 
   const requiredItems=[
