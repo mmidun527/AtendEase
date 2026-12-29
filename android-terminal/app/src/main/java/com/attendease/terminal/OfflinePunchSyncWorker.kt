@@ -32,6 +32,11 @@ class OfflinePunchSyncWorker(
             }
             if (store.pendingPunchCount() > 0) return@withContext Result.retry()
 
+            // The worker cannot display UI while running in the background. Defer
+            // the update prompt until MainActivity is next foregrounded.
+            applicationContext.getSharedPreferences("attendease_update_checks", Context.MODE_PRIVATE)
+                .edit().putBoolean("check_after_background_sync", true).apply()
+
             // Refresh the complete server snapshot after queued punches have been
             // delivered. This also picks up admin stale-session corrections when
             // the terminal reconnects, without a request before each face scan.
