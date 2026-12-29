@@ -1720,7 +1720,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   const [loginStatus,setLoginStatus]=useState('')
-  const [registering,setRegistering]=useState(false)
+  const [registering,setRegistering]=useState(!developerOnly && new URLSearchParams(window.location.search).get('register') === '1')
   const [developerMode]=useState(developerOnly)
   const [company,setCompany]=useState('')
   const [googleEmail,setGoogleEmail]=useState('')
@@ -1830,7 +1830,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
       setBusy(true)
       try{
         await authApi.registerCompany({company_name:company.trim(),username:username.trim(),google_id_token:googleIdToken,password})
-        setRegistering(false);setRegistrationStep(0);setGoogleEmail('');setGoogleIdToken('')
+        window.history.replaceState({},'',window.location.pathname);setRegistering(false);setRegistrationStep(0);setGoogleEmail('');setGoogleIdToken('')
         setPassword('');setConfirmPassword('')
         setError('Company account created. Please sign in with your company username and password.')
       }catch(err){setError(err instanceof Error?err.message:'Could not create company account')}
