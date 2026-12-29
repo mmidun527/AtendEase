@@ -2380,3 +2380,10 @@ body:has(.terminal-app-shell:fullscreen) #root,
 .onboarding-tour-dialog{pointer-events:auto;position:fixed;right:24px;bottom:24px;width:min(410px,calc(100vw - 32px));}
 .onboarding-spotlight{position:relative!important;z-index:1201!important;box-shadow:0 0 0 9999px rgba(15,29,47,.46)!important;outline:2px solid #75aaff!important;outline-offset:3px!important;border-radius:10px!important}
 @media(max-width:700px){.onboarding-tour-dialog{right:12px;bottom:12px;width:calc(100vw - 24px)}}
+
+.employee-row-actions{display:flex;align-items:center;gap:7px}
+.employee-action-icon{width:34px;height:34px;min-width:34px;display:inline-grid;place-items:center;padding:0;border:1px solid #e5ebf3;border-radius:9px;background:#fff;color:#60748c;cursor:pointer}
+.employee-action-icon:hover{background:#f2f7ff;border-color:#cbdcf7;color:#2869df}
+.employee-action-icon:disabled{opacity:.4;cursor:not-allowed}
+.employee-action-icon.employee-action-danger{color:#c04a4a}
+.employee-action-icon.employee-action-danger:hover{background:#fff0f0;border-color:#f2d1d1;color:#b42318}
