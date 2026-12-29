@@ -395,6 +395,23 @@ async def lifespan(app: FastAPI):
                                  applies_from=time(19, 0), is_default=False),
             ])
             db.commit()
+    # Bootstrap the single Developer account from existing Render environment credentials.
+    # This runs before requests so legacy browser sessions are cleanly required to sign in again.
+    bootstrap_db = SessionLocal()
+    try:
+        developer_account = bootstrap_db.query(models.DeveloperAccount).filter(models.DeveloperAccount.id == 1).first()
+        bootstrap_username = os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun")
+        bootstrap_password = os.getenv("ATTENDEASE_DEVELOPER_PASSWORD", "")
+        if developer_account is None and bootstrap_password:
+            bootstrap_db.add(models.DeveloperAccount(
+                id=1, username=bootstrap_username,
+                password_hash=hash_password(bootstrap_password, min_length=8),
+                token_version=0,
+                session_ttl_hours=max(1, min(24, int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")))),
+            ))
+            bootstrap_db.commit()
+    finally:
+        bootstrap_db.close()
     # Tables for platform-wide account sessions, access history and user activity
     # are created additively by Base.metadata.create_all above. These indexes are
     # also declared in the SQLAlchemy models and are safe to recreate on startup.
