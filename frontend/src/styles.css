@@ -2373,3 +2373,10 @@ body:has(.terminal-app-shell:fullscreen) #root,
 .punch-pill.out{background:#ffebeb;color:#c62828}
 .overview-event-badge.event-out{background:#ffebeb;color:#c62828}
 @media(max-width:680px){.terminal-setup-card{grid-template-columns:1fr}.terminal-setup-actions{grid-column:1;flex-direction:column}.terminal-setup-actions a{justify-content:center}}
+
+
+/* Interactive first-run guide spotlight */
+.onboarding-tour-backdrop{pointer-events:none;display:block;background:rgba(15,29,47,.40)}
+.onboarding-tour-dialog{pointer-events:auto;position:fixed;right:24px;bottom:24px;width:min(410px,calc(100vw - 32px));}
+.onboarding-spotlight{position:relative!important;z-index:1201!important;box-shadow:0 0 0 9999px rgba(15,29,47,.46)!important;outline:2px solid #75aaff!important;outline-offset:3px!important;border-radius:10px!important}
+@media(max-width:700px){.onboarding-tour-dialog{right:12px;bottom:12px;width:calc(100vw - 24px)}}
