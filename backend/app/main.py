@@ -4850,6 +4850,7 @@ def _require_developer(credentials=Depends(__import__("app.auth_service", fromli
             if session is None or session.revoked_at is not None or session.expires_at <= now:
                 raise ValueError()
             session.last_activity_at = now
+            db.commit()
         else:
             if data.get("sub") != os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun"):
                 raise ValueError()
