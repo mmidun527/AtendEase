@@ -31,7 +31,7 @@ from . import models
 from .report_service import build_monthly_report, build_advanced_monthly_report
 from .report_export import create_monthly_workbook
 from .attendance_management import build_attendance_rows, build_attendance_analytics, query_punch_events, export_rows
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import Response, StreamingResponse, JSONResponse
 from pydantic import BaseModel, Field
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -395,6 +395,23 @@ async def lifespan(app: FastAPI):
                                  applies_from=time(19, 0), is_default=False),
             ])
             db.commit()
+    # Bootstrap the single Developer account from existing Render environment credentials.
+    # This runs before requests so legacy browser sessions are cleanly required to sign in again.
+    bootstrap_db = SessionLocal()
+    try:
+        developer_account = bootstrap_db.query(models.DeveloperAccount).filter(models.DeveloperAccount.id == 1).first()
+        bootstrap_username = os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun")
+        bootstrap_password = os.getenv("ATTENDEASE_DEVELOPER_PASSWORD", "")
+        if developer_account is None and bootstrap_password:
+            bootstrap_db.add(models.DeveloperAccount(
+                id=1, username=bootstrap_username,
+                password_hash=hash_password(bootstrap_password, min_length=1),
+                token_version=0,
+                session_ttl_hours=max(1, min(24, int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")))),
+            ))
+            bootstrap_db.commit()
+    finally:
+        bootstrap_db.close()
     # Tables for platform-wide account sessions, access history and user activity
     # are created additively by Base.metadata.create_all above. These indexes are
     # also declared in the SQLAlchemy models and are safe to recreate on startup.
@@ -414,6 +431,28 @@ app = FastAPI(
     version=APP_VERSION,
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(Exception)
+async def record_unhandled_system_error(request: Request, exc: Exception):
+    error_id = uuid.uuid4().hex
+    logger.exception("Unhandled AtendEase API error %s on %s %s", error_id, request.method, request.url.path)
+    db = SessionLocal()
+    try:
+        db.add(models.DeveloperAuditLog(
+            actor_username="System",
+            action="system.error",
+            entity_type="system_error",
+            entity_id=error_id,
+            details=_json.dumps({"method": request.method, "path": request.url.path, "error_type": type(exc).__name__}, ensure_ascii=False),
+        ))
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Could not persist system error event %s", error_id)
+    finally:
+        db.close()
+    return JSONResponse(status_code=500, content={"detail": "An unexpected server error occurred.", "error_id": error_id})
 
 
 
@@ -2750,6 +2789,7 @@ def register_company(payload: CompanyRegistrationPayload, db: Session = Depends(
         db.info["company_id"] = company.id
         user = models.AdminUser(username=username, password_hash=password_hash, role="admin", company_name=company.name, company_id=company.id)
         db.add(user)
+        _dev_audit(db, "Registration", "company.registered", "company", str(company.id), {"company_name": company.name, "admin_username": user.username, "registration_email": email})
         db.commit()
         db.refresh(user)
         return {"id": user.id, "username": user.username, "role": user.role, "company_name": company.name, "company_id": company.id}
@@ -4792,6 +4832,17 @@ def delete_attendance_calendar_day(
 class DeveloperLoginPayload(BaseModel):
     username: str = Field(min_length=1, max_length=80)
     password: str = Field(min_length=1, max_length=200)
+class DeveloperProfileUpdatePayload(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    username: str = Field(min_length=3, max_length=80, pattern=r"^[A-Za-z0-9_.-]+$")
+
+class DeveloperPasswordChangePayload(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=12, max_length=200)
+
+class DeveloperSecuritySettingsPayload(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    session_ttl_hours: int = Field(ge=1, le=24)
 class DeveloperCompanyUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=160)
     is_active: bool | None = None
@@ -4811,7 +4862,7 @@ class DeveloperPlanPayload(BaseModel):
     features: list[str] = Field(default_factory=list, max_length=50)
     is_active: bool = True
 
-def _require_developer(credentials=Depends(__import__("app.auth_service", fromlist=["bearer"]).bearer)):
+def _require_developer(credentials=Depends(__import__("app.auth_service", fromlist=["bearer"]).bearer), db: Session = Depends(get_db)):
     from .auth_service import _b64, TOKEN_SECRET
     import hmac as _hmac, base64 as _base64
     if credentials is None or str(getattr(credentials, "scheme", "")).lower() != "bearer":
@@ -4820,22 +4871,39 @@ def _require_developer(credentials=Depends(__import__("app.auth_service", fromli
         body, signature = credentials.credentials.split(".", 1)
         expected = _b64(_hmac.new(TOKEN_SECRET.encode(), body.encode(), hashlib.sha256).digest())
         data = _json.loads(_base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        now = datetime.utcnow()
         now_epoch = int(datetime.now(ZoneInfo("UTC")).timestamp())
-        issued_at = int(data["iat"])
-        expires_at = int(data["exp"])
-        if (
-            len(TOKEN_SECRET) < 32
-            or not _hmac.compare_digest(signature, expected)
-            or data.get("role") != "developer"
-            or data.get("company_id") != 0
-            or data.get("sub") != os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun")
-            or issued_at > now_epoch + 60
-            or expires_at <= now_epoch
-            or expires_at <= issued_at
-        ):
+        issued_at = int(data["iat"]); expires_at = int(data["exp"])
+        if not hasattr(db, "query"):
+            # Preserve direct helper calls used by legacy unit tests; FastAPI injects a real DB session in requests.
+            if (len(TOKEN_SECRET) < 32 or not _hmac.compare_digest(signature, expected)
+                or data.get("role") != "developer" or data.get("company_id") != 0
+                or data.get("sub") != os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun")
+                or issued_at > now_epoch + 60 or expires_at <= now_epoch or expires_at <= issued_at):
+                raise ValueError()
+            return data
+        account = db.query(models.DeveloperAccount).filter(models.DeveloperAccount.id == 1).first()
+        if (len(TOKEN_SECRET) < 32 or not _hmac.compare_digest(signature, expected)
+            or data.get("role") != "developer" or data.get("company_id") != 0
+            or issued_at > now_epoch + 60 or expires_at <= now_epoch or expires_at <= issued_at):
             raise ValueError()
-    except Exception as exc: raise HTTPException(status_code=401,detail="Developer session is invalid or expired.") from exc
-    return data
+        if account is not None:
+            if data.get("sub") != account.username or int(data.get("ver", -1)) != account.token_version:
+                raise ValueError()
+            session_id = data.get("sid")
+            if not session_id:
+                raise ValueError()
+            session = db.query(models.DeveloperSession).filter(models.DeveloperSession.session_id == session_id, models.DeveloperSession.username == account.username).first()
+            if session is None or session.revoked_at is not None or session.expires_at <= now:
+                raise ValueError()
+            session.last_activity_at = now
+            db.commit()
+        else:
+            if data.get("sub") != os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun"):
+                raise ValueError()
+        return data
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Developer session is invalid, revoked or expired.") from exc
 
 @app.post("/api/developer/companies/{company_id}/notifications")
 def developer_send_company_notification(
@@ -5038,15 +5106,115 @@ def _company_usage_map(db: Session, company_ids: list[int]) -> dict[int, dict[st
     return usage
 
 @app.post("/api/developer/login")
-def developer_login(payload:DeveloperLoginPayload,db:Session=Depends(get_db)):
-    username=os.getenv("ATTENDEASE_DEVELOPER_USERNAME","Midun"); password=os.getenv("ATTENDEASE_DEVELOPER_PASSWORD","")
-    if not password: raise HTTPException(status_code=503,detail="Developer login is not configured. Set ATTENDEASE_DEVELOPER_PASSWORD in the server environment.")
-    if not secrets.compare_digest(payload.username,username) or not secrets.compare_digest(payload.password,password):
-        _dev_audit(db,payload.username,"developer.login_failed","session");db.commit()
-        raise HTTPException(status_code=401,detail="Incorrect developer credentials.")
-    token=issue_token(username,"developer",0)
-    _dev_audit(db,username,"developer.login_succeeded","session");db.commit()
-    return {"access_token":token,"token_type":"bearer","role":"developer","username":username,"expires_in":int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS","8"))*3600}
+def developer_login(payload: DeveloperLoginPayload, request: Request, db: Session = Depends(get_db)):
+    account = db.query(models.DeveloperAccount).filter(models.DeveloperAccount.id == 1).first()
+    if account is None:
+        env_username = os.getenv("ATTENDEASE_DEVELOPER_USERNAME", "Midun")
+        env_password = os.getenv("ATTENDEASE_DEVELOPER_PASSWORD", "")
+        if not env_password:
+            raise HTTPException(status_code=503, detail="Developer login is not configured. Set ATTENDEASE_DEVELOPER_PASSWORD in the server environment.")
+        valid = secrets.compare_digest(payload.username, env_username) and secrets.compare_digest(payload.password, env_password)
+        if valid:
+            account = models.DeveloperAccount(id=1, username=env_username, password_hash=hash_password(env_password, min_length=1), token_version=0, session_ttl_hours=max(1, min(24, int(os.getenv("ATTENDEASE_TOKEN_TTL_HOURS", "8")))))
+            db.add(account); db.flush()
+    else:
+        valid = secrets.compare_digest(payload.username, account.username) and verify_password(payload.password, account.password_hash)
+    if not valid:
+        _dev_audit(db, payload.username, "developer.login_failed", "session"); db.commit()
+        raise HTTPException(status_code=401, detail="Incorrect developer credentials.")
+    ttl = account.session_ttl_hours
+    session_id = uuid.uuid4().hex
+    now = datetime.utcnow()
+    expires_at = now + timedelta(hours=ttl)
+    client_ip = request.client.host if request.client else None
+    db.add(models.DeveloperSession(session_id=session_id, username=account.username, ip_address=client_ip, created_at=now, expires_at=expires_at))
+    token = issue_token(account.username, "developer", 0, session_id=session_id, token_version=account.token_version, ttl_hours=ttl)
+    _dev_audit(db, account.username, "developer.login_succeeded", "session", session_id, {"ip_address": client_ip, "expires_at": expires_at.isoformat()})
+    db.commit()
+    return {"access_token": token, "token_type": "bearer", "role": "developer", "username": account.username, "expires_in": ttl * 3600}
+
+@app.get("/api/developer/settings/profile")
+def developer_settings_profile(developer=Depends(_require_developer), db: Session=Depends(get_db)):
+    account = db.query(models.DeveloperAccount).filter(models.DeveloperAccount.id == 1).first()
+    if account is None:
+        raise HTTPException(status_code=404, detail="Developer account has not been initialized. Sign in again.")
+    return {"username": account.username, "created_at": account.created_at.isoformat(), "updated_at": account.updated_at.isoformat(), "session_ttl_hours": account.session_ttl_hours}
+
+@app.put("/api/developer/settings/profile")
+def developer_settings_update_profile(payload: DeveloperProfileUpdatePayload, developer=Depends(_require_developer), db: Session=Depends(get_db)):
+    account = db.query(models.DeveloperAccount).filter(models.DeveloperAccount.id == 1).first()
+    if account is None or not verify_password(payload.current_password, account.password_hash):
+        raise HTTPException(status_code=401, detail="Current password is incorrect.")
+    username = payload.username.strip()
+    if db.query(models.DeveloperAccount).filter(models.DeveloperAccount.username == username, models.DeveloperAccount.id != 1).first():
+        raise HTTPException(status_code=409, detail="That developer username is already in use.")
+    old_username = account.username
+    account.username = username
+    account.token_version += 1
+    now = datetime.utcnow()
+    db.query(models.DeveloperSession).filter(models.DeveloperSession.revoked_at.is_(None)).update({models.DeveloperSession.revoked_at: now}, synchronize_session=False)
+    _dev_audit(db, old_username, "developer.profile_updated", "developer_account", "1", {"new_username": username})
+    db.commit()
+    return {"message": "Developer profile updated. Sign in again with the new username.", "username": username}
+
+@app.post("/api/developer/settings/password")
+def developer_settings_change_password(payload: DeveloperPasswordChangePayload, developer=Depends(_require_developer), db: Session=Depends(get_db)):
+    account = db.query(models.DeveloperAccount).filter(models.DeveloperAccount.id == 1).first()
+    if account is None or not verify_password(payload.current_password, account.password_hash):
+        raise HTTPException(status_code=401, detail="Current password is incorrect.")
+    account.password_hash = hash_password(payload.new_password)
+    account.token_version += 1
+    now = datetime.utcnow()
+    db.query(models.DeveloperSession).filter(models.DeveloperSession.revoked_at.is_(None)).update({models.DeveloperSession.revoked_at: now}, synchronize_session=False)
+    _dev_audit(db, account.username, "developer.password_changed", "developer_account", "1")
+    db.commit()
+    return {"message": "Developer password changed. All sessions were signed out; sign in again."}
+
+@app.get("/api/developer/settings/sessions")
+def developer_settings_sessions(developer=Depends(_require_developer), db: Session=Depends(get_db)):
+    now = datetime.utcnow()
+    rows = db.query(models.DeveloperSession).order_by(models.DeveloperSession.created_at.desc()).limit(100).all()
+    current_id = developer.get("sid")
+    return {"sessions": [{"session_id": row.session_id, "ip_address": row.ip_address, "created_at": row.created_at.isoformat(), "last_activity_at": row.last_activity_at.isoformat() if row.last_activity_at else None, "expires_at": row.expires_at.isoformat(), "status": "Revoked" if row.revoked_at else ("Expired" if row.expires_at <= now else "Active"), "is_current": row.session_id == current_id} for row in rows]}
+
+@app.post("/api/developer/settings/sessions/logout-all")
+def developer_settings_logout_all(developer=Depends(_require_developer), db: Session=Depends(get_db)):
+    account = db.query(models.DeveloperAccount).filter(models.DeveloperAccount.id == 1).first()
+    if account is None: raise HTTPException(status_code=404, detail="Developer account not found.")
+    now = datetime.utcnow()
+    count = db.query(models.DeveloperSession).filter(models.DeveloperSession.revoked_at.is_(None)).update({models.DeveloperSession.revoked_at: now}, synchronize_session=False)
+    account.token_version += 1
+    _dev_audit(db, account.username, "developer.sessions_revoked_all", "developer_account", "1", {"revoked_sessions": count})
+    db.commit()
+    return {"message": "All developer sessions have been revoked.", "revoked_count": count}
+
+@app.put("/api/developer/settings/security")
+def developer_settings_security(payload: DeveloperSecuritySettingsPayload, developer=Depends(_require_developer), db: Session=Depends(get_db)):
+    account = db.query(models.DeveloperAccount).filter(models.DeveloperAccount.id == 1).first()
+    if account is None or not verify_password(payload.current_password, account.password_hash):
+        raise HTTPException(status_code=401, detail="Current password is incorrect.")
+    old_ttl = account.session_ttl_hours
+    account.session_ttl_hours = payload.session_ttl_hours
+    _dev_audit(db, account.username, "developer.security_settings_updated", "developer_account", "1", {"old_session_ttl_hours": old_ttl, "new_session_ttl_hours": account.session_ttl_hours})
+    db.commit()
+    return {"message": "Security settings updated.", "session_ttl_hours": account.session_ttl_hours}
+
+@app.get("/api/developer/audit/events")
+def developer_audit_events(search: str="", action: str="all", entity_type: str="all", start_date: str="", end_date: str="", page: int=1, page_size: int=25, developer=Depends(_require_developer), db: Session=Depends(get_db)):
+    query = db.query(models.DeveloperAuditLog)
+    if action != "all": query = query.filter(models.DeveloperAuditLog.action == action)
+    if entity_type != "all": query = query.filter(models.DeveloperAuditLog.entity_type == entity_type)
+    if search.strip():
+        term = "%" + search.strip() + "%"
+        query = query.filter(or_(models.DeveloperAuditLog.actor_username.ilike(term), models.DeveloperAuditLog.action.ilike(term), models.DeveloperAuditLog.entity_type.ilike(term), models.DeveloperAuditLog.entity_id.ilike(term), models.DeveloperAuditLog.details.ilike(term)))
+    try:
+        if start_date: query = query.filter(models.DeveloperAuditLog.created_at >= datetime.fromisoformat(start_date))
+        if end_date: query = query.filter(models.DeveloperAuditLog.created_at < datetime.fromisoformat(end_date) + timedelta(days=1))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid audit date filter.")
+    total = query.count(); page_size = max(10, min(page_size, 100)); pages = max(1, (total + page_size - 1) // page_size); page = max(1, min(page, pages))
+    rows = query.order_by(models.DeveloperAuditLog.created_at.desc(), models.DeveloperAuditLog.id.desc()).offset((page-1)*page_size).limit(page_size).all()
+    return {"events": [{"id": row.id, "actor_username": row.actor_username, "action": row.action, "entity_type": row.entity_type, "entity_id": row.entity_id, "details": row.details, "created_at": row.created_at.isoformat()} for row in rows], "total": total, "page": page, "pages": pages, "page_size": page_size}
 
 @app.get("/api/developer/companies/{company_id}/permanent-delete-preview")
 def developer_company_permanent_delete_preview(
