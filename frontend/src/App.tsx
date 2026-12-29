@@ -4698,6 +4698,7 @@ function FaceCaptureModal({employee,onClose,onComplete}:{employee:Employee;onClo
   const [captures,setCaptures] = useState<Blob[]>([])
   const [cameraError,setCameraError] = useState('')
   const [saving,setSaving] = useState(false)
+  const [validatingCapture,setValidatingCapture] = useState(false)
 
   useEffect(() => {
     let mounted = true
@@ -4711,15 +4712,27 @@ function FaceCaptureModal({employee,onClose,onComplete}:{employee:Employee;onClo
     return () => { mounted=false; streamRef.current?.getTracks().forEach(t=>t.stop()) }
   }, [])
 
-  function capture() {
+  async function capture() {
     const video=videoRef.current
     if (!video || video.videoWidth===0) {setCameraError('Camera is not ready yet.');return}
+    if (captures.length>=5 || validatingCapture || saving) return
     const canvas=document.createElement('canvas')
     canvas.width=video.videoWidth;canvas.height=video.videoHeight
     const context=canvas.getContext('2d')
     if (!context) return
     context.drawImage(video,0,0,canvas.width,canvas.height)
-    canvas.toBlob(blob=>{if(blob)setCaptures(prev=>[...prev,blob])},'image/jpeg',0.88)
+    const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/jpeg',0.88))
+    if (!blob) {setCameraError('Could not capture this image. Please try again.');return}
+    setValidatingCapture(true);setCameraError('Checking the captured face…')
+    try {
+      const result=await faceApi.detectFaceCount(blob)
+      if (result.face_count===0) {setCameraError('No face detected. Adjust the camera and try again.');return}
+      if (result.face_count>1) {setCameraError('Multiple faces detected. Only one person should be in the frame. This photo was not added.');return}
+      setCaptures(prev=>prev.length<5?[...prev,blob]:prev)
+      setCameraError('')
+    } catch(err) {
+      setCameraError(err instanceof Error?err.message:'Could not validate this photo. Please try again.')
+    } finally {setValidatingCapture(false)}
   }
 
   async function submit() {
@@ -4738,15 +4751,15 @@ function FaceCaptureModal({employee,onClose,onComplete}:{employee:Employee;onClo
   }
 
   return <Modal title="Face enrollment" subtitle={`${employee.full_name} · ${employee.employee_code}`} onClose={onClose}>
-    <div className="camera-help">Capture five clear images. Ask the employee to face the camera and make small natural head movements between captures.</div>
+    <div className="camera-help">Capture five clear images. Each photo is checked before it is added. Images with no face or multiple faces do not use a slot. Ask the employee to make small natural head movements between captures.</div>
     <div className="camera-frame"><video ref={videoRef} autoPlay playsInline muted/><div className="camera-overlay"><ScanFace size={62}/><span>Position face inside the frame</span></div></div>
     {cameraError && <div className="inline-error"><AlertCircle size={15}/>{cameraError}</div>}
-    <div className="capture-progress"><span>Captured images</span><strong>{captures.length} / 5</strong></div>
+    <div className="capture-progress"><span>Valid single-face images</span><strong>{captures.length} / 5</strong></div>
     <div className="capture-dots">{Array.from({length:5},(_,i)=><i key={i} className={i<captures.length?'done':''}/>)}</div>
     <div className="form-actions">
       <button className="secondary-btn" onClick={()=>setCaptures([])} disabled={!captures.length}><Trash2 size={15}/> Retake all</button>
-      <button className="secondary-btn" onClick={capture} disabled={captures.length>=5}><Camera size={15}/> Capture image</button>
-      <button className="primary-btn" onClick={submit} disabled={captures.length<5||saving}>{saving?'Uploading...':'Save 5 images'}</button>
+      <button className="secondary-btn" onClick={()=>void capture()} disabled={captures.length>=5||saving||validatingCapture}><Camera size={15}/> {validatingCapture?'Checking…':'Capture image'}</button>
+      <button className="primary-btn" onClick={submit} disabled={captures.length<5||saving||validatingCapture}>{saving?'Uploading...':'Save 5 images'}</button>
     </div>
     <p className="privacy-note"><ShieldCheck size={14}/> Captures are processed into a recognition template and stored in the company’s private enrollment area. Obtain employee notice/authorization and restrict access.</p>
   </Modal>
