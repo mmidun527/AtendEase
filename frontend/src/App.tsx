@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode, FormEvent } from 'react'
 import {
-  Activity, Users, Clock3, CalendarDays, FileSpreadsheet, Settings,
+  Activity, Users, Clock3, CalendarDays, FileSpreadsheet, Settings, Power,
   ScanFace, ShieldCheck, Wifi, WifiOff, Building2, Plus, Search, Pencil, RotateCcw, History, ArrowRightLeft,
   Camera, X, UserRound, RefreshCw, Trash2, CheckCircle2, AlertCircle, Menu,
-  Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft, Bell, BellOff, CircleHelp
+  Maximize2, Minimize2, Download, Upload, Eye, ArrowLeft, ArrowRight, Bell, BellOff, CircleHelp
 } from 'lucide-react'
 import { api, faceApi, attendanceApi, type Department, type DepartmentDetails, type Employee, type EmployeeStatistics, type EmployeeDepartmentHistory, type EmployeeProfile, type EmployeeImportPreview, type EmployeeImportResult, type RecognitionResult, type AttendanceDay, type PunchEvent, type PunchStatus, reportsApi, type MonthlyReport, adminApi, type AuditEntry, type CalendarEntry, authApi, settingsApi, notificationsApi, type NotificationConfig, type AttendanceSettings, type CompanyProfile, developerApi, type DeveloperOverviewData, type DeveloperCompany, type SubscriptionPlan, dashboardApi, type OverviewDashboardData } from './api'
 import { classifyCameraError, describeBackendFailure, describePunchFailure, describeRecognitionStatus } from './terminalStatus.js'
@@ -12,7 +12,7 @@ import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyRep
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
 import { formatAtendeaseDate, formatAtendeaseTime, formatAtendeaseDateTime } from './dateTimeUtils.js'
 
-type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Face terminal' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review' | 'Notifications'
+type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Terminal setup' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review' | 'Notifications'
 
 const navGroups = [
   { label: 'OVERVIEW', items: [
@@ -21,7 +21,7 @@ const navGroups = [
   { label: 'ATTENDANCE MANAGEMENT', items: [
     { label: 'Attendance' as Page, icon: Clock3 },
     { label: 'Session review' as Page, icon: AlertCircle },
-    { label: 'Face terminal' as Page, icon: ScanFace },
+    { label: 'Terminal setup' as Page, icon: ScanFace },
   ]},
   { label: 'PEOPLE MANAGEMENT', items: [
     { label: 'Employees' as Page, icon: Users },
@@ -44,13 +44,18 @@ type OnboardingStep = {
 }
 
 const ONBOARDING_STEPS: OnboardingStep[] = [
-  { eyebrow: 'WELCOME', title: 'Welcome to AtendEase', description: 'Your company workspace brings employee records, attendance, reports and settings together. This quick tour will show you where to find the essentials.', page: 'Overview' },
-  { eyebrow: 'STEP 1 OF 5 · OVERVIEW', title: 'Your attendance at a glance', description: 'The Overview dashboard summarizes today’s attendance, employee status and key activity. Use it as your starting point each day.', page: 'Overview' },
-  { eyebrow: 'STEP 2 OF 5 · PEOPLE', title: 'Manage your employees', description: 'Add employees, organize departments, update employee details and complete face enrollment in Employees, and organize teams in Departments.', page: 'Employees' },
-  { eyebrow: 'STEP 3 OF 5 · ATTENDANCE', title: 'Review attendance activity', description: 'Use Attendance to inspect daily punches and records. Session review helps you investigate attendance sessions that need administrator attention.', page: 'Attendance' },
-  { eyebrow: 'STEP 4 OF 5 · REPORTING', title: 'Understand your attendance reports', description: 'Monthly reports help you review working hours, overtime and employee or department summaries. You can export the report to Excel.', page: 'Monthly reports' },
-  { eyebrow: 'STEP 5 OF 5 · ADMINISTRATION', title: 'Configure your workspace', description: 'Settings is where you maintain your company profile, attendance and shift rules, working calendar, administrator accounts and terminal access.', page: 'Settings' },
-  { eyebrow: 'ALL SET', title: 'You’re ready to get started', description: 'That’s the tour! You can revisit it at any time using Help & Tour in the sidebar. Your existing attendance setup and company data are unchanged.', page: 'Settings' },
+  { eyebrow: 'WELCOME', title: 'Welcome to AtendEase!', description: 'Let’s set up your attendance workspace together. I’ll introduce the important areas, then guide you through creating your first department and employee.', page: 'Overview' },
+  { eyebrow: 'YOUR WORKSPACE', title: 'Your daily overview', description: 'This is your starting point. You can see attendance activity, employee status and useful shortcuts from here.', page: 'Overview' },
+  { eyebrow: 'PEOPLE MANAGEMENT', title: 'Your employee directory', description: 'Employees is where you add team members, update their details and manage face enrollment. Employee actions are available from each row.', page: 'Employees' },
+  { eyebrow: 'ORGANISATION', title: 'Departments keep teams organised', description: 'Create departments and assign employees to the right team. You can change assignments later without losing attendance history.', page: 'Departments' },
+  { eyebrow: 'ATTENDANCE', title: 'Review daily attendance', description: 'Use Attendance to review punches, working time and employee status. Session review helps you investigate incomplete or unusual attendance sessions.', page: 'Attendance' },
+  { eyebrow: 'REPORTING', title: 'Understand your reports', description: 'Monthly reports provide employee and department summaries, working hours and overtime, with Excel export for your records.', page: 'Monthly reports' },
+  { eyebrow: 'ADMINISTRATION', title: 'Company settings and help', description: 'Settings contains company details, attendance rules, working calendar, accounts, terminal access and Help & Tour.', page: 'Settings' },
+  { eyebrow: 'STEP 1 · ORGANISE YOUR TEAM', title: 'Create your first department', description: 'Choose Add department, enter a name such as Production or Office, and save it. This guide will continue automatically after it is created.', page: 'Departments' },
+  { eyebrow: 'STEP 2 · ADD YOUR PEOPLE', title: 'Create your first employee', description: 'Open Add employee, enter the employee ID and name, select a department, and save. I’ll wait for the employee record to be created.', page: 'Employees' },
+  { eyebrow: 'GREAT WORK', title: 'Your first employee is created', description: 'Excellent! You can edit the employee’s name and department later, and manage their face enrollment from the employee record.', page: 'Employees' },
+  { eyebrow: 'STEP 3 · YOUR ATTENDANCE TERMINAL', title: 'Let’s prepare your first scan', description: 'AtendEase uses the Android app as the primary face-scanning terminal. Open the download page on your company phone, install the app and sign in with your company credentials.', page: 'Terminal setup' },
+  { eyebrow: 'ALL SET', title: 'You’re ready to go!', description: 'Your workspace is ready. You can restart this guide any time from Settings → Help & Tour. Happy attendance tracking!', page: 'Terminal setup' },
 ]
 
 type AppDialogRequest =
@@ -1720,7 +1725,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   const [loginStatus,setLoginStatus]=useState('')
-  const [registering,setRegistering]=useState(false)
+  const [registering,setRegistering]=useState(!developerOnly && new URLSearchParams(window.location.search).get('register') === '1')
   const [developerMode]=useState(developerOnly)
   const [company,setCompany]=useState('')
   const [googleEmail,setGoogleEmail]=useState('')
@@ -1830,7 +1835,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
       setBusy(true)
       try{
         await authApi.registerCompany({company_name:company.trim(),username:username.trim(),google_id_token:googleIdToken,password})
-        setRegistering(false);setRegistrationStep(0);setGoogleEmail('');setGoogleIdToken('')
+        window.history.replaceState({},'',window.location.pathname);setRegistering(false);setRegistrationStep(0);setGoogleEmail('');setGoogleIdToken('')
         setPassword('');setConfirmPassword('')
         setError('Company account created. Please sign in with your company username and password.')
       }catch(err){setError(err instanceof Error?err.message:'Could not create company account')}
@@ -2651,6 +2656,7 @@ function NotificationHistoryPage({onNavigate}:{onNavigate:(page:Page)=>void}) {
         <p>Review important updates and activity across your company workspace.</p>
       </div>
       <div className="notification-history-actions">
+        <NotificationSettingsCard />
         <span className="notification-unread-count">{unreadCount} unread</span>
         <button className="secondary-btn" type="button" onClick={markAllRead} disabled={unreadCount===0||markingAll}>
           <CheckCircle2 size={15}/>{markingAll?'Marking…':'Mark all as read'}
@@ -2681,6 +2687,7 @@ function NotificationHistoryPage({onNavigate}:{onNavigate:(page:Page)=>void}) {
 
 function NotificationSettingsCard() {
   const [config,setConfig] = useState<NotificationConfig|null>(null)
+  const [expanded,setExpanded] = useState(false)
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
   const [notice,setNotice] = useState('')
@@ -2740,7 +2747,12 @@ function NotificationSettingsCard() {
     } finally { setBusy(false) }
   }
 
-  return <section className="settings-card settings-config-card">
+  return <>
+    <button type="button" className="notification-preference-trigger" onClick={()=>setExpanded(true)} disabled={!config} title={config?.enabled?'Notifications enabled — manage preferences':'Notifications disabled — manage preferences'} aria-label={config?.enabled?'Manage notifications (enabled)':'Manage notifications (disabled)'}>
+      {config?.enabled ? <Bell size={19}/> : <BellOff size={19}/>}
+    </button>
+    {expanded && <Modal title="Notification preferences" subtitle="Control push notifications for this browser or installed Android PWA." onClose={()=>setExpanded(false)}>
+    <section className="settings-config-card">
     <div className="settings-card-heading">
       <span className="settings-card-heading-icon"><Bell size={17}/></span>
       <div><h3>Browser & mobile push notifications</h3><p>Receive important company account updates on this browser or installed Android PWA.</p></div>
@@ -2761,7 +2773,9 @@ function NotificationSettingsCard() {
       </button>
     </div>
     {!config?.available && config && <p className="privacy-note">Server push delivery is not configured. The platform administrator must set the VAPID public/private keys before subscriptions can be enabled.</p>}
-  </section>
+    </section>
+    </Modal>}
+  </>
 }
 
 function AdminSettingsPage({ onStartTour }: { onStartTour: () => void }) {
@@ -3171,7 +3185,6 @@ function AdminSettingsPage({ onStartTour }: { onStartTour: () => void }) {
               </div>
             </form>}
           </section>
-          <NotificationSettingsCard />
           <div className="settings-overview-bottom">
             <div className="settings-card settings-overview-guidance">
               <div className="settings-card-heading"><span className="settings-card-heading-icon"><ShieldCheck size={17} /></span><div><h3>Configuration guidance</h3><p>Keep your attendance setup aligned with company policy.</p></div></div>
@@ -3510,7 +3523,7 @@ function DailyAttendanceOverview({
 
   const quickActions=[
     {label:'Add employee',description:'Register a team member',icon:Plus,action:onAddEmployee},
-    {label:'Face terminal',description:'Open the attendance camera',icon:ScanFace,action:()=>onNavigate('Face terminal')},
+    {label:'Terminal setup',description:'Set up the Android attendance app',icon:ScanFace,action:()=>onNavigate('Terminal setup')},
     {label:'View attendance',description:'See today’s attendance records',icon:Clock3,action:()=>onNavigate('Attendance')},
     {label:'Review pending punches',description:'Resolve attendance reviews',icon:AlertCircle,action:()=>onNavigate('Session review')},
     {label:'Monthly reports',description:'View summaries and exports',icon:FileSpreadsheet,action:()=>onNavigate('Monthly reports')},
@@ -3856,7 +3869,7 @@ function DepartmentManagementPage({
       <div><div className="eyebrow">ORGANIZATION</div><h1>Departments</h1><p>Manage department structure, employee allocation and history.</p></div>
       <div className="department-header-actions">
         {selectedId !== null && <button className="secondary-btn" onClick={() => setSelectedId(null)}><ArrowLeft size={15}/> All departments</button>}
-        <button className="primary-btn" onClick={() => openEditor(null)}><Plus size={16}/> Add department</button>
+        <button className="primary-btn" data-onboarding-target="create-department" onClick={() => openEditor(null)}><Plus size={16}/> Add department</button>
       </div>
     </div>
     {(error || notice) && <div className={error ? 'notice error-notice' : 'notice success-notice'}>
@@ -4053,6 +4066,7 @@ function App() {
   const [dataRefreshVersion, setDataRefreshVersion] = useState(0)
   const [showOnboardingTour, setShowOnboardingTour] = useState(false)
   const [onboardingStep, setOnboardingStep] = useState(0)
+  const [onboardingDialogPosition, setOnboardingDialogPosition] = useState<{top?:number;left?:number;right?:string;bottom?:string}>({})
   const onboardingStorageKey = `attendease_onboarding_v1_${sessionStorage.getItem('attendease_company_id') || 'company'}_${sessionStorage.getItem('attendease_admin_username') || 'admin'}`
 
   async function refresh() {
@@ -4074,6 +4088,15 @@ function App() {
       setEmployeeStats(stats)
       setAllEmployees(all)
       setError('')
+      if (localStorage.getItem(onboardingStorageKey) !== 'done' && all.length === 0 && d.length === 0 && !showOnboardingTour) {
+        setOnboardingStep(0)
+        setShowOnboardingTour(true)
+      }
+      if (showOnboardingTour && onboardingStep === 7 && d.length > 0) {
+        const nextStep = all.length > 0 ? 9 : 8
+        setOnboardingStep(nextStep)
+        setPage(nextStep === 9 ? 'Employees' : 'Employees')
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load employee data')
     } finally {
@@ -4083,32 +4106,45 @@ function App() {
 
   useEffect(() => { if(sessionToken && role === 'admin') refresh() }, [employeeDepartmentFilter, employeeStatusFilter, employeeFaceFilter, search, sessionToken, role])
 
-  useEffect(() => {
-    if (!sessionToken || role !== 'admin') return
-    if (localStorage.getItem(onboardingStorageKey) !== 'done') {
-      setOnboardingStep(0)
-      setShowOnboardingTour(true)
-    }
-  }, [sessionToken, role, onboardingStorageKey])
-
   function closeOnboardingTour() {
     localStorage.setItem(onboardingStorageKey, 'done')
     setShowOnboardingTour(false)
   }
 
   function moveOnboardingTour(direction: -1 | 1) {
-    const nextIndex = Math.min(ONBOARDING_STEPS.length - 1, Math.max(0, onboardingStep + direction))
+    let nextIndex = Math.min(ONBOARDING_STEPS.length - 1, Math.max(0, onboardingStep + direction))
+    if (direction > 0 && nextIndex === 7 && departments.length > 0) nextIndex = allEmployees.length > 0 ? 9 : 8
+    if (direction > 0 && nextIndex === 8 && allEmployees.length > 0) nextIndex = 9
     setOnboardingStep(nextIndex)
     setPage(ONBOARDING_STEPS[nextIndex].page)
   }
 
+  function openTerminalDownloadFromTour() {
+    window.open('https://www.atendease.com/download', '_blank', 'noopener,noreferrer')
+    setOnboardingStep(11)
+  }
+
   useEffect(() => {
-    if (!showOnboardingTour) return
-    const nav = document.querySelector<HTMLElement>('.sidebar-nav')
-    const selected = nav?.querySelector<HTMLElement>('.nav-item.selected')
-    if (!nav || !selected) return
-    const targetTop = selected.offsetTop - nav.offsetTop - Math.max(0, (nav.clientHeight - selected.offsetHeight) / 2)
-    nav.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' })
+    if (!showOnboardingTour) { setOnboardingDialogPosition({}); return }
+    const targets = ['','overview-nav','employees-nav','departments-nav','attendance-nav','monthly-reports-nav','settings-nav','create-department','create-employee','','terminal-download','']
+    const targetId = targets[onboardingStep]
+    document.querySelectorAll('.onboarding-spotlight').forEach(node=>node.classList.remove('onboarding-spotlight'))
+    if (!targetId) { setOnboardingDialogPosition({}); return }
+    const target = document.querySelector<HTMLElement>(`[data-onboarding-target="${targetId}"]`)
+    if (!target) { setOnboardingDialogPosition({}); return }
+    target.classList.add('onboarding-spotlight')
+    target.scrollIntoView({behavior:'smooth',block:'center',inline:'nearest'})
+    const dialog = document.querySelector<HTMLElement>('.onboarding-tour-dialog')
+    if (dialog) {
+      const anchor = target.getBoundingClientRect()
+      const bubble = dialog.getBoundingClientRect()
+      const left = Math.max(12,Math.min(window.innerWidth-bubble.width-12,anchor.left+(anchor.width-bubble.width)/2))
+      let top = anchor.bottom+14
+      if (top+bubble.height>window.innerHeight-12) top = anchor.top-bubble.height-14
+      top = Math.max(12,Math.min(window.innerHeight-bubble.height-12,top))
+      setOnboardingDialogPosition({top,left,right:'auto',bottom:'auto'})
+    }
+    return () => target.classList.remove('onboarding-spotlight')
   }, [showOnboardingTour, onboardingStep, page])
 
   useEffect(() => {
@@ -4143,6 +4179,10 @@ function App() {
       const created = await api.createEmployee(payload)
       setEmployeeModal(false)
       setCameraEmployee(created)
+      if (showOnboardingTour && onboardingStep === 8) {
+        setOnboardingStep(9)
+        setShowOnboardingTour(false)
+      }
       setNotice('Employee created. Complete face enrollment to create the stored recognition template, then test live recognition.')
       await refresh()
     } catch (err) {
@@ -4213,7 +4253,7 @@ function App() {
         <div className="nav-caption">{group.label}</div>
         {group.items.map(item => {
           const Icon = item.icon
-          return <button key={item.label} data-page={item.label} onClick={() => { setPage(item.label); setMobileSidebarOpen(false) }} className={`nav-item ${page === item.label ? 'selected' : ''}`}>
+          return <button key={item.label} data-page={item.label} data-onboarding-target={item.label==='Overview'?'overview-nav':item.label==='Departments'?'departments-nav':item.label==='Employees'?'employees-nav':item.label==='Attendance'?'attendance-nav':item.label==='Monthly reports'?'monthly-reports-nav':item.label==='Settings'?'settings-nav':undefined} onClick={() => { setPage(item.label); setMobileSidebarOpen(false) }} className={`nav-item ${page === item.label ? 'selected' : ''}`}>
             <Icon size={18}/><span>{item.label}</span>{page === item.label && <i/>}
           </button>
         })}
@@ -4269,7 +4309,7 @@ function App() {
               <button className="secondary-btn" onClick={()=>setEmployeeImportModal(true)}><Upload size={15}/> Import</button>
               <button className="secondary-btn" onClick={()=>downloadEmployeeFile('csv')}><Download size={15}/> CSV</button>
               <button className="secondary-btn" onClick={()=>downloadEmployeeFile('xlsx')}><FileSpreadsheet size={15}/> Excel</button>
-              <button className="primary-btn" onClick={() => setEmployeeModal(true)}><Plus size={17}/> Add employee</button>
+              <button className="primary-btn" data-onboarding-target="create-employee" onClick={() => setEmployeeModal(true)}><Plus size={17}/> Add employee</button>
             </div>
           </div>
 
@@ -4301,10 +4341,10 @@ function App() {
                 <td><FaceEnrollmentBadge status={employee.face_enrollment_status}/></td>
                 <td><span className={employee.is_active ? 'status-badge active' : 'status-badge inactive'}>{employee.is_active ? 'Active' : 'Inactive'}</span></td>
                 <td><div className="employee-row-actions">
-                  <button className="small-btn" onClick={()=>setSelectedEmployee(employee)} title="View employee profile"><Eye size={14}/><span>View</span></button>
-                  <button className="small-btn" onClick={()=>openEmployeeEdit(employee)} title="Edit employee details">Edit</button>
-                  <button className="small-btn" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)} title="Manage face enrollment"><Camera size={14}/><span>Face</span></button>
-                  <button className="text-btn" onClick={() => toggleActive(employee)}>{employee.is_active ? 'Deactivate' : 'Reactivate'}</button>
+                  <button className="icon-btn employee-action-icon" onClick={()=>setSelectedEmployee(employee)} title="View employee profile" aria-label="View employee profile"><Eye size={16}/></button>
+                  <button className="icon-btn employee-action-icon" onClick={()=>openEmployeeEdit(employee)} title="Edit employee details" aria-label="Edit employee details"><Pencil size={16}/></button>
+                  <button className="icon-btn employee-action-icon" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)} title="Manage face enrollment" aria-label="Manage face enrollment"><Camera size={16}/></button>
+                  <button className="icon-btn employee-action-icon employee-action-danger" onClick={() => toggleActive(employee)} title={employee.is_active?'Deactivate employee':'Reactivate employee'} aria-label={employee.is_active?'Deactivate employee':'Reactivate employee'}>{employee.is_active?<Power size={16}/>:<RotateCcw size={16}/>}</button>
                 </div></td>
               </tr>)}
               {employees.length === 0 && <tr><td colSpan={6} className="empty-cell">{search || employeeDepartmentFilter !== 'all' || employeeStatusFilter !== 'all' || employeeFaceFilter !== 'all' ? 'No employees match these filters.' : 'No employees yet. Add your first employee to get started.'}</td></tr>}
@@ -4324,10 +4364,10 @@ function App() {
                   <div className="employee-mobile-face"><span>Face enrollment</span><FaceEnrollmentBadge status={employee.face_enrollment_status}/></div>
                 </div>
                 <div className="employee-mobile-card-actions">
-                  <button className="small-btn" onClick={()=>setSelectedEmployee(employee)}><Eye size={14}/> View</button>
-                  <button className="small-btn" onClick={()=>openEmployeeEdit(employee)}><Pencil size={14}/> Edit</button>
-                  <button className="small-btn" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)}><Camera size={14}/> Face</button>
-                  <button className="text-btn" onClick={() => toggleActive(employee)}>{employee.is_active ? 'Deactivate' : 'Reactivate'}</button>
+                  <button className="icon-btn employee-action-icon" onClick={()=>setSelectedEmployee(employee)} title="View employee profile" aria-label="View employee profile"><Eye size={16}/></button>
+                  <button className="icon-btn employee-action-icon" onClick={()=>openEmployeeEdit(employee)} title="Edit employee details" aria-label="Edit employee details"><Pencil size={16}/></button>
+                  <button className="icon-btn employee-action-icon" disabled={!employee.is_active} onClick={() => setCameraEmployee(employee)} title="Manage face enrollment" aria-label="Manage face enrollment"><Camera size={16}/></button>
+                  <button className="icon-btn employee-action-icon employee-action-danger" onClick={() => toggleActive(employee)} title={employee.is_active?'Deactivate employee':'Reactivate employee'} aria-label={employee.is_active?'Deactivate employee':'Reactivate employee'}>{employee.is_active?<Power size={16}/>:<RotateCcw size={16}/>}</button>
                 </div>
               </article>)}
               {employees.length === 0 && <div className="employee-mobile-empty">{search || employeeDepartmentFilter !== 'all' || employeeStatusFilter !== 'all' || employeeFaceFilter !== 'all' ? 'No employees match these filters.' : 'No employees yet. Add your first employee to get started.'}</div>}
@@ -4343,7 +4383,7 @@ function App() {
         onDataChanged={refresh}
       />}
 
-      {page === 'Face terminal' && <FaceTerminal />}
+      {page === 'Terminal setup' && <TerminalSetupPage />}
 
       {page === 'Attendance' && <AttendancePage onViewEmployee={(employeeId)=>{const employee=allEmployees.find(item=>item.id===employeeId);if(employee){setSelectedEmployee(employee);setPage('Employees')}}} />}
       {page === 'Monthly reports' && <MonthlyReportsPage />}
@@ -4356,7 +4396,7 @@ function App() {
     </main>
 
     {showOnboardingTour && role === 'admin' && <div className="onboarding-tour-backdrop" role="presentation">
-      <section className="onboarding-tour-dialog" role="dialog" aria-modal="true" aria-labelledby="onboarding-tour-title" aria-describedby="onboarding-tour-description">
+      <section className="onboarding-tour-dialog" style={onboardingDialogPosition} role="dialog" aria-modal="true" aria-labelledby="onboarding-tour-title" aria-describedby="onboarding-tour-description">
         <div className="onboarding-tour-topline">
           <span className="onboarding-tour-brand"><span className="onboarding-tour-mark">A</span> AtendEase guide</span>
           <button type="button" className="onboarding-tour-skip" onClick={closeOnboardingTour}>Skip tour <X size={14}/></button>
@@ -4373,20 +4413,26 @@ function App() {
         <div className="onboarding-tour-footer">
           <span className="onboarding-tour-step-count">{onboardingStep===0?'Introduction':onboardingStep===ONBOARDING_STEPS.length-1?'Complete':`Step ${onboardingStep} of 5`}</span>
           <div className="onboarding-tour-actions">
-            {onboardingStep>0 && <button type="button" className="secondary-btn" onClick={()=>moveOnboardingTour(-1)}>Previous</button>}
-            {onboardingStep<ONBOARDING_STEPS.length-1
-              ? <button type="button" className="primary-btn" onClick={()=>moveOnboardingTour(1)}>Next <ArrowLeft size={15} className="onboarding-tour-next-icon"/></button>
-              : <button type="button" className="primary-btn" onClick={closeOnboardingTour}>Finish tour <CheckCircle2 size={15}/></button>}
+            {onboardingStep>0 && onboardingStep!==7 && onboardingStep!==8 && <button type="button" className="secondary-btn" onClick={()=>moveOnboardingTour(-1)}>Previous</button>}
+            {onboardingStep===7
+              ? <button type="button" className="primary-btn" onClick={closeOnboardingTour}>I’ll create this later</button>
+              : onboardingStep===8
+                ? <button type="button" className="primary-btn" onClick={closeOnboardingTour}>I’ll add an employee later</button>
+                : onboardingStep===10
+                  ? <button type="button" className="primary-btn" onClick={openTerminalDownloadFromTour}>Open download page <ArrowRight size={15}/></button>
+                  : onboardingStep<ONBOARDING_STEPS.length-1
+                    ? <button type="button" className="primary-btn" onClick={()=>moveOnboardingTour(1)}>Next <ArrowLeft size={15} className="onboarding-tour-next-icon"/></button>
+                    : <button type="button" className="primary-btn" onClick={closeOnboardingTour}>Finish tour <CheckCircle2 size={15}/></button>}
           </div>
         </div>
       </section>
     </div>}
 
         {employeeImportModal && <EmployeeImportModal onClose={()=>setEmployeeImportModal(false)} onComplete={async()=>{await refresh();setNotice('Employee import completed.')}}/>}
-    {employeeModal && <EmployeeModal departments={departments} employees={allEmployees} loading={loading} onClose={() => setEmployeeModal(false)} onSave={saveEmployee}/>} 
+    {employeeModal && <EmployeeModal departments={departments} employees={allEmployees} loading={loading} onClose={() => setEmployeeModal(false)} onCreateDepartment={()=>{setEmployeeModal(false);setDepartmentModal(true)}} onSave={saveEmployee}/>} 
     {departmentModal && <DepartmentModal loading={loading} onClose={() => setDepartmentModal(false)} onSave={saveDepartment}/>}
-    {sampleScanEmployee && <EmployeeSampleScanModal employee={sampleScanEmployee} onClose={() => setSampleScanEmployee(null)} />}
-        {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => setCameraEmployee(null)} onComplete={async () => {
+    {sampleScanEmployee && <EmployeeSampleScanModal employee={sampleScanEmployee} onClose={() => {setSampleScanEmployee(null);if(onboardingStep===9){setPage('Employees');setShowOnboardingTour(true)}}} />}
+        {cameraEmployee && <FaceCaptureModal employee={cameraEmployee} onClose={() => {setCameraEmployee(null);if(onboardingStep===9){setPage('Employees');setShowOnboardingTour(true)}}} onComplete={async () => {
       const employeeId=cameraEmployee.id
       const enrolledEmployee = cameraEmployee
       setCameraEmployee(null)
@@ -4546,7 +4592,7 @@ function SystemLine({label,value,ok}:{label:string;value:string;ok?:boolean}) {
   return <div className="system-line"><span>{label}</span><span className={ok ? 'status-ok' : 'status-wait'}>{value}</span></div>
 }
 
-function EmployeeModal({departments,employees,loading,onClose,onSave}:{departments:Department[];employees:Employee[];loading:boolean;onClose:()=>void;onSave:(p:{employee_code:string;full_name:string;department_id:number|null})=>void}) {
+function EmployeeModal({departments,employees,loading,onClose,onSave,onCreateDepartment}:{departments:Department[];employees:Employee[];loading:boolean;onClose:()=>void;onSave:(p:{employee_code:string;full_name:string;department_id:number|null})=>void;onCreateDepartment:()=>void}) {
   const [code,setCode] = useState('')
   const [name,setName] = useState('')
   const [department,setDepartment] = useState('')
@@ -4556,7 +4602,7 @@ function EmployeeModal({departments,employees,loading,onClose,onSave}:{departmen
       <label>Employee ID<input required value={code} onChange={e=>setCode(e.target.value)} placeholder="e.g. EMP001" pattern="[A-Za-z0-9_-]+" /></label>
       <label>Employee full name<input required value={name} onChange={e=>setName(e.target.value)} placeholder="Enter employee name"/></label>
       {nameMatches.length>0&&<div className="employee-duplicate-warning"><strong>Similar employee name found</strong><span>{nameMatches.map(employee=>employee.employee_code).join(', ')} already use this name. Confirm this is a different person before continuing. Employee names can legitimately repeat; employee IDs must be unique.</span></div>}
-      <label>Department<select value={department} onChange={e=>setDepartment(e.target.value)}><option value="">Unassigned</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
+      {departments.length===0 ? <div className="employee-no-departments"><strong>No departments created yet</strong><span>Create a department to organize employees and select it here. You can also leave this employee unassigned for now.</span><button type="button" className="text-action" onClick={onCreateDepartment}>+ Create department</button></div> : <label>Department<select value={department} onChange={e=>setDepartment(e.target.value)}><option value="">Unassigned</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
       <div className="form-actions"><button type="button" className="secondary-btn" onClick={onClose}>Cancel</button><button className="primary-btn" disabled={loading}>{loading?'Saving...':'Create employee'}</button></div>
     </form>
   </Modal>
@@ -4692,6 +4738,18 @@ function EmployeeSampleScanModal({employee,onClose}:{employee:Employee;onClose:(
   </Modal>
 }
 
+function TerminalSetupPage() {
+  return <section className="page-stack terminal-setup-page">
+    <div className="page-heading"><div><div className="eyebrow">ATTENDANCE DEVICE</div><h1>Attendance terminal setup</h1><p>Use the AtendEase Android application as your company’s primary face-scanning attendance terminal.</p></div></div>
+    <div className="panel terminal-setup-card">
+      <div className="terminal-setup-icon"><ScanFace size={28}/></div>
+      <div><h2>Set up your Android attendance terminal</h2><p>Download the official Android app, install it on your company-controlled phone or tablet, then sign in using your company username and password. The terminal opens automatically after sign-in.</p></div>
+      <div className="terminal-setup-actions"><a className="primary-btn" data-onboarding-target="terminal-download" href="https://www.atendease.com/download" target="_blank" rel="noreferrer"><Download size={16}/> Download Android app <ArrowRight size={15}/></a><a className="secondary-btn" href="https://www.atendease.com/download" target="_blank" rel="noreferrer">View installation instructions</a></div>
+    </div>
+    <div className="panel terminal-setup-guidance"><h2>Before the first scan</h2><ul><li>Install AtendEase on a company-controlled Android device.</li><li>Sign in with your company credentials.</li><li>Allow camera access when Android requests it.</li><li>Keep the device connected to power and positioned where employees can scan.</li><li>Check the terminal’s sync status in the Android app.</li></ul><p>Device registration, session renewal and revocation remain available under Settings → Terminal sessions.</p></div>
+  </section>
+}
+
 function FaceCaptureModal({employee,onClose,onComplete}:{employee:Employee;onClose:()=>void;onComplete:()=>void}) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream|null>(null)
@@ -4733,19 +4791,25 @@ function FaceCaptureModal({employee,onClose,onComplete}:{employee:Employee;onClo
         onComplete()
       }
     } catch(err) {
-      setCameraError(err instanceof Error?err.message:'Face enrollment failed')
+      const message=err instanceof Error?err.message:'Face enrollment failed'
+      if (/no face detected|multiple faces detected/i.test(message)) {
+        setCaptures([])
+        setCameraError(message+' No images were saved and none of the enrollment slots were used. Please retake all five images.')
+      } else {
+        setCameraError(message)
+      }
     } finally {setSaving(false)}
   }
 
   return <Modal title="Face enrollment" subtitle={`${employee.full_name} · ${employee.employee_code}`} onClose={onClose}>
-    <div className="camera-help">Capture five clear images. Ask the employee to face the camera and make small natural head movements between captures.</div>
+    <div className="camera-help">Capture five clear images. The server validates all five before saving. If any image has no face or multiple faces, the entire batch is rejected and no enrollment slots are consumed. Ask the employee to make small natural head movements between captures.</div>
     <div className="camera-frame"><video ref={videoRef} autoPlay playsInline muted/><div className="camera-overlay"><ScanFace size={62}/><span>Position face inside the frame</span></div></div>
     {cameraError && <div className="inline-error"><AlertCircle size={15}/>{cameraError}</div>}
-    <div className="capture-progress"><span>Captured images</span><strong>{captures.length} / 5</strong></div>
+    <div className="capture-progress"><span>Images ready to validate</span><strong>{captures.length} / 5</strong></div>
     <div className="capture-dots">{Array.from({length:5},(_,i)=><i key={i} className={i<captures.length?'done':''}/>)}</div>
     <div className="form-actions">
       <button className="secondary-btn" onClick={()=>setCaptures([])} disabled={!captures.length}><Trash2 size={15}/> Retake all</button>
-      <button className="secondary-btn" onClick={capture} disabled={captures.length>=5}><Camera size={15}/> Capture image</button>
+      <button className="secondary-btn" onClick={capture} disabled={captures.length>=5||saving}><Camera size={15}/> Capture image</button>
       <button className="primary-btn" onClick={submit} disabled={captures.length<5||saving}>{saving?'Uploading...':'Save 5 images'}</button>
     </div>
     <p className="privacy-note"><ShieldCheck size={14}/> Captures are processed into a recognition template and stored in the company’s private enrollment area. Obtain employee notice/authorization and restrict access.</p>

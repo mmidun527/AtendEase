@@ -2353,3 +2353,37 @@ body:has(.terminal-app-shell:fullscreen) #root,
 /* Direct link to the dedicated Android terminal download page. */
 .terminal-android-download{min-height:44px;padding:10px 12px;white-space:nowrap;text-decoration:none}
 @media(max-width:760px){.terminal-android-download{width:100%;justify-content:center}}
+
+
+/* Phase 39 — employee setup and terminal guidance */
+.employee-no-departments{display:grid;gap:7px;padding:13px 14px;margin:14px 0;background:#f4f8ff;border:1px solid #dce8fb;border-radius:10px}
+.employee-no-departments strong{font-size:12px;color:#233d5d}
+.employee-no-departments span{font-size:10px;line-height:1.6;color:#718198}
+.employee-no-departments .text-action{justify-self:start;padding:3px 0}
+.terminal-setup-card{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:start;padding:24px}
+.terminal-setup-icon{width:52px;height:52px;border-radius:14px;background:#edf4ff;color:#2869df;display:grid;place-items:center}
+.terminal-setup-card h2,.terminal-setup-guidance h2{font:700 16px Manrope;color:#1d3452;margin:2px 0 8px}
+.terminal-setup-card p,.terminal-setup-guidance p{font-size:11px;line-height:1.75;color:#718198;margin:0}
+.terminal-setup-actions{grid-column:2;display:flex;gap:9px;flex-wrap:wrap}
+.terminal-setup-actions a{display:inline-flex;align-items:center;gap:7px;text-decoration:none}
+.terminal-setup-guidance{margin-top:14px;padding:22px}
+.terminal-setup-guidance ul{padding-left:19px;color:#61748c;font-size:11px;line-height:2}
+.notification-preference-trigger{width:38px;height:38px;display:grid;place-items:center;border:1px solid #dfe7f1;border-radius:10px;background:#fff;color:#2869df;cursor:pointer}
+.notification-preference-trigger:hover{background:#f3f7ff}
+.punch-pill.out{background:#ffebeb;color:#c62828}
+.overview-event-badge.event-out{background:#ffebeb;color:#c62828}
+@media(max-width:680px){.terminal-setup-card{grid-template-columns:1fr}.terminal-setup-actions{grid-column:1;flex-direction:column}.terminal-setup-actions a{justify-content:center}}
+
+
+/* Interactive first-run guide spotlight */
+.onboarding-tour-backdrop{pointer-events:none;display:block;background:rgba(15,29,47,.40)}
+.onboarding-tour-dialog{pointer-events:auto;position:fixed;right:24px;bottom:24px;width:min(410px,calc(100vw - 32px));}
+.onboarding-spotlight{position:relative!important;z-index:1201!important;box-shadow:0 0 0 9999px rgba(15,29,47,.46)!important;outline:2px solid #75aaff!important;outline-offset:3px!important;border-radius:10px!important}
+@media(max-width:700px){.onboarding-tour-dialog{right:12px;bottom:12px;width:calc(100vw - 24px)}}
+
+.employee-row-actions{display:flex;align-items:center;gap:7px}
+.employee-action-icon{width:34px;height:34px;min-width:34px;display:inline-grid;place-items:center;padding:0;border:1px solid #e5ebf3;border-radius:9px;background:#fff;color:#60748c;cursor:pointer}
+.employee-action-icon:hover{background:#f2f7ff;border-color:#cbdcf7;color:#2869df}
+.employee-action-icon:disabled{opacity:.4;cursor:not-allowed}
+.employee-action-icon.employee-action-danger{color:#c04a4a}
+.employee-action-icon.employee-action-danger:hover{background:#fff0f0;border-color:#f2d1d1;color:#b42318}

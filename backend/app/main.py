@@ -1587,6 +1587,20 @@ async def upload_face_enrollment_images(
             if width < 160 or height < 160:
                 raise HTTPException(status_code=422, detail="Image resolution must be at least 160 x 160")
 
+            # Only valid single-face captures may consume enrollment slots.
+            # Validate before writing files or creating database records so a
+            # failed image never counts toward the employee's photo limit.
+            try:
+                detected_count = detect_face_count(content)
+            except FaceModelUnavailable as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            except FaceProcessingError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if detected_count == 0:
+                raise HTTPException(status_code=422, detail="No face detected. Retake this image.")
+            if detected_count > 1:
+                raise HTTPException(status_code=422, detail="Multiple faces detected. Only one person should be in the frame.")
+
             filename = f"{employee.employee_code}_{uuid.uuid4().hex}.jpg"
             employee_dir = ENROLLMENT_DIR / str(employee.id)
             employee_dir.mkdir(parents=True, exist_ok=True)
