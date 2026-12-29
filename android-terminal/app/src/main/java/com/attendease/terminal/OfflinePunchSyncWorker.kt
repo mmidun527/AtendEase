@@ -38,6 +38,11 @@ class OfflinePunchSyncWorker(
             val bundle = TerminalApi.offlineBundle(token)
             require(bundle.optInt("company_id") > 0) { "Invalid company data in sync response." }
             store.save(bundle)
+
+            // The worker cannot display UI while running in the background.
+            // Defer the update prompt until MainActivity is next foregrounded.
+            applicationContext.getSharedPreferences("attendease_update_checks", Context.MODE_PRIVATE)
+                .edit().putBoolean("check_after_background_sync", true).apply()
             Result.success()
         } catch (_: Exception) {
             Result.retry()

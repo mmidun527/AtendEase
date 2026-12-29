@@ -62,12 +62,12 @@ class MainActivity : ComponentActivity() {
             }
         }
         offlineStore = TerminalOfflineStore(applicationContext)
-        window.statusBarColor = Color.rgb(243, 247, 252)
-        window.navigationBarColor = Color.rgb(248, 250, 252)
+        window.statusBarColor = Color.rgb(244, 247, 251)
+        window.navigationBarColor = Color.rgb(244, 247, 251)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(248, 250, 252))
+            setBackgroundColor(Color.rgb(244, 247, 251))
             setPadding(dp(18), dp(18), dp(18), dp(12))
         }
         setContentView(root)
@@ -103,12 +103,12 @@ class MainActivity : ComponentActivity() {
         root.removeAllViews()
         root.gravity = Gravity.CENTER_HORIZONTAL
         val brand = TextView(this).apply {
-            text = "AtendEase"; textSize = 32f; setTextColor(Color.rgb(23, 52, 79))
+            text = "AtendEase"; textSize = 32f; setTextColor(Color.rgb(25, 50, 77))
             gravity = Gravity.CENTER; typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
         }
         val subtitle = TextView(this).apply {
             text = "ANDROID ATTENDANCE TERMINAL"; textSize = 12f
-            setTextColor(Color.rgb(103, 119, 138)); gravity = Gravity.CENTER
+            setTextColor(Color.rgb(111, 129, 151)); gravity = Gravity.CENTER
             letterSpacing = 0.08f
             setPadding(0, dp(6), 0, dp(28))
         }
@@ -116,47 +116,25 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(20), dp(22), dp(20), dp(20))
         }
         val welcome = TextView(this).apply {
-            text = "Company sign in"; textSize = 21f; setTextColor(Color.rgb(24, 43, 69))
+            text = "Company sign in"; textSize = 21f; setTextColor(Color.rgb(25, 50, 77))
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         }
         val helper = TextView(this).apply {
             text = "Sign in using your company administrator username and password."
-            textSize = 13f; setTextColor(Color.rgb(100, 116, 139)); setPadding(0, dp(6), 0, dp(18))
+            textSize = 13f; setTextColor(Color.rgb(112, 132, 154)); setPadding(0, dp(6), 0, dp(18))
         }
         val username = EditText(this).apply {
             hint = "Company username"; setSingleLine(); textSize = 16f
-            setTextColor(Color.rgb(24, 43, 69)); setHintTextColor(Color.rgb(148, 163, 184))
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(37, 99, 235))
+            setTextColor(Color.rgb(38, 60, 83)); setHintTextColor(Color.rgb(139, 154, 173))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(40, 105, 223))
         }
         val password = EditText(this).apply {
             hint = "Password"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
             setSingleLine(); textSize = 16f
-            setTextColor(Color.rgb(24, 43, 69)); setHintTextColor(Color.rgb(148, 163, 184))
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(13, 148, 136))
-        }
-        val passwordVisibility = ImageButton(this).apply {
-            setImageResource(R.drawable.password_visibility)
-            contentDescription = "Show password"
-            background = rounded(Color.TRANSPARENT, dp(8))
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
-            setOnClickListener {
-                val cursor = password.selectionStart
-                val showPassword = password.transformationMethod is android.text.method.PasswordTransformationMethod
-                password.transformationMethod = if (showPassword) null
-                    else android.text.method.PasswordTransformationMethod.getInstance()
-                setImageResource(if (showPassword) R.drawable.password_visibility_off else R.drawable.password_visibility)
-                contentDescription = if (showPassword) "Hide password" else "Show password"
-                password.setSelection(cursor.coerceIn(0, password.text.length))
-            }
-        }
-        val passwordRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(password, LinearLayout.LayoutParams(0, dp(52), 1f))
-            addView(passwordVisibility, LinearLayout.LayoutParams(dp(48), dp(48)))
+            setTextColor(Color.rgb(38, 60, 83)); setHintTextColor(Color.rgb(139, 154, 173))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(40, 105, 223))
         }
         status = TextView(this).apply {
             text = message ?: "Your attendance terminal data stays protected on this device."
@@ -165,7 +143,7 @@ class MainActivity : ComponentActivity() {
         }
         val login = Button(this).apply {
             text = "SIGN IN"; isAllCaps = false; textSize = 15f
-            background = rounded(Color.rgb(13, 148, 136), dp(12))
+            background = rounded(Color.rgb(40, 105, 223), dp(12))
             setTextColor(Color.WHITE); elevation = dp(2).toFloat()
             setOnClickListener {
                 val user = username.text.toString().trim()
@@ -193,9 +171,23 @@ class MainActivity : ComponentActivity() {
         form.addView(welcome, matchWrap()); form.addView(helper, matchWrap())
         form.addView(labelText("USERNAME"), matchWrap()); form.addView(username, matchWrap())
         form.addView(labelText("PASSWORD"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-        form.addView(passwordRow, matchWrap()); form.addView(status, matchWrap()); form.addView(login, buttonParams())
+        form.addView(password, LinearLayout.LayoutParams(-1, dp(52)))
+        form.addView(status, matchWrap()); form.addView(login, buttonParams())
+        val registerLink = TextView(this).apply {
+            text = "New to AtendEase? Create your account"
+            textSize = 13f
+            setTextColor(Color.rgb(40, 105, 223))
+            gravity = Gravity.CENTER
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            setPadding(dp(12), dp(18), dp(12), dp(10))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://app.atendease.com/?register=1")))
+            }
+        }
         root.addView(brand, matchWrap()); root.addView(subtitle, matchWrap())
-        root.addView(form, matchWrap())
+        root.addView(form, matchWrap()); root.addView(registerLink, matchWrap())
     }
 
     private fun validateSavedSession(token: String) {
@@ -339,9 +331,9 @@ class MainActivity : ComponentActivity() {
                 syncAllTerminalData(menuActionButton); true
             }
             menu.menu.add("Check for app updates").setOnMenuItemClickListener {
-                AppUpdateManager.check(this, cameraExecutor) { message ->
+                AppUpdateManager.check(this, cameraExecutor, onStatus = { message ->
                     runOnUiThread { if (::dataStatus.isInitialized) dataStatus.text = message }
-                }
+                })
                 true
             }
             menu.menu.add("Sign out").setOnMenuItemClickListener {
@@ -471,6 +463,7 @@ class MainActivity : ComponentActivity() {
                     status.text = "Offline face recognition ready"
                     button.isEnabled = true
                 }
+                checkForUpdatesAfterSync()
             } catch (error: Exception) {
                 runOnUiThread {
                     dataStatus.text = "Sync incomplete: ${error.message ?: "Please try again."} Offline scanning remains available."
@@ -584,6 +577,22 @@ class MainActivity : ComponentActivity() {
             ExistingWorkPolicy.KEEP,
             request,
         )
+    }
+
+    private fun checkForUpdatesAfterSync() {
+        if (isFinishing || isDestroyed) return
+        AppUpdateManager.check(this, cameraExecutor, { message ->
+            runOnUiThread { if (::dataStatus.isInitialized) dataStatus.text = message }
+        }, showUpToDateDialog = false, silentFailure = true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val prefs = getSharedPreferences("attendease_update_checks", MODE_PRIVATE)
+        if (prefs.getBoolean("check_after_background_sync", false)) {
+            prefs.edit().putBoolean("check_after_background_sync", false).apply()
+            root.post { checkForUpdatesAfterSync() }
+        }
     }
 
     private fun signOut() {
