@@ -2181,9 +2181,52 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
       <header className="dev-top"><span>Platform administration / {tab}</span><button className="icon-btn" onClick={()=>void refreshDeveloperPage()} disabled={loading||loadingEmployees||terminalLoading} title="Refresh developer overview" aria-label="Refresh developer overview"><RefreshCw size={16}/></button></header>
       <div className="dev-title"><div className="eyebrow">ATENDEASE PLATFORM OPERATIONS</div><h1>Developer console</h1><p>Manage company accounts, subscription plans, platform activity and developer testing.</p></div>
       {error&&<div className="dev-alert">{error}</div>}{notice&&<div className="report-notice">{notice}</div>}
-      {tab==='Overview'&&<><div className="dev-kpis">
-        {[{label:'Companies',value:data?.company_count},{label:'Active companies',value:data?.active_company_count},{label:'Suspended',value:data?.suspended_company_count},{label:'Accounts',value:data?.account_count},{label:'Employees',value:data?.employee_count},{label:'Active employees',value:data?.active_employee_count},{label:'Punch events',value:data?.punch_event_count},{label:'Enrollment storage',value:bytes(data?.storage_bytes||0)}].map(x=><div className="dev-kpi" key={x.label}><span>{x.label}</span><strong>{x.value??'—'}</strong></div>)}
-      </div><div className="dev-panel"><h2>Company usage</h2><p className="dev-muted">Cross-company totals. Biometric images and face templates are never displayed in the dashboard.</p><div className="dev-table"><table><thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Employees</th><th>Accounts</th><th>Punch events</th></tr></thead><tbody>{(data?.companies||[]).slice(0,10).map(c=><tr key={c.company_id}><td><strong>{c.company_name}</strong><small>ID {c.company_id}</small></td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td>{c.plan_name}</td><td>{c.active_employees}/{c.max_employees}</td><td>{c.accounts}</td><td>{c.punch_events}</td></tr>)}</tbody></table></div></div></>}
+      {tab==='Overview'&&<>
+        <div className="dev-panel">
+          <div className="eyebrow">PLATFORM SNAPSHOT</div>
+          <h2>Platform at a glance</h2>
+          <p className="dev-muted">A consolidated view of company adoption, workforce activity and platform operations.</p>
+          <div className="dev-dashboard-actions">
+            <button className="secondary-btn" onClick={()=>setTab('Companies')}>Manage companies</button>
+            <button className="secondary-btn" onClick={()=>setTab('Terminal sessions')}>Terminal sessions</button>
+            <button className="secondary-btn" onClick={()=>setTab('Audit')}>View activity log</button>
+          </div>
+        </div>
+        <div className="dev-kpis">
+          {[{label:'Total companies',value:data?.company_count},{label:'Active companies',value:data?.active_company_count},{label:'Suspended companies',value:data?.suspended_company_count},{label:'User accounts',value:data?.account_count},{label:'Total employees',value:data?.employee_count},{label:'Active employees',value:data?.active_employee_count},{label:'Punch events',value:data?.punch_event_count},{label:'Enrollment storage',value:bytes(data?.storage_bytes||0)}].map(x=><div className="dev-kpi" key={x.label}><span>{x.label}</span><strong>{x.value??'—'}</strong></div>)}
+        </div>
+        <div className="dev-grid">
+          <div className="dev-panel">
+            <h2>Company status</h2>
+            <p className="dev-muted">Current access status across all registered workspaces.</p>
+            <div className="dev-kpis">
+              <div className="dev-kpi"><span>Active workspaces</span><strong>{data?.active_company_count??'—'}</strong></div>
+              <div className="dev-kpi"><span>Suspended workspaces</span><strong>{data?.suspended_company_count??'—'}</strong></div>
+            </div>
+            <button className="secondary-btn" onClick={()=>setTab('Companies')}>Open company management</button>
+          </div>
+          <div className="dev-panel">
+            <h2>Platform services</h2>
+            <p className="dev-muted">Latest health information returned by the backend.</p>
+            <div className="system-line"><span>API</span><strong>{system?.api??'—'}</strong></div>
+            <div className="system-line"><span>Database</span><strong>{system?.database??'—'}</strong></div>
+            <div className="system-line"><span>Application version</span><strong>{system?.app_version??'—'}</strong></div>
+            <button className="secondary-btn" onClick={()=>setTab('System')}>View system details</button>
+          </div>
+        </div>
+        <div className="dev-panel">
+          <h2>Company usage</h2>
+          <p className="dev-muted">Cross-company totals. Biometric images and face templates are never displayed in the dashboard.</p>
+          <div className="dev-table"><table><thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Employees</th><th>Accounts</th><th>Punch events</th></tr></thead><tbody>{(data?.companies||[]).slice(0,10).map(c=><tr key={c.company_id}><td><strong>{c.company_name}</strong><small>ID {c.company_id}</small></td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td>{c.plan_name}</td><td>{c.active_employees}/{c.max_employees}</td><td>{c.accounts}</td><td>{c.punch_events}</td></tr>)}{!data?.companies?.length&&<tr><td colSpan={6} className="empty-cell">{loading?'Loading company usage…':'No company data available.'}</td></tr>}</tbody></table></div>
+          <button className="secondary-btn" onClick={()=>setTab('Companies')}>View all companies</button>
+        </div>
+        <div className="dev-panel">
+          <h2>Recent developer activity</h2>
+          <p className="dev-muted">Latest recorded platform administration events.</p>
+          <div className="dev-table"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th></tr></thead><tbody>{audit.slice(0,5).map(x=><tr key={x.id}><td>{x.created_at?new Date(x.created_at).toLocaleString():'—'}</td><td>{x.actor_username||'—'}</td><td>{x.action||'—'}</td><td>{x.entity_type||'—'} · {x.entity_id||'—'}</td></tr>)}{!audit.length&&<tr><td colSpan={4} className="empty-cell">{loading?'Loading activity…':'No recent activity recorded.'}</td></tr>}</tbody></table></div>
+          <button className="secondary-btn" onClick={()=>setTab('Audit')}>Open full activity log</button>
+        </div>
+      </>}
       {tab==='Companies'&&<div className="dev-panel"><h2>Company management</h2><p className="dev-muted">Rename workspaces, activate or suspend access, and assign subscription plans. Plan limits are enforced by the API.</p><input className="date-input dev-search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search company name or ID"/><div className="dev-table"><table><thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Subscription expiry</th><th>Actions</th></tr></thead><tbody>{companies.map(c=><tr key={c.company_id}><td><strong>{c.company_name}</strong><small>Created {c.created_at?formatAtendeaseDate(c.created_at):'—'}</small></td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td><select value={c.plan_id??''} onChange={e=>assignPlan(c,e.target.value)}><option value="">Custom</option>{plans.filter(p=>p.is_active).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></td><td>{c.active_employees}/{c.max_employees}</td><td>{c.admins}/{c.max_admins}</td><td>{c.storage_mb.toFixed(1)}/{c.storage_limit_mb} MB</td><td>{c.subscription_expires_at?formatAtendeaseDate(c.subscription_expires_at):'No expiry'}</td><td><div className="dev-actions"><button className="icon-btn" onClick={()=>rename(c)} title="Rename company" aria-label="Rename company"><Pencil size={16}/></button><button className="icon-btn" onClick={()=>setExpiry(c)} title="Set subscription expiry" aria-label="Set subscription expiry"><CalendarDays size={16}/></button><button className="icon-btn" onClick={()=>status(c)} title={c.is_active?'Suspend company':'Activate company'} aria-label={c.is_active?'Suspend company':'Activate company'}>{c.is_active?<Power size={16}/>:<RotateCcw size={16}/>}</button><button className="icon-btn employee-action-danger" onClick={()=>void openCompanyPermanentDelete(c)} disabled={savingCompanyDelete} title="Delete company permanently" aria-label="Delete company permanently"><Trash2 size={16}/></button></div></td></tr>)}</tbody></table></div></div>}
       {tab==='Companies'&&<div className="dev-panel dev-employee-cleanup-panel">
         <h2>Permanent employee cleanup</h2>
