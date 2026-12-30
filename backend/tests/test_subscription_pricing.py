@@ -1,6 +1,6 @@
 import unittest
 
-from app.subscription_pricing import get_pricing_quote
+from app.subscription_pricing import get_pricing_quote, remaining_employee_slots, validate_employee_capacity
 
 
 class PricingQuoteTests(unittest.TestCase):
@@ -41,6 +41,19 @@ class PricingQuoteTests(unittest.TestCase):
                 )
                 self.assertTrue(quote["is_custom"])
                 self.assertNotIn("rate_per_employee", quote)
+
+    def test_employee_capacity_counts_active_employees_only(self):
+        self.assertEqual(remaining_employee_slots(25, 20), 5)
+        self.assertEqual(remaining_employee_slots(25, 25), 0)
+        self.assertEqual(remaining_employee_slots(25, 30), 0)
+        self.assertEqual(validate_employee_capacity(25, 24), 1)
+        with self.assertRaises(ValueError):
+            validate_employee_capacity(25, 25)
+
+    def test_reactivation_is_rejected_when_no_slots_remain(self):
+        with self.assertRaises(ValueError):
+            validate_employee_capacity(1, 1, requested=1)
+        self.assertEqual(validate_employee_capacity(1, 0, requested=1), 0)
 
     def test_invalid_employee_counts_are_rejected(self):
         for count in (0, -1, True, 1.5, "57"):
