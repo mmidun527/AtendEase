@@ -158,6 +158,8 @@ def authenticate_admin_token(credentials: HTTPAuthorizationCredentials | None, d
                 status_code=403,
                 detail=company.suspension_reason or "This company workspace is suspended. Contact AttendEase support.",
             )
+        if company.subscription_starts_at and company.subscription_starts_at > now:
+            raise HTTPException(status_code=403, detail="This company's subscription has not started yet. Contact AttendEase support.")
         if company.subscription_expires_at and company.subscription_expires_at <= now:
             raise HTTPException(status_code=403, detail="This company's subscription has expired. Contact AttendEase support.")
         db.info["company_id"] = user.company_id

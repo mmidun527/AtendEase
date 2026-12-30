@@ -1976,7 +1976,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [maxEmployees,setMaxEmployees]=useState('25')
   const [maxAdmins,setMaxAdmins]=useState('2')
   const [storage,setStorage]=useState('250')
-  const [companyDialog,setCompanyDialog]=useState<{company:DeveloperCompany;kind:'rename'|'expiry'}|null>(null)
+  const [companyDialog,setCompanyDialog]=useState<{company:DeveloperCompany;kind:'rename'|'start'|'expiry'|'capacity'}|null>(null)
   const [companyDialogValue,setCompanyDialogValue]=useState('')
   const [companyConfirm,setCompanyConfirm]=useState<DeveloperCompany|null>(null)
   const [companyDeleteTarget,setCompanyDeleteTarget]=useState<DeveloperCompany|null>(null)
@@ -2259,25 +2259,35 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
     try{await developerApi.updateCompany(c.company_id,{plan_id:value?Number(value):null});setNotice('Subscription limits updated.');await loadAll()}
     catch(e){setError(e instanceof Error?e.message:'Could not assign plan')}
   }
-  function setExpiry(c:DeveloperCompany){
-    const current=c.subscription_expires_at?new Date(c.subscription_expires_at).toISOString().slice(0,10):''
-    setCompanyDialog({company:c,kind:'expiry'})
+  function setSubscriptionDate(c:DeveloperCompany,kind:'start'|'expiry'){
+    const raw=kind==='start'?c.subscription_starts_at:c.subscription_expires_at
+    const current=raw?new Date(raw).toISOString().slice(0,10):''
+    setCompanyDialog({company:c,kind})
     setCompanyDialogValue(current)
+  }
+  function setCustomCapacity(c:DeveloperCompany){
+    setCompanyDialog({company:c,kind:'capacity'})
+    setCompanyDialogValue(String(c.max_employees))
   }
   async function saveCompanyDialog(e:FormEvent){
     e.preventDefault()
     if(!companyDialog)return
     const {company,kind}=companyDialog
     if(kind==='rename'&&!companyDialogValue.trim()){setError('Company name is required.');return}
-    if(kind==='expiry'&&companyDialogValue&&!/^\\d{4}-\\d{2}-\\d{2}$/.test(companyDialogValue)){setError('Enter the date as YYYY-MM-DD.');return}
+    if(kind==='capacity'&&(!/^\d+$/.test(companyDialogValue)||Number(companyDialogValue)<1)){setError('Employee capacity must be a whole number greater than zero.');return}
+    if((kind==='expiry'||kind==='start')&&companyDialogValue&&!/^\d{4}-\d{2}-\d{2}$/.test(companyDialogValue)){setError('Enter the date as YYYY-MM-DD.');return}
     setSavingCompany(true);setError('')
     try{
       const payload=kind==='rename'
         ? {name:companyDialogValue.trim()}
-        : {subscription_expires_at:companyDialogValue?companyDialogValue+'T23:59:59':null}
+        : kind==='capacity'
+          ? {plan_id:null,max_employees:Number(companyDialogValue)}
+          : kind==='start'
+            ? {subscription_starts_at:companyDialogValue?companyDialogValue+'T00:00:00':null}
+            : {subscription_expires_at:companyDialogValue?companyDialogValue+'T23:59:59':null}
       await developerApi.updateCompany(company.company_id,payload)
       setCompanyDialog(null)
-      setNotice(kind==='rename'?'Company name updated.':'Subscription expiry updated.')
+      setNotice(kind==='rename'?'Company name updated.':kind==='capacity'?'Custom employee capacity updated.':kind==='start'?'Subscription start date updated.':'Subscription expiry updated.')
       await loadAll()
     }catch(e){setError(e instanceof Error?e.message:'Could not update company')}
     finally{setSavingCompany(false)}
@@ -2365,7 +2375,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
     <div className='system-line'><span>Company</span><strong>{selectedCompanyProfile.company?.name||'—'}</strong></div><div className='system-line'><span>Registration date</span><strong>{selectedCompanyProfile.company?.created_at?formatAtendeaseDate(selectedCompanyProfile.company.created_at):'—'}</strong></div><div className='system-line'><span>Plan</span><strong>{selectedCompanyProfile.company?.plan_name||'—'}</strong></div><div className='system-line'><span>Access status</span><strong>{selectedCompanyProfile.company?.is_active?'Active':'Suspended'}</strong></div>
     {selectedCompanyProfile.company?.suspension_reason&&<div className='system-line'><span>Suspension reason</span><strong>{selectedCompanyProfile.company.suspension_reason}</strong></div>}<h3>Employee directory preview</h3><div className='dev-table'><table><thead><tr><th>Employee ID</th><th>Name</th><th>Status</th><th>Created</th></tr></thead><tbody>{(selectedCompanyProfile.employees?.items||[]).slice(0,10).map((x:any)=><tr key={x.id}><td>{x.employee_code}</td><td>{x.full_name}</td><td>{x.is_active?'Active':'Inactive'}</td><td>{x.created_at?formatAtendeaseDate(x.created_at):'—'}</td></tr>)}{!selectedCompanyProfile.employees?.items?.length&&<tr><td colSpan={4} className='empty-cell'>No employee records.</td></tr>}</tbody></table></div><h3>Company accounts</h3><div className='dev-table'><table><thead><tr><th>Username</th><th>Role</th><th>Status</th><th>Created</th></tr></thead><tbody>{(selectedCompanyProfile.accounts?.items||[]).map((x:any)=><tr key={x.id}><td>{x.username}</td><td>{x.role}</td><td>{x.is_active?'Active':'Inactive'}</td><td>{x.created_at?formatAtendeaseDate(x.created_at):'—'}</td></tr>)}{!selectedCompanyProfile.accounts?.items?.length&&<tr><td colSpan={4} className='empty-cell'>No company accounts.</td></tr>}</tbody></table></div><h3>Recent access history</h3><div className='dev-table'><table><thead><tr><th>Time</th><th>Action</th><th>Previous</th><th>New status</th><th>Reason</th><th>Actor</th></tr></thead><tbody>{(selectedCompanyProfile.access_history||[]).slice(0,10).map((x:any)=><tr key={x.id}><td>{x.created_at?formatAtendeaseDateTime(x.created_at):'—'}</td><td>{x.action||'—'}</td><td>{x.previous_status||'—'}</td><td>{x.new_status||'—'}</td><td>{x.reason||'—'}</td><td>{x.actor||'—'}</td></tr>)}{!selectedCompanyProfile.access_history?.length&&<tr><td colSpan={6} className='empty-cell'>No access history recorded.</td></tr>}</tbody></table></div></>}</div>}
 </div>}
-{tab==='Companies'&&<div className="dev-panel"><h2>Company management</h2><p className="dev-muted">Rename workspaces, activate or suspend access, and assign subscription plans. Plan limits are enforced by the API.</p><input className="date-input dev-search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search company name or ID"/><div className="dev-table"><table><thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Subscription expiry</th><th>Actions</th></tr></thead><tbody>{companies.map(c=><tr key={c.company_id}><td><strong>{c.company_name}</strong><small>Created {c.created_at?formatAtendeaseDate(c.created_at):'—'}</small></td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td><select value={c.plan_id??''} onChange={e=>assignPlan(c,e.target.value)}><option value="">Custom</option>{plans.filter(p=>p.is_active).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></td><td>{c.active_employees}/{c.max_employees}</td><td>{c.admins}/{c.max_admins}</td><td>{c.storage_mb.toFixed(1)}/{c.storage_limit_mb} MB</td><td>{c.subscription_expires_at?formatAtendeaseDate(c.subscription_expires_at):'No expiry'}</td><td><div className="dev-actions"><button className="icon-btn" onClick={()=>rename(c)} title="Rename company" aria-label="Rename company"><Pencil size={16}/></button><button className="icon-btn" onClick={()=>setExpiry(c)} title="Set subscription expiry" aria-label="Set subscription expiry"><CalendarDays size={16}/></button><button className="icon-btn" onClick={()=>status(c)} title={c.is_active?'Suspend company':'Activate company'} aria-label={c.is_active?'Suspend company':'Activate company'}>{c.is_active?<Power size={16}/>:<RotateCcw size={16}/>}</button><button className="icon-btn employee-action-danger" onClick={()=>void openCompanyPermanentDelete(c)} disabled={savingCompanyDelete} title="Delete company permanently" aria-label="Delete company permanently"><Trash2 size={16}/></button></div></td></tr>)}</tbody></table></div></div>}
+{tab==='Companies'&&<div className="dev-panel"><h2>Company management</h2><p className="dev-muted">Rename workspaces, activate or suspend access, and assign subscription plans. Plan limits are enforced by the API.</p><input className="date-input dev-search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search company name or ID"/><div className="dev-table"><table><thead><tr><th>Company</th><th>Status</th><th>Plan</th><th>Employees</th><th>Admins</th><th>Storage</th><th>Subscription status</th><th>Subscription dates</th><th>Actions</th></tr></thead><tbody>{companies.map(c=><tr key={c.company_id}><td><strong>{c.company_name}</strong><small>Created {c.created_at?formatAtendeaseDate(c.created_at):'—'}</small></td><td><span className={`dev-pill ${c.is_active?'':'off'}`}>{c.is_active?'Active':'Suspended'}</span></td><td><select value={c.plan_id??''} onChange={e=>assignPlan(c,e.target.value)}><option value="">Custom</option>{plans.filter(p=>p.is_active).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></td><td>{c.active_employees}/{c.max_employees}</td><td>{c.admins}/{c.max_admins}</td><td>{c.storage_mb.toFixed(1)}/{c.storage_limit_mb} MB</td><td><span className={`dev-pill ${c.subscription_status==='Active'?'':'off'}`}>{c.subscription_status}</span></td><td><small>Starts: {c.subscription_starts_at?formatAtendeaseDate(c.subscription_starts_at):'Immediately'}</small><small>Expires: {c.subscription_expires_at?formatAtendeaseDate(c.subscription_expires_at):'No expiry'}</small></td><td><div className="dev-actions"><button className="secondary-btn" onClick={()=>setCustomCapacity(c)} title="Set custom employee capacity">Capacity</button><button className="secondary-btn" onClick={()=>setSubscriptionDate(c,'start')} title="Set subscription start date">Start</button><button className="secondary-btn" onClick={()=>setSubscriptionDate(c,'expiry')} title="Set subscription expiry">Expiry</button><button className="icon-btn" onClick={()=>rename(c)} title="Rename company" aria-label="Rename company"><Pencil size={16}/></button><button className="icon-btn" onClick={()=>status(c)} title={c.is_active?'Suspend company':'Activate company'} aria-label={c.is_active?'Suspend company':'Activate company'}>{c.is_active?<Power size={16}/>:<RotateCcw size={16}/>}</button><button className="icon-btn employee-action-danger" onClick={()=>void openCompanyPermanentDelete(c)} disabled={savingCompanyDelete} title="Delete company permanently" aria-label="Delete company permanently"><Trash2 size={16}/></button></div></td></tr>)}</tbody></table></div></div>}
       {tab==='Companies'&&<div className="dev-panel dev-employee-cleanup-panel">
         <h2>Permanent employee cleanup</h2>
         <p className="dev-muted">Developer-only tool to permanently remove an employee and free their employee code for reuse. Choose a company to inspect its employees.</p>
@@ -2516,17 +2526,20 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
       {tab==='System'&&<div className="dev-grid"><div className="dev-panel"><h2>Service health</h2>{[['API',system?.api],['Database',system?.database],['Version',system?.app_version],['Database engine',system?.database_dialect],['Python',system?.python_version],['Private storage path',system?.private_storage_path_exists?'Available':'Missing'],['YuNet model',system?.face_models?.yunet?'Available':'Missing'],['SFace model',system?.face_models?.sface?'Available':'Missing']].map(([k,v])=><div className="system-line" key={String(k)}><span>{k}</span><strong>{v??'—'}</strong></div>)}</div><div className="dev-panel"><h2>Disk usage</h2><p className="dev-muted">Filesystem metrics for private data volume or app directory.</p><strong>{system?.disk?.free_bytes?bytes(system.disk.free_bytes)+' free':'—'}</strong><div className="dev-pre">{system?.disk?JSON.stringify(system.disk,null,2):'No disk data available'}</div></div></div>}
       <div className="dev-footer">AtendEase · Developer console</div>
     </main>
-    {companyDialog&&<Modal title={companyDialog.kind==='rename'?'Rename company':'Set subscription expiry'} subtitle={companyDialog.company.company_name} onClose={()=>!savingCompany&&setCompanyDialog(null)}>
+    {companyDialog&&<Modal title={companyDialog.kind==='rename'?'Rename company':companyDialog.kind==='capacity'?'Set custom employee capacity':companyDialog.kind==='start'?'Set subscription start date':'Set subscription expiry'} subtitle={companyDialog.company.company_name} onClose={()=>!savingCompany&&setCompanyDialog(null)}>
       <form className="dialog-form" onSubmit={saveCompanyDialog}>
-        <label>{companyDialog.kind==='rename'?'Company name':'Expiry date'}
+        <label>{companyDialog.kind==='rename'?'Company name':companyDialog.kind==='capacity'?'Maximum active employees':companyDialog.kind==='start'?'Start date':'Expiry date'}
           <input
-            type={companyDialog.kind==='rename'?'text':'date'}
+            type={companyDialog.kind==='rename'?'text':companyDialog.kind==='capacity'?'number':'date'}
             value={companyDialogValue}
             onChange={e=>setCompanyDialogValue(e.target.value)}
-            required={companyDialog.kind==='rename'}
+            min={companyDialog.kind==='capacity'?1:undefined}
+            required={companyDialog.kind==='rename'||companyDialog.kind==='capacity'}
           />
         </label>
         {companyDialog.kind==='expiry'&&<p className="field-hint">Leave the date empty to remove the expiry. Otherwise, access remains valid through the selected local date.</p>}
+        {companyDialog.kind==='start'&&<p className="field-hint">Leave empty to make the subscription active immediately. A future date marks it as Scheduled.</p>}
+        {companyDialog.kind==='capacity'&&<p className="field-hint">Custom capacity applies when no named plan is assigned. Existing employees are retained; employee additions above this limit are blocked.</p>}
         <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setCompanyDialog(null)} disabled={savingCompany}>Cancel</button><button className="primary-btn" disabled={savingCompany}>{savingCompany?'Saving…':'Save changes'}</button></div>
       </form>
     </Modal>}
