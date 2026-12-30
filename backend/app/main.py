@@ -277,7 +277,7 @@ async def lifespan(app: FastAPI):
                     connection.execute(text(f"ALTER TABLE {table} ADD COLUMN company_id INTEGER NOT NULL DEFAULT 1"))
         if "companies" in tables:
             company_columns = {c["name"] for c in inspect(engine).get_columns("companies")}
-            additions = {"email":"VARCHAR(254) NULL","contact_number":"VARCHAR(30) NULL","address":"TEXT NULL","gstin":"VARCHAR(15) NULL","is_active":"BOOLEAN NOT NULL DEFAULT TRUE","plan_id":"INTEGER", "max_employees":"INTEGER NOT NULL DEFAULT 25", "max_admins":"INTEGER NOT NULL DEFAULT 1", "storage_limit_mb":"INTEGER NOT NULL DEFAULT 250", "subscription_expires_at":"TIMESTAMP NULL", "suspension_reason":"TEXT NULL", "suspended_at":"TIMESTAMP NULL", "suspension_expires_at":"TIMESTAMP NULL", "suspended_by":"VARCHAR(80) NULL"}
+            additions = {"email":"VARCHAR(254) NULL","contact_number":"VARCHAR(30) NULL","address":"TEXT NULL","gstin":"VARCHAR(15) NULL","is_active":"BOOLEAN NOT NULL DEFAULT TRUE","plan_id":"INTEGER", "max_employees":"INTEGER NOT NULL DEFAULT 25", "max_admins":"INTEGER NOT NULL DEFAULT 1", "storage_limit_mb":"INTEGER NOT NULL DEFAULT 250", "subscription_starts_at":"TIMESTAMP NULL", "subscription_expires_at":"TIMESTAMP NULL", "suspension_reason":"TEXT NULL", "suspended_at":"TIMESTAMP NULL", "suspension_expires_at":"TIMESTAMP NULL", "suspended_by":"VARCHAR(80) NULL"}
             for column, definition in additions.items():
                 if column not in company_columns:
                     connection.execute(text(f"ALTER TABLE companies ADD COLUMN {column} {definition}"))
@@ -4884,6 +4884,7 @@ class DeveloperCompanyUpdate(BaseModel):
     max_employees: int | None = Field(default=None, ge=1, le=100000)
     max_admins: int | None = Field(default=None, ge=1, le=1000)
     storage_limit_mb: int | None = Field(default=None, ge=1, le=1000000)
+    subscription_starts_at: datetime | None = None
     subscription_expires_at: datetime | None = None
 class DeveloperPlanPayload(BaseModel):
     name: str = Field(min_length=2, max_length=80)
@@ -5410,6 +5411,17 @@ def developer_permanently_delete_company(
         _restore_scope(db, previous)
 
 
+def _developer_subscription_status(company: models.Company, now: datetime | None = None) -> str:
+    now = now or datetime.utcnow()
+    if not company.is_active:
+        return "Suspended"
+    if company.subscription_starts_at and company.subscription_starts_at > now:
+        return "Scheduled"
+    if company.subscription_expires_at and company.subscription_expires_at <= now:
+        return "Expired"
+    return "Active"
+
+
 @app.get("/api/developer/overview")
 def developer_overview(_developer=Depends(_require_developer),db:Session=Depends(get_db)):
     previous=_developer_unscoped(db)
@@ -5428,7 +5440,9 @@ def developer_overview(_developer=Depends(_require_developer),db:Session=Depends
             rows.append({"company_id":c.id,"company_name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,
                 "is_active":c.is_active,"plan_id":c.plan_id,"plan_name":plan.name if plan else "Custom / unassigned",
                 "max_employees":c.max_employees,"max_admins":c.max_admins,"storage_limit_mb":c.storage_limit_mb,
-                "subscription_expires_at":c.subscription_expires_at.isoformat() if c.subscription_expires_at else None,**usage_by_company[c.id]})
+                "subscription_starts_at":c.subscription_starts_at.isoformat() if c.subscription_starts_at else None,
+                "subscription_expires_at":c.subscription_expires_at.isoformat() if c.subscription_expires_at else None,
+                "subscription_status":_developer_subscription_status(c),**usage_by_company[c.id]})
         return {"company_count":len(rows),"active_company_count":sum(1 for x in rows if x["is_active"]),
             "suspended_company_count":sum(1 for x in rows if not x["is_active"]),"account_count":sum(x["accounts"] for x in rows),
             "employee_count":sum(x["employees"] for x in rows),"active_employee_count":sum(x["active_employees"] for x in rows),
@@ -6139,7 +6153,7 @@ def developer_company_profile(company_id:int,developer=Depends(_require_develope
         shifts=db.query(models.ShiftRule).filter(models.ShiftRule.company_id==c.id).all()
         developer_history=db.query(models.DeveloperAuditLog).filter(models.DeveloperAuditLog.entity_type=="company",models.DeveloperAuditLog.entity_id==str(c.id)).order_by(models.DeveloperAuditLog.created_at.desc()).limit(50).all()
         access_history=db.query(models.CompanySuspensionHistory).filter(models.CompanySuspensionHistory.company_id==c.id).order_by(models.CompanySuspensionHistory.created_at.desc()).limit(50).all()
-        return {"company":{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,"plan_name":plan.name if plan else "Custom / unassigned","max_employees":c.max_employees,"max_admins":c.max_admins,"storage_limit_mb":c.storage_limit_mb,"subscription_expires_at":c.subscription_expires_at.isoformat() if c.subscription_expires_at else None,"last_activity_at":last_activity.isoformat() if last_activity else None,"suspension_reason":c.suspension_reason,"suspended_at":c.suspended_at.isoformat() if c.suspended_at else None,"suspended_by":c.suspended_by,"suspension_expires_at":c.suspension_expires_at.isoformat() if c.suspension_expires_at else None},
+        return {"company":{"company_id":c.id,"name":c.name,"created_at":c.created_at.isoformat() if c.created_at else None,"is_active":c.is_active,"plan_name":plan.name if plan else "Custom / unassigned","max_employees":c.max_employees,"max_admins":c.max_admins,"storage_limit_mb":c.storage_limit_mb,"subscription_starts_at":c.subscription_starts_at.isoformat() if c.subscription_starts_at else None,"subscription_expires_at":c.subscription_expires_at.isoformat() if c.subscription_expires_at else None,"subscription_status":_developer_subscription_status(c),"last_activity_at":last_activity.isoformat() if last_activity else None,"suspension_reason":c.suspension_reason,"suspended_at":c.suspended_at.isoformat() if c.suspended_at else None,"suspended_by":c.suspended_by,"suspension_expires_at":c.suspension_expires_at.isoformat() if c.suspension_expires_at else None},
         "developer_history":[{"id":x.id,"actor":x.actor_username,"action":x.action,"details":x.details,"created_at":x.created_at.isoformat() if x.created_at else None} for x in developer_history],
         "access_history":[{"id":x.id,"action":x.action,"previous_status":x.previous_status,"new_status":x.new_status,"reason":x.reason,"actor":x.actor_username,"actor_role":x.actor_role,"automatic":x.is_automatic,"suspension_expires_at":x.suspension_expires_at.isoformat() if x.suspension_expires_at else None,"created_at":x.created_at.isoformat() if x.created_at else None} for x in access_history],
         "employees":{"total":len(emp),"active":sum(x.is_active for x in emp),"inactive":sum(not x.is_active for x in emp),"items":[{"id":x.id,"employee_code":x.employee_code,"full_name":x.full_name,"is_active":x.is_active,"created_at":x.created_at.isoformat() if x.created_at else None} for x in emp[:100]]},
