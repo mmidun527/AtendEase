@@ -23,7 +23,7 @@ class Company(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     plan_id: Mapped[int | None] = mapped_column(ForeignKey("subscription_plans.id"), nullable=True)
-    max_employees: Mapped[int] = mapped_column(Integer, default=25, nullable=False)
+    max_employees: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     max_admins: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     storage_limit_mb: Mapped[int] = mapped_column(Integer, default=250, nullable=False)
     subscription_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
