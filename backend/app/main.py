@@ -2850,6 +2850,8 @@ def register_account(payload: RegistrationPayload, db: Session = Depends(get_db)
             company = db.get(models.Company, actor.company_id)
             if company is None or not company.is_active:
                 raise HTTPException(status_code=403, detail="Company is suspended.")
+            if company.subscription_starts_at and company.subscription_starts_at > datetime.utcnow():
+                raise HTTPException(status_code=403, detail="Company subscription has not started yet.")
             if company.subscription_expires_at and company.subscription_expires_at <= datetime.utcnow():
                 raise HTTPException(status_code=403, detail="Company subscription has expired.")
             if payload.role == "admin":
@@ -3366,6 +3368,13 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
         raise HTTPException(status_code=403, detail={"code": "company_suspended",
             "message": company.suspension_reason or "This company workspace is suspended. Contact AttendEase support."})
 
+    if company.subscription_starts_at and company.subscription_starts_at > now:
+        db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
+            role=user.role, event_type="login.failed", result="failure", reason="Company subscription has not started yet.",
+            ip_address=ip_address, actor_role="system"))
+        db.commit()
+        raise HTTPException(status_code=403, detail="This company's subscription has not started yet. Contact AttendEase support.")
+
     if company.subscription_expires_at and company.subscription_expires_at <= now:
         db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
             role=user.role, event_type="login.failed", result="failure", reason="Company subscription expired.",
@@ -3636,9 +3645,11 @@ def renew_terminal_session(user=Depends(get_current_terminal), db: Session = Dep
     company = db.get(models.Company, user.company_id)
     if company is None or not company.is_active:
         raise HTTPException(status_code=403, detail="Company workspace is unavailable.")
-    if company.subscription_expires_at and company.subscription_expires_at <= datetime.utcnow():
-        raise HTTPException(status_code=403, detail="This company subscription has expired.")
     now = datetime.utcnow()
+    if company.subscription_starts_at and company.subscription_starts_at > now:
+        raise HTTPException(status_code=403, detail="This company subscription has not started yet.")
+    if company.subscription_expires_at and company.subscription_expires_at <= now:
+        raise HTTPException(status_code=403, detail="This company subscription has expired.")
     ttl_hours = 87600
     session.expires_at = now + timedelta(hours=ttl_hours)
     session.last_activity_at = now
@@ -5469,6 +5480,10 @@ def developer_update_company(company_id:int,payload:DeveloperCompanyUpdate,devel
             if len(normalized_name) < 2:
                 raise HTTPException(status_code=422,detail="Company name must contain at least 2 non-whitespace characters.")
             changes["name"] = normalized_name
+        effective_start = changes.get("subscription_starts_at", c.subscription_starts_at)
+        effective_expiry = changes.get("subscription_expires_at", c.subscription_expires_at)
+        if effective_start and effective_expiry and effective_expiry <= effective_start:
+            raise HTTPException(status_code=422, detail="Subscription expiry must be later than the start date.")
         if changes.get("plan_id") is not None:
             plan=db.get(models.SubscriptionPlan,changes["plan_id"])
             if plan is None or not plan.is_active: raise HTTPException(status_code=404,detail="Active subscription plan not found.")
