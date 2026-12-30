@@ -1259,7 +1259,8 @@ export const settingsApi = {
 export type DeveloperCompany = {
   company_id:number; company_name:string; created_at:string|null; is_active:boolean;
   plan_id:number|null; plan_name:string; max_employees:number; max_admins:number; storage_limit_mb:number;
-  subscription_expires_at:string|null; employees:number; active_employees:number; admins:number;
+  subscription_starts_at:string|null; subscription_expires_at:string|null; subscription_status:string;
+  employees:number; active_employees:number; admins:number;
   accounts:number; punch_events:number; storage_bytes:number; storage_mb:number;
 }
 export type DeveloperOverviewData = {
