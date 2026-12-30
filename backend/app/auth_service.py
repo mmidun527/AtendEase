@@ -60,10 +60,33 @@ def issue_token(username: str, role: str, company_id: int, session_id: str | Non
     return body + "." + signature
 
 
+SUBSCRIPTION_GRACE_DAYS = 7
+GRACE_PERIOD_PUNCH_PATHS = {
+    "/api/attendance/auto-punch",
+    "/api/attendance/punch",
+    "/api/terminal/offline-punches/sync",
+}
+
+
+def subscription_access_state(company, now: datetime | None = None) -> dict:
+    """Return the effective subscription state, including the fixed seven-day grace window."""
+    now = now or datetime.utcnow()
+    expires_at = company.subscription_expires_at
+    if expires_at is None or expires_at > now:
+        return {"status": "active", "grace_days_remaining": 0, "grace_ends_at": None}
+    grace_ends_at = expires_at + timedelta(days=SUBSCRIPTION_GRACE_DAYS)
+    if now < grace_ends_at:
+        remaining = max(1, (grace_ends_at.date() - now.date()).days)
+        return {"status": "grace_period", "grace_days_remaining": min(SUBSCRIPTION_GRACE_DAYS, remaining),
+                "grace_ends_at": grace_ends_at.isoformat()}
+    return {"status": "expired", "grace_days_remaining": 0, "grace_ends_at": grace_ends_at.isoformat()}
+
+
 def authenticate_admin_token(credentials: HTTPAuthorizationCredentials | None, db: Session,
                               allow_password_reset: bool = False,
                               allow_terminal_client: bool = False,
-                              require_terminal_client: bool = False):
+                              require_terminal_client: bool = False,
+                              request: Request | None = None):
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(status_code=401, detail="Administrator login required.", headers={"WWW-Authenticate": "Bearer"})
     try:
@@ -160,8 +183,26 @@ def authenticate_admin_token(credentials: HTTPAuthorizationCredentials | None, d
             )
         if company.subscription_starts_at and company.subscription_starts_at > now:
             raise HTTPException(status_code=403, detail="This company's subscription has not started yet. Contact AttendEase support.")
-        if company.subscription_expires_at and company.subscription_expires_at <= now:
-            raise HTTPException(status_code=403, detail="This company's subscription has expired. Contact AttendEase support.")
+        access_state = subscription_access_state(company, now)
+        if access_state["status"] == "expired":
+            raise HTTPException(status_code=403, detail={
+                "code": "subscription_expired",
+                "message": "Your subscription and 7-day grace period have ended. Renew your subscription to continue.",
+                "grace_ends_at": access_state["grace_ends_at"],
+            })
+        if access_state["status"] == "grace_period":
+            method = request.method.upper() if request is not None else "GET"
+            path = request.url.path if request is not None else ""
+            # Grace period is deliberately read-only except for live and offline
+            # attendance capture/synchronization. Employee and settings mutations
+            # remain blocked until the subscription is renewed.
+            if method not in ("GET", "HEAD", "OPTIONS") and path not in GRACE_PERIOD_PUNCH_PATHS:
+                raise HTTPException(status_code=403, detail={
+                    "code": "subscription_grace_read_only",
+                    "message": "Your subscription has expired. During the 7-day grace period, attendance punching and viewing existing records remain available. Renew to manage employees and settings.",
+                    "grace_days_remaining": access_state["grace_days_remaining"],
+                    "grace_ends_at": access_state["grace_ends_at"],
+                })
         db.info["company_id"] = user.company_id
         activity_interval = timedelta(minutes=5)
         user_activity_due = (
@@ -192,24 +233,26 @@ def get_current_admin(
     request: Request = None,
 ):
     allow_reset = bool(request and request.url.path == "/api/auth/change-password")
-    return authenticate_admin_token(credentials, db, allow_password_reset=allow_reset)
+    return authenticate_admin_token(credentials, db, allow_password_reset=allow_reset, request=request)
 
 
 def get_current_session_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: Session = Depends(get_db),
+    request: Request = None,
 ):
     """Validate either a normal web session or a device-bound Android session."""
-    return authenticate_admin_token(credentials, db, allow_terminal_client=True)
+    return authenticate_admin_token(credentials, db, allow_terminal_client=True, request=request)
 
 
 def get_current_terminal(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: Session = Depends(get_db),
+    request: Request = None,
 ):
     """Validate an explicitly scoped, registered Android terminal session."""
     user = authenticate_admin_token(
-        credentials, db, allow_terminal_client=True, require_terminal_client=True
+        credentials, db, allow_terminal_client=True, require_terminal_client=True, request=request
     )
     if user.role not in ("admin", "terminal"):
         raise HTTPException(status_code=403, detail="Authorized company account required.")

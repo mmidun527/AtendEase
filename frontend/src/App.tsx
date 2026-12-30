@@ -1858,6 +1858,9 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
       sessionStorage.setItem('attendease_admin_token',result.access_token);sessionStorage.setItem('attendease_admin_username',result.username)
       sessionStorage.setItem('attendease_admin_role',result.role);sessionStorage.setItem('attendease_company_name',result.company_name||'')
       sessionStorage.setItem('attendease_company_id',String(result.company_id||''))
+      sessionStorage.setItem('attendease_subscription_status',result.subscription_status||'active')
+      sessionStorage.setItem('attendease_grace_days_remaining',String(result.grace_days_remaining||0))
+      sessionStorage.setItem('attendease_grace_ends_at',result.grace_ends_at||'')
       if(result.role==='terminal'){for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id']){const value=sessionStorage.getItem(key);if(value!==null)localStorage.setItem(key,value)}}
       else{for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id','attendease_force_password_reset'])localStorage.removeItem(key)}
       if(result.force_password_reset)sessionStorage.setItem('attendease_force_password_reset','true');else sessionStorage.removeItem('attendease_force_password_reset')
@@ -4567,6 +4570,11 @@ function App() {
           setPageRefreshing(false)
         }}><RefreshCw size={17}/></button>
       </header>
+
+      {sessionStorage.getItem('attendease_subscription_status')==='grace_period'&&<div className="notice error-notice" role="alert">
+        <AlertCircle size={17}/>
+        <span><strong>Subscription expired — {sessionStorage.getItem('attendease_grace_days_remaining')} day(s) left.</strong> You can continue attendance punching and view or export existing records during the grace period. Employee and settings changes are temporarily disabled. Renew before {sessionStorage.getItem('attendease_grace_ends_at')?new Date(sessionStorage.getItem('attendease_grace_ends_at')||'').toLocaleDateString():'the grace period ends'} to restore full access.</span>
+      </div>}
 
       {(error || notice) && <div className={error ? 'notice error-notice' : 'notice success-notice'}>
         {error ? <AlertCircle size={17}/> : <CheckCircle2 size={17}/>}

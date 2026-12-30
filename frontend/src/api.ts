@@ -966,6 +966,9 @@ export const adminApi = {
       company_id?: number
       company_name?: string
       force_password_reset?: boolean
+      subscription_status?: 'active' | 'grace_period' | 'expired'
+      grace_days_remaining?: number
+      grace_ends_at?: string | null
     }>('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

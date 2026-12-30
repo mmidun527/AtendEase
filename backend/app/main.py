@@ -38,7 +38,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from .attendance_service import now_ist_naive, next_punch_for_employee, employee_day_summary, refresh_daily_record, attendance_work_date
 from .face_service import build_template, recognize, detect_face_count, FaceModelUnavailable, FaceProcessingError, MODEL_VERSION, SIMILARITY_THRESHOLD
-from .auth_service import get_current_admin, get_current_session_user, get_current_terminal, require_admin, verify_password, issue_token, hash_password
+from .auth_service import get_current_admin, get_current_session_user, get_current_terminal, require_admin, verify_password, issue_token, hash_password, subscription_access_state, SUBSCRIPTION_GRACE_DAYS
 from .department_service import ensure_initial_assignment, change_employee_department, india_business_date
 from .schemas import (
     HealthResponse, DepartmentCreate, DepartmentRead, DepartmentUpdate, DepartmentDeactivate, EmployeeDepartmentAssignmentRequest,
@@ -3375,12 +3375,17 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
         db.commit()
         raise HTTPException(status_code=403, detail="This company's subscription has not started yet. Contact AttendEase support.")
 
-    if company.subscription_expires_at and company.subscription_expires_at <= now:
+    subscription_state = subscription_access_state(company, now)
+    if subscription_state["status"] == "expired":
         db.add(models.PlatformUserEvent(user_id=user.id, company_id=user.company_id, username=user.username,
-            role=user.role, event_type="login.failed", result="failure", reason="Company subscription expired.",
-            ip_address=ip_address, actor_role="system"))
+            role=user.role, event_type="login.blocked_subscription_expired", result="failure",
+            reason="Subscription and seven-day grace period have ended.", ip_address=ip_address, actor_role="system"))
         db.commit()
-        raise HTTPException(status_code=403, detail="This company's subscription has expired. Contact AttendEase support.")
+        raise HTTPException(status_code=403, detail={
+            "code": "subscription_expired",
+            "message": "Your subscription and 7-day grace period have ended. Renew your subscription to continue.",
+            "grace_ends_at": subscription_state["grace_ends_at"],
+        })
 
     android_device = None
     if payload.client_type == "android_terminal":
@@ -3489,7 +3494,10 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
     db.commit()
     response = {"access_token": token, "token_type": "bearer", "expires_in": ttl_hours * 3600,
                 "username": user.username, "role": user.role, "company_id": user.company_id,
-                "company_name": company.name, "force_password_reset": bool(user.force_password_reset)}
+                "company_name": company.name, "force_password_reset": bool(user.force_password_reset),
+                "subscription_status": subscription_state["status"],
+                "grace_days_remaining": subscription_state["grace_days_remaining"],
+                "grace_ends_at": subscription_state["grace_ends_at"]}
     if android_device is not None:
         response["device_registered"] = True
         response["device_name"] = android_device.device_name

@@ -92,16 +92,31 @@ def test_suspended_company_token_is_rejected(monkeypatch):
     db.close()
 
 
-def test_expired_subscription_token_is_rejected(monkeypatch):
+def test_expired_subscription_enters_grace_period(monkeypatch):
     db, _, credentials = auth_fixture(
         monkeypatch,
         active=True,
         expires_at=datetime.utcnow() - timedelta(minutes=1),
     )
+    authenticated = auth_service.get_current_admin(credentials, db)
+    assert authenticated.username == "phase14-admin"
+    company = db.get(models.Company, authenticated.company_id)
+    state = auth_service.subscription_access_state(company)
+    assert state["status"] == "grace_period"
+    assert 1 <= state["grace_days_remaining"] <= 7
+    db.close()
+
+
+def test_subscription_is_rejected_after_grace_period(monkeypatch):
+    db, _, credentials = auth_fixture(
+        monkeypatch,
+        active=True,
+        expires_at=datetime.utcnow() - timedelta(days=7, minutes=1),
+    )
     with pytest.raises(HTTPException) as error:
         auth_service.get_current_admin(credentials, db)
     assert error.value.status_code == 403
-    assert "expired" in error.value.detail.lower()
+    assert error.value.detail["code"] == "subscription_expired"
     db.close()
 
 
