@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from .database import Base, engine, get_db, SessionLocal
+from .subscription_pricing import ensure_pricing_plans, get_pricing_quote
 from . import models
 from .report_service import build_monthly_report, build_advanced_monthly_report
 from .report_export import create_monthly_workbook
@@ -380,13 +381,8 @@ async def lifespan(app: FastAPI):
         if db.query(models.AttendanceSettings).count() == 0:
             db.add(models.AttendanceSettings())
             db.commit()
-        if db.query(models.SubscriptionPlan).count() == 0:
-            db.add_all([
-                models.SubscriptionPlan(name="Starter", monthly_price=499, annual_price=4990, max_employees=25, max_admins=2, storage_limit_mb=250, features_json='["Attendance","Monthly reports","Excel export"]'),
-                models.SubscriptionPlan(name="Growth", monthly_price=999, annual_price=9990, max_employees=75, max_admins=5, storage_limit_mb=1000, features_json='["Attendance","Monthly reports","Excel export","Multiple administrators"]'),
-                models.SubscriptionPlan(name="Business", monthly_price=1999, annual_price=19990, max_employees=200, max_admins=15, storage_limit_mb=5000, features_json='["Attendance","Monthly reports","Excel export","Priority support"]'),
-            ])
-            db.commit()
+        ensure_pricing_plans(db, models.SubscriptionPlan)
+        db.commit()
         if db.query(models.ShiftRule).count() == 0:
             db.add_all([
                 models.ShiftRule(name="Standard shift", required_hours=8,
@@ -485,6 +481,15 @@ app.add_middleware(
 @app.get("/")
 def root():
     return {"message": "Employee Attendance API is running", "docs": "/docs", "version": APP_VERSION}
+
+@app.get("/api/pricing/quote")
+def public_pricing_quote(employee_count: int = 1):
+    """Return a customer-safe quote without exposing internal custom pricing rules."""
+    try:
+        return get_pricing_quote(employee_count)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
 
 @app.get("/api/health", response_model=HealthResponse)
 def health(db: Session = Depends(get_db)):
@@ -2780,7 +2785,7 @@ def register_company(payload: CompanyRegistrationPayload, db: Session = Depends(
         company = models.Company(name=company_name, email=email, is_active=True)
         db.add(company)
         db.flush()
-        starter = db.query(models.SubscriptionPlan).filter(models.SubscriptionPlan.name == "Starter", models.SubscriptionPlan.is_active.is_(True)).first()
+        starter = db.query(models.SubscriptionPlan).filter(models.SubscriptionPlan.name == "Free", models.SubscriptionPlan.is_active.is_(True)).first()
         if starter:
             company.plan_id = starter.id
             company.max_employees = starter.max_employees
@@ -2831,7 +2836,7 @@ def register_account(payload: RegistrationPayload, db: Session = Depends(get_db)
         company = models.Company(name=payload.company_name.strip())
         company.is_active = True
         db.add(company); db.flush()
-        starter = db.query(models.SubscriptionPlan).filter(models.SubscriptionPlan.name == "Starter", models.SubscriptionPlan.is_active.is_(True)).first()
+        starter = db.query(models.SubscriptionPlan).filter(models.SubscriptionPlan.name == "Free", models.SubscriptionPlan.is_active.is_(True)).first()
         if starter:
             company.plan_id = starter.id
             company.max_employees = starter.max_employees
@@ -6075,7 +6080,7 @@ def developer_create_company(payload:DeveloperCompanyCreatePayload,developer=Dep
         if len(username)<3: raise HTTPException(status_code=422,detail="Admin username must contain at least 3 non-whitespace characters.")
         if db.query(models.AdminUser).filter(models.AdminUser.username==username).first(): raise HTTPException(status_code=409,detail="Username already exists.")
         company=models.Company(name=name,is_active=True); db.add(company); db.flush()
-        starter=db.query(models.SubscriptionPlan).filter(models.SubscriptionPlan.name=="Starter",models.SubscriptionPlan.is_active.is_(True)).first()
+        starter=db.query(models.SubscriptionPlan).filter(models.SubscriptionPlan.name=="Free",models.SubscriptionPlan.is_active.is_(True)).first()
         if starter:
             company.plan_id=starter.id; company.max_employees=starter.max_employees; company.max_admins=starter.max_admins; company.storage_limit_mb=starter.storage_limit_mb
         user=models.AdminUser(username=username,password_hash=hash_password(payload.admin_password, min_length=8),role="admin",company_name=name,company_id=company.id,is_active=True)
