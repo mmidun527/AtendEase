@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from .database import Base, engine, get_db, SessionLocal
-from .subscription_pricing import ensure_pricing_plans, get_pricing_quote
+from .subscription_pricing import ensure_pricing_plans, get_pricing_quote, validate_employee_capacity
 from . import models
 from .report_service import build_monthly_report, build_advanced_monthly_report
 from .report_export import create_monthly_workbook
@@ -1091,17 +1091,17 @@ def _lock_company_and_get_employee_capacity(db: Session, company_id: int):
 
 
 def _ensure_employee_capacity(company, active_count: int, requested: int = 1):
-    available = max(0, int(company.max_employees) - active_count)
-    if requested > available:
+    try:
+        return validate_employee_capacity(int(company.max_employees), active_count, requested)
+    except ValueError as exc:
         raise HTTPException(
             status_code=403,
             detail=(
                 f"Your {company.max_employees}-employee subscription limit has been reached. "
-                f"You currently have {active_count} active employees and {available} "
-                "employee slot(s) available. Deactivate an employee or contact AttendEase "
-                "support to upgrade your plan."
+                f"You currently have {active_count} active employees. Deactivate an employee "
+                "or contact AttendEase support to upgrade your plan."
             ),
-        )
+        ) from exc
 
 
 @app.post("/api/employees", response_model=EmployeeRead, status_code=201)
