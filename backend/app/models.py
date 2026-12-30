@@ -26,6 +26,7 @@ class Company(Base):
     max_employees: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     max_admins: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     storage_limit_mb: Mapped[int] = mapped_column(Integer, default=250, nullable=False)
+    subscription_starts_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     subscription_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     suspension_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     suspended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
