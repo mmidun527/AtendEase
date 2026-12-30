@@ -61,3 +61,23 @@ def ensure_pricing_plans(db, plan_model) -> None:
             for field, value in values.items():
                 setattr(plan, field, value)
     db.flush()
+
+
+def remaining_employee_slots(employee_limit: int, active_employee_count: int) -> int:
+    """Calculate available subscription slots from active employee usage."""
+    if employee_limit < 0 or active_employee_count < 0:
+        raise ValueError("Employee limit and active employee count cannot be negative.")
+    return max(0, employee_limit - active_employee_count)
+
+
+def validate_employee_capacity(employee_limit: int, active_employee_count: int, requested: int = 1) -> int:
+    """Return remaining slots or reject a change that exceeds the plan capacity."""
+    if requested < 0:
+        raise ValueError("Requested employee count cannot be negative.")
+    available = remaining_employee_slots(employee_limit, active_employee_count)
+    if requested > available:
+        raise ValueError(
+            f"Subscription limit reached: {active_employee_count} active employees, "
+            f"{employee_limit} allowed, {available} slots available."
+        )
+    return available
