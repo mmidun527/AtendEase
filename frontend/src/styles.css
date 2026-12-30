@@ -2422,3 +2422,18 @@ body:has(.terminal-app-shell:fullscreen) #root,
   opacity:.45;
   cursor:not-allowed;
 }
+
+
+/* Shared, accessible loading feedback across AtendEase */
+.ae-loading-indicator{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-width:0;color:inherit;line-height:1.45}
+.ae-loading-spinner{display:inline-block;flex:0 0 auto;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:ae-loading-spin .72s linear infinite;opacity:.9}
+.ae-loading-state{display:flex;align-items:center;justify-content:center;min-height:76px;padding:16px;color:#68809b;font-size:11px}
+.auth-wake-status{display:flex;align-items:center;gap:13px;padding:13px 14px;border:1px solid #dce8f7;border-radius:11px;background:linear-gradient(110deg,#f5f9ff,#edf4ff);color:#3268b8}
+.auth-wake-status .ae-loading-spinner{width:23px!important;height:23px!important;border-width:3px}
+.auth-wake-copy{display:flex;flex-direction:column;gap:4px;min-width:0}
+.auth-wake-copy strong{font-size:11px;font-weight:700;color:#315f9e}
+.auth-wake-copy>span{font-size:10px;line-height:1.5;color:#788ba4}
+.auth-submit[aria-busy="true"]{opacity:.88;cursor:wait}
+.primary-btn[aria-busy="true"] .ae-loading-indicator{color:inherit}
+@keyframes ae-loading-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.ae-loading-spinner{animation:none;border-right-color:currentColor;opacity:.55}}

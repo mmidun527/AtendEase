@@ -12,6 +12,15 @@ import { formatDurationMinutes, formatSignedDurationMinutes } from './monthlyRep
 import { filterDepartmentEmployees, getDepartmentMetrics, getSelectedEmployeeCounts, validateAssignmentReason, validateDepartmentName } from './departmentUtils.js'
 import { formatAtendeaseDate, formatAtendeaseTime, formatAtendeaseDateTime } from './dateTimeUtils.js'
 
+
+function LoadingSpinner({size=16,label,className=''}:{size?:number;label?:string;className?:string}) {
+  return <span className={`ae-loading-indicator ${className}`} role="status" aria-label={label||'Loading'}><span className="ae-loading-spinner" style={{width:size,height:size}} aria-hidden="true"/>{label&&<span>{label}</span>}</span>
+}
+
+function LoadingState({label}:{label:string}) {
+  return <div className="ae-loading-state"><LoadingSpinner size={22} label={label}/></div>
+}
+
 type Page = 'Overview' | 'Employees' | 'Departments' | 'Attendance' | 'Terminal setup' | 'Monthly reports' | 'Settings' | 'Testing' | 'Session review' | 'Notifications'
 
 const navGroups = [
@@ -871,7 +880,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
                 </div>
               </td></tr>}
             </tbody>)}
-            {!data&&<tbody><tr><td colSpan={11} className="empty-cell">{loading?'Loading attendance…':'Attendance data is not available.'}</td></tr></tbody>}
+            {!data&&<tbody><tr><td colSpan={11} className="empty-cell">{loading?<LoadingSpinner label="Loading attendance…"/>:'Attendance data is not available.'}</td></tr></tbody>}
             {data&&visibleRows.length===0&&<tbody><tr><td colSpan={11} className="empty-cell">No employees match the selected filters.</td></tr></tbody>}
           </table>
         </div>
@@ -951,7 +960,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
             </div>
           </td></tr>}
         </tbody>)}
-        {punchLoading&&<tbody><tr><td colSpan={8} className="empty-cell">Loading punch records…</td></tr></tbody>}
+        {punchLoading&&<tbody><tr><td colSpan={8} className="empty-cell"><LoadingSpinner label="Loading punch records…"/></td></tr></tbody>}
         {!punchLoading&&punchEvents.length===0&&<tbody><tr><td colSpan={8} className="empty-cell">No punch events match these filters.</td></tr></tbody>}
       </table></div>
       <div className="punch-mobile-list">
@@ -976,7 +985,7 @@ function AttendancePage({onViewEmployee}:{onViewEmployee:(employeeId:number)=>vo
         <label>To<input className="date-input" type="date" max={todayString} value={analyticsEnd} onChange={e=>setAnalyticsEnd(e.target.value)}/></label>
         <label>Department<select value={analyticsDepartment} onChange={e=>setAnalyticsDepartment(e.target.value)}><option value="all">All departments</option>{departments.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
       </div>
-      {analyticsLoading&&!analytics?<div className="panel empty-cell">Calculating attendance trends…</div>:analytics&&<>
+      {analyticsLoading&&!analytics?<div className="panel empty-cell"><LoadingState label="Calculating attendance trends…"/></div>:analytics&&<>
         <div className="analytics-kpi-grid">
           <article><span>Overall attendance</span><strong>{analytics.summary.attendance_percentage.toFixed(1)}%</strong><small>{analytics.summary.present_employee_days} present employee-days</small></article>
           <article><span>Scheduled employee-days</span><strong>{analytics.summary.scheduled_employee_days}</strong><small>{analytics.summary.active_employees} active employees</small></article>
@@ -1886,7 +1895,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
       {error&&<div className="inline-error">{error}</div>}
       <div className="guided-actions">
         <button type="button" className="secondary-btn" onClick={goBack} disabled={busy}>{registrationStep===0?'Back to sign in':'Back'}</button>
-        <button className="primary-btn auth-submit" disabled={busy||(registrationStep===1&&usernameAvailability.status!=='available')||(registrationStep===2&&(!googleIdToken||emailAvailability.status!=='available'))}>{busy?'Creating company…':registrationStep===4?'Create company account':'Continue'}</button>
+        <button className="primary-btn auth-submit" disabled={busy||(registrationStep===1&&usernameAvailability.status!=='available')||(registrationStep===2&&(!googleIdToken||emailAvailability.status!=='available'))} aria-busy={busy}>{busy?<><LoadingSpinner size={16}/> Creating company…</>:registrationStep===4?'Create company account':'Continue'}</button>
       </div>
       <p className="guided-footer">Your information is saved as you move through each step.</p>
     </>:<>
@@ -1894,9 +1903,9 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
       <p>{developerMode?'Authorized developer access.':'Sign in with your company username and password.'}</p>
       <label>Username<input autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} required/></label>
       <label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label>
-      {busy&&loginStatus&&<div className="field-hint auth-wake-status" role="status" aria-live="polite">{loginStatus}</div>}
+      {busy&&<div className="auth-wake-status" role="status" aria-live="polite"><LoadingSpinner size={20}/><div className="auth-wake-copy"><strong>{loginStatus||'Connecting to AtendEase…'}</strong><span>The server may need a little time to wake up. Keep this page open; sign-in will continue automatically.</span></div></div>}
       {error&&<div className={error.startsWith('Company account created')?'inline-success':'inline-error'}>{error}</div>}
-      <button className="primary-btn auth-submit" disabled={busy}>{busy?'Signing in…':'Sign in securely'}</button>
+      <button className="primary-btn auth-submit" disabled={busy} aria-busy={busy}>{busy?<><LoadingSpinner size={16}/> Connecting and signing in…</>:'Sign in securely'}</button>
       {!developerMode&&!developerOnly&&<button type="button" className="secondary-btn" onClick={startRegistration}>Register a new company</button>}
     </>}
   </form></div>
@@ -2757,7 +2766,7 @@ function SessionReviewPage() {
           <div className="review-item-actions"><button className="primary-btn" onClick={()=>openStale(row,'record_out')}>Enter missing OUT + recalculate</button><button className="secondary-btn" disabled={row.status!=='closed_pending_review'} title={row.status!=='closed_pending_review'?'No later OUT punch has been recorded yet.':''} onClick={()=>openStale(row,'accept_existing')}>Accept existing sequence</button></div>
         </article>)}
         {!loading&&visiblePending.length===0&&visibleOffline.length===0&&visibleStale.length===0&&<div className="session-review-empty"><CheckCircle2 size={24}/><strong>No matching attendance exceptions</strong><span>Try another employee search or review filter.</span></div>}
-        {loading&&<div className="session-review-empty"><RefreshCw size={20}/>Loading attendance review records…</div>}
+        {loading&&<div className="session-review-empty"><LoadingSpinner size={20} label="Loading attendance review records…"/></div>}
       </div>
     </div>
     <p className="attendance-disclaimer">Every decision requires an administrator reason and is recorded in the company audit trail. Physical scan timestamps remain preserved.</p>
@@ -2908,7 +2917,7 @@ function NotificationHistoryPage({onNavigate}:{onNavigate:(page:Page)=>void}) {
       </div>
     </div>
     {error && <div className="settings-alert settings-alert-error" role="alert"><AlertCircle size={15}/>{error}</div>}
-    {loading ? <div className="panel notification-history-empty">Loading notification history…</div>
+    {loading ? <div className="panel notification-history-empty"><LoadingState label="Loading notification history…"/></div>
       : items.length === 0 ? <div className="panel notification-history-empty"><Bell size={28}/><strong>No notifications yet</strong><span>New company updates will appear here.</span></div>
       : <div className="notification-history-list">
         {items.map(item => <article key={item.id} className={`notification-history-item ${item.read_at===null?'unread':'read'}`}>
@@ -3827,7 +3836,7 @@ function DailyAttendanceOverview({
 
     <section className="overview-panel overview-action-panel">
       <div className="overview-panel-heading"><div><h2>Action required</h2><p>Items that may need your attention</p></div><AlertCircle size={19}/></div>
-      {loading&&!data?<div className="overview-empty">Checking for pending actions…</div>
+      {loading&&!data?<div className="overview-empty"><LoadingSpinner label="Checking for pending actions…"/></div>
       :!data?<div className="overview-empty">Dashboard actions are unavailable. Retry loading the overview.</div>
       :data.action_required.total===0?<div className="overview-all-clear"><CheckCircle2 size={19}/><span><strong>All caught up.</strong> No pending actions.</span></div>
       :<div className="overview-required-list">
@@ -3842,7 +3851,7 @@ function DailyAttendanceOverview({
     <div className="overview-lower-grid">
       <section className="overview-panel">
         <div className="overview-panel-heading"><div><h2>Attendance trend</h2><p>Last 7 working days · present vs absent</p></div><Activity size={19}/></div>
-        {loading&&!data?<div className="overview-empty">Loading attendance trend…</div>
+        {loading&&!data?<div className="overview-empty"><LoadingSpinner label="Loading attendance trend…"/></div>
         :!data?.trend.length?<div className="overview-empty">Attendance trend is not available yet.</div>
         :<div className="overview-trend-list">
           {data.trend.map(day=>{
@@ -3864,7 +3873,7 @@ function DailyAttendanceOverview({
 
       <section className="overview-panel">
         <div className="overview-panel-heading"><div><h2>Recent attendance activity</h2><p>Latest completed punch events</p></div><button className="overview-text-link" onClick={()=>onNavigate('Attendance')}>View all</button></div>
-        {loading&&!data?<div className="overview-empty">Loading recent activity…</div>
+        {loading&&!data?<div className="overview-empty"><LoadingSpinner label="Loading recent activity…"/></div>
         :!data?.recent_activity.length?<div className="overview-empty">No attendance activity recorded yet.</div>
         :<div className="overview-activity-list">
           {data.recent_activity.map(event=><div className="overview-activity-row" key={event.id}>
@@ -4136,7 +4145,7 @@ function DepartmentManagementPage({
           <select className="date-input" value={status} onChange={e => setStatus(e.target.value)}><option value="all">All statuses</option><option value="active">Active only</option><option value="inactive">Inactive only</option></select>
           <select className="date-input" value={departmentSort} onChange={e => setDepartmentSort(e.target.value)}><option value="name">Sort by name</option><option value="employees">Sort by employee count</option></select>
         </div>
-        {loading ? <div className="department-empty">Loading departments…</div> : <div className="department-directory-grid">
+        {loading ? <div className="department-empty"><LoadingSpinner label="Loading departments…"/></div> : <div className="department-directory-grid">
           {shownDepartments.map(d => {
             const c = counts(d)
             return <button className="department-directory-card" key={d.id} onClick={() => setSelectedId(d.id)}>
@@ -4159,7 +4168,7 @@ function DepartmentManagementPage({
             : <button className="icon-btn" disabled={busy} onClick={() => void reactivate(details)} title="Reactivate department" aria-label="Reactivate department"><RotateCcw size={16}/></button>}
         </div>}
       </div>
-      {!details ? <div className="department-empty">Loading department details…</div> : <>
+      {!details ? <div className="department-empty"><LoadingSpinner label="Loading department details…"/></div> : <>
         <div className="department-detail-title"><div><div className="eyebrow">DEPARTMENT PROFILE</div><h2>{details.name}</h2><span className={details.is_active ? 'status-badge active' : 'status-badge inactive'}>{details.is_active ? 'Active' : 'Inactive'}</span></div><p>Current workforce allocation and face enrollment coverage.</p></div>
         <div className="department-detail-kpis">
           <article><span>Total employees</span><strong>{details.total_employees}</strong></article>
@@ -4565,7 +4574,7 @@ function App() {
           onEdit={()=>openEmployeeEdit(selectedEmployee)}
           onEnroll={()=>setCameraEmployee(selectedEmployee)}
           onToggleStatus={()=>toggleActive(selectedEmployee)}
-        /> : selectedEmployee && profileLoading ? <div className="employee-profile-loading"><button className="secondary-btn" onClick={()=>setSelectedEmployee(null)}><ArrowLeft size={15}/> Back to employees</button><div className="panel empty-state">Loading employee profile…</div></div> : <>
+        /> : selectedEmployee && profileLoading ? <div className="employee-profile-loading"><button className="secondary-btn" onClick={()=>setSelectedEmployee(null)}><ArrowLeft size={15}/> Back to employees</button><div className="panel empty-state"><LoadingState label="Loading employee profile…"/></div></div> : <>
           <div className="page-heading employee-page-heading">
             <div><div className="eyebrow">PEOPLE & WORKFORCE</div><h1>Employee directory</h1><p>Manage employee records, face enrollment and attendance profiles.</p></div>
             <div className="employee-header-actions">
