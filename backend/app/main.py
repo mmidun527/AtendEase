@@ -1076,6 +1076,34 @@ def disable_notification_subscription(
     return {"enabled": False, "message": "Push notifications disabled for this device."}
 
 
+def _lock_company_and_get_employee_capacity(db: Session, company_id: int):
+    """Serialize employee-capacity changes and count only active employees."""
+    company = db.query(models.Company).filter(
+        models.Company.id == company_id
+    ).with_for_update().first()
+    if company is None or not company.is_active:
+        raise HTTPException(status_code=403, detail="Company workspace is unavailable.")
+    active_count = db.query(func.count(models.Employee.id)).filter(
+        models.Employee.company_id == company_id,
+        models.Employee.is_active.is_(True),
+    ).scalar() or 0
+    return company, int(active_count)
+
+
+def _ensure_employee_capacity(company, active_count: int, requested: int = 1):
+    available = max(0, int(company.max_employees) - active_count)
+    if requested > available:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"Your {company.max_employees}-employee subscription limit has been reached. "
+                f"You currently have {active_count} active employees and {available} "
+                "employee slot(s) available. Deactivate an employee or contact AttendEase "
+                "support to upgrade your plan."
+            ),
+        )
+
+
 @app.post("/api/employees", response_model=EmployeeRead, status_code=201)
 def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admin=Depends(require_admin), background_tasks: BackgroundTasks = None):
     company_id = int(admin.company_id)
@@ -1084,12 +1112,8 @@ def create_employee(payload: EmployeeCreate, db: Session = Depends(get_db), admi
     if not code or not name:
         raise HTTPException(status_code=422, detail="Employee ID and name are required")
 
-    company = db.query(models.Company).filter(models.Company.id == company_id).first()
-    employee_count = db.query(models.Employee).filter(
-        models.Employee.company_id == company_id
-    ).count()
-    if company and employee_count >= company.max_employees:
-        raise HTTPException(status_code=403, detail=f"Employee limit reached for your subscription ({company.max_employees}). Contact AttendEase support to upgrade.")
+    company, active_employee_count = _lock_company_and_get_employee_capacity(db, company_id)
+    _ensure_employee_capacity(company, active_employee_count)
 
     duplicate = db.query(models.Employee.id).filter(
         models.Employee.company_id == company_id,
@@ -1363,9 +1387,8 @@ async def import_employees(
         raise HTTPException(status_code=413, detail="Employee import file must be between 1 byte and 10 MB")
     preview = _preview_employee_import(content, file.filename or "", db, admin.company_id)
     accepted = [row for row in preview["rows"] if row["valid"]]
-    company = db.get(models.Company, admin.company_id)
-    current_count = db.query(models.Employee).filter(models.Employee.company_id == admin.company_id).count()
-    capacity = max(0, (company.max_employees - current_count)) if company else len(accepted)
+    company, active_employee_count = _lock_company_and_get_employee_capacity(db, int(admin.company_id))
+    capacity = max(0, int(company.max_employees) - active_employee_count)
     imported = []
     failed = [
         {"row_number": row["row_number"], "employee_code": row["employee_code"], "status": "failed",
@@ -1516,6 +1539,9 @@ def update_employee(
     db: Session = Depends(get_db), admin=Depends(require_admin),
     background_tasks: BackgroundTasks = None,
 ):
+    company, active_employee_count = _lock_company_and_get_employee_capacity(
+        db, int(admin.company_id)
+    )
     employee = db.query(models.Employee).filter(
         models.Employee.id == employee_id,
         models.Employee.company_id == admin.company_id,
@@ -1524,6 +1550,8 @@ def update_employee(
         raise HTTPException(status_code=404, detail="Employee not found")
 
     changes = payload.model_dump(exclude_unset=True)
+    if changes.get("is_active") is True and not employee.is_active:
+        _ensure_employee_capacity(company, active_employee_count)
     department_change_reason = changes.pop("department_change_reason", None)
     if "full_name" in changes and changes["full_name"] is not None:
         changes["full_name"] = changes["full_name"].strip()
