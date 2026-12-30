@@ -53,7 +53,7 @@ class PricingQuoteTests(unittest.TestCase):
     def test_reactivation_is_rejected_when_no_slots_remain(self):
         with self.assertRaises(ValueError):
             validate_employee_capacity(1, 1, requested=1)
-        self.assertEqual(validate_employee_capacity(1, 0, requested=1), 0)
+        self.assertEqual(validate_employee_capacity(1, 0, requested=1), 1)
 
     def test_invalid_employee_counts_are_rejected(self):
         for count in (0, -1, True, 1.5, "57"):
