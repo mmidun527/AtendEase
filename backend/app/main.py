@@ -4984,7 +4984,9 @@ def developer_send_company_notification(
 
 
 def _dev_audit(db, actor, action, entity_type, entity_id=None, details=None):
-    db.add(models.DeveloperAuditLog(actor_username=actor,action=action,entity_type=entity_type,entity_id=entity_id,details=_json.dumps(details,ensure_ascii=False) if details else None))
+    # Audit payloads may include date/datetime values from subscription updates.
+    # Convert those values safely so audit logging never aborts the underlying action.
+    db.add(models.DeveloperAuditLog(actor_username=actor,action=action,entity_type=entity_type,entity_id=entity_id,details=_json.dumps(details,ensure_ascii=False,default=str) if details else None))
 
 @app.get("/api/developer/terminal-sessions")
 def developer_terminal_sessions(company_id: int | None = None, search: str = "",
