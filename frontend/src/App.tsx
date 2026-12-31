@@ -4307,6 +4307,7 @@ function App() {
     }
   }
   const [sessionToken,setSessionToken] = useState(sessionStorage.getItem('attendease_admin_token') || '')
+  const role = sessionStorage.getItem('attendease_admin_role') || 'admin'
   const [page, setPage] = useState<Page>('Overview')
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
   const [pageRefreshing, setPageRefreshing] = useState(false)
@@ -4339,7 +4340,6 @@ function App() {
     return()=>{active=false;window.clearInterval(interval);window.removeEventListener('focus',syncSubscriptionStatus);document.removeEventListener('visibilitychange',onVisible)}
   },[sessionToken,role])
 
-  const role = sessionStorage.getItem('attendease_admin_role') || 'admin'
   const [employees, setEmployees] = useState<Employee[]>([])
   const [allEmployees, setAllEmployees] = useState<Employee[]>([])
   const [departments, setDepartments] = useState<Department[]>([])
