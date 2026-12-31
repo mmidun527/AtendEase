@@ -3504,6 +3504,22 @@ def admin_login(payload: AdminLoginPayload, request: Request, db: Session = Depe
     return response
 
 
+@app.get("/api/auth/subscription-status")
+def get_subscription_status(user=Depends(get_current_session_user), db: Session = Depends(get_db)):
+    """Return the current company's subscription state for already-authenticated sessions."""
+    company = db.get(models.Company, user.company_id)
+    if company is None:
+        raise HTTPException(status_code=404, detail="Company not found.")
+    state = subscription_access_state(company)
+    return {
+        "status": state["status"],
+        "grace_days_remaining": state["grace_days_remaining"],
+        "grace_ends_at": state["grace_ends_at"],
+        "subscription_starts_at": company.subscription_starts_at.isoformat() if company.subscription_starts_at else None,
+        "subscription_expires_at": company.subscription_expires_at.isoformat() if company.subscription_expires_at else None,
+    }
+
+
 @app.post("/api/auth/logout")
 def admin_logout(user=Depends(get_current_session_user), db: Session = Depends(get_db)):
     session_id = db.info.pop("current_session_id", None)
