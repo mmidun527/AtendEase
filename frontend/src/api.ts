@@ -901,7 +901,16 @@ export type CompanyProfile = {
   created_at: string | null
 }
 
+export type SubscriptionStatus = {
+  status: 'active' | 'grace_period' | 'expired'
+  grace_days_remaining: number
+  grace_ends_at: string | null
+  subscription_starts_at: string | null
+  subscription_expires_at: string | null
+}
+
 export const adminApi = {
+  subscriptionStatus: () => request<SubscriptionStatus>('/api/auth/subscription-status'),
   companyProfile: () => request<CompanyProfile>('/api/admin/company-profile'),
   updateCompanyProfile: (payload: Pick<CompanyProfile, 'name' | 'contact_number' | 'address' | 'gstin'>) =>
     request<CompanyProfile & { message: string }>('/api/admin/company-profile', {
