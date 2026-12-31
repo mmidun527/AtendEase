@@ -1861,6 +1861,7 @@ function AdminLogin({onLogin,developerOnly=false}:{onLogin:(token:string)=>void;
       sessionStorage.setItem('attendease_subscription_status',result.subscription_status||'active')
       sessionStorage.setItem('attendease_grace_days_remaining',String(result.grace_days_remaining||0))
       sessionStorage.setItem('attendease_grace_ends_at',result.grace_ends_at||'')
+      setSubscriptionStatus(result.subscription_status||'active');setGraceDaysRemaining(result.grace_days_remaining||0);setGraceEndsAt(result.grace_ends_at||'')
       if(result.role==='terminal'){for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id']){const value=sessionStorage.getItem(key);if(value!==null)localStorage.setItem(key,value)}}
       else{for(const key of ['attendease_admin_token','attendease_admin_username','attendease_admin_role','attendease_company_name','attendease_company_id','attendease_force_password_reset'])localStorage.removeItem(key)}
       if(result.force_password_reset)sessionStorage.setItem('attendease_force_password_reset','true');else sessionStorage.removeItem('attendease_force_password_reset')
@@ -3965,6 +3966,32 @@ function DepartmentManagementPage({
   const [historyEmployee, setHistoryEmployee] = useState<Employee | null>(null)
   const [history, setHistory] = useState<EmployeeDepartmentHistory | null>(null)
 
+  useEffect(()=>{
+    if(!sessionToken||role==='terminal')return
+    let active=true
+    const syncSubscriptionStatus=async()=>{
+      try{
+        const status=await adminApi.subscriptionStatus()
+        if(!active)return
+        setSubscriptionStatus(status.status)
+        setGraceDaysRemaining(status.grace_days_remaining)
+        setGraceEndsAt(status.grace_ends_at||'')
+        sessionStorage.setItem('attendease_subscription_status',status.status)
+        sessionStorage.setItem('attendease_grace_days_remaining',String(status.grace_days_remaining))
+        sessionStorage.setItem('attendease_grace_ends_at',status.grace_ends_at||'')
+      }catch(error){
+        // Keep the last known state during transient network/backend wake-up failures.
+        console.warn('Could not refresh subscription status',error)
+      }
+    }
+    void syncSubscriptionStatus()
+    const interval=window.setInterval(()=>{void syncSubscriptionStatus()},60_000)
+    const onVisible=()=>{if(document.visibilityState==='visible')void syncSubscriptionStatus()}
+    window.addEventListener('focus',syncSubscriptionStatus)
+    document.addEventListener('visibilitychange',onVisible)
+    return()=>{active=false;window.clearInterval(interval);window.removeEventListener('focus',syncSubscriptionStatus);document.removeEventListener('visibilitychange',onVisible)}
+  },[sessionToken,role])
+
   async function refresh() {
     setLoading(true)
     setError('')
@@ -4310,6 +4337,9 @@ function App() {
   const [page, setPage] = useState<Page>('Overview')
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
   const [pageRefreshing, setPageRefreshing] = useState(false)
+  const [subscriptionStatus,setSubscriptionStatus] = useState<'active'|'grace_period'|'expired'>(()=>(sessionStorage.getItem('attendease_subscription_status') as 'active'|'grace_period'|'expired')||'active')
+  const [graceDaysRemaining,setGraceDaysRemaining] = useState(()=>Number(sessionStorage.getItem('attendease_grace_days_remaining')||0))
+  const [graceEndsAt,setGraceEndsAt] = useState(()=>sessionStorage.getItem('attendease_grace_ends_at')||'')
   const role = sessionStorage.getItem('attendease_admin_role') || 'admin'
   const [employees, setEmployees] = useState<Employee[]>([])
   const [allEmployees, setAllEmployees] = useState<Employee[]>([])
@@ -4574,9 +4604,9 @@ function App() {
         }}><RefreshCw size={17}/></button>
       </header>
 
-      {sessionStorage.getItem('attendease_subscription_status')==='grace_period'&&<div className="notice error-notice" role="alert">
+      {subscriptionStatus==='grace_period'&&role!=='terminal'&&<div className="notice error-notice" role="alert">
         <AlertCircle size={17}/>
-        <span><strong>Subscription expired — {sessionStorage.getItem('attendease_grace_days_remaining')} day(s) left.</strong> You can continue attendance punching and view or export existing records during the grace period. Employee and settings changes are temporarily disabled. Renew before {sessionStorage.getItem('attendease_grace_ends_at')?new Date(sessionStorage.getItem('attendease_grace_ends_at')||'').toLocaleDateString():'the grace period ends'} to restore full access.</span>
+        <span><strong>Subscription expired — {graceDaysRemaining} day(s) left.</strong> You can continue attendance punching and view or export existing records during the grace period. Employee and settings changes are temporarily disabled. Renew before {graceEndsAt?new Date(graceEndsAt).toLocaleDateString():'the grace period ends'} to restore full access.</span>
       </div>}
 
       {(error || notice) && <div className={error ? 'notice error-notice' : 'notice success-notice'}>
