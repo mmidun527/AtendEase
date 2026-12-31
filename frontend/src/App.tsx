@@ -1981,6 +1981,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   const [storage,setStorage]=useState('250')
   const [companyDialog,setCompanyDialog]=useState<{company:DeveloperCompany;kind:'rename'|'start'|'expiry'|'capacity'}|null>(null)
   const [companyDialogValue,setCompanyDialogValue]=useState('')
+  const [companyDialogError,setCompanyDialogError]=useState('')
   const [companyConfirm,setCompanyConfirm]=useState<DeveloperCompany|null>(null)
   const [companyDeleteTarget,setCompanyDeleteTarget]=useState<DeveloperCompany|null>(null)
   const [companyDeletePreview,setCompanyDeletePreview]=useState<Awaited<ReturnType<typeof developerApi.companyDeletePreview>>|null>(null)
@@ -2265,6 +2266,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
   function setSubscriptionDate(c:DeveloperCompany,kind:'start'|'expiry'){
     const raw=kind==='start'?c.subscription_starts_at:c.subscription_expires_at
     const current=raw?new Date(raw).toISOString().slice(0,10):''
+    setCompanyDialogError('')
     setCompanyDialog({company:c,kind})
     setCompanyDialogValue(current)
   }
@@ -2276,10 +2278,10 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
     e.preventDefault()
     if(!companyDialog)return
     const {company,kind}=companyDialog
-    if(kind==='rename'&&!companyDialogValue.trim()){setError('Company name is required.');return}
-    if(kind==='capacity'&&(!/^\d+$/.test(companyDialogValue)||Number(companyDialogValue)<1)){setError('Employee capacity must be a whole number greater than zero.');return}
-    if((kind==='expiry'||kind==='start')&&companyDialogValue&&!/^\d{4}-\d{2}-\d{2}$/.test(companyDialogValue)){setError('Enter the date as YYYY-MM-DD.');return}
-    setSavingCompany(true);setError('')
+    if(kind==='rename'&&!companyDialogValue.trim()){setCompanyDialogError('Company name is required.');return}
+    if(kind==='capacity'&&(!/^\d+$/.test(companyDialogValue)||Number(companyDialogValue)<1)){setCompanyDialogError('Employee capacity must be a whole number greater than zero.');return}
+    if((kind==='expiry'||kind==='start')&&companyDialogValue&&!/^\d{4}-\d{2}-\d{2}$/.test(companyDialogValue)){setCompanyDialogError('Enter a valid date.');return}
+    setSavingCompany(true);setError('');setCompanyDialogError('')
     try{
       const payload=kind==='rename'
         ? {name:companyDialogValue.trim()}
@@ -2292,7 +2294,7 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
       setCompanyDialog(null)
       setNotice(kind==='rename'?'Company name updated.':kind==='capacity'?'Custom employee capacity updated.':kind==='start'?'Subscription start date updated.':'Subscription expiry updated.')
       await loadAll()
-    }catch(e){setError(e instanceof Error?e.message:'Could not update company')}
+    }catch(e){const message=e instanceof Error?e.message:'Could not update company';setError(message);setCompanyDialogError(message)}
     finally{setSavingCompany(false)}
   }
   async function savePlan(e:FormEvent){
@@ -2543,7 +2545,8 @@ function LegacyDeveloperConsole({onLogout}:{onLogout:()=>void}) {
         {companyDialog.kind==='expiry'&&<p className="field-hint">Leave the date empty to remove the expiry. Otherwise, access remains valid through the selected local date.</p>}
         {companyDialog.kind==='start'&&<p className="field-hint">Leave empty to make the subscription active immediately. A future date marks it as Scheduled.</p>}
         {companyDialog.kind==='capacity'&&<p className="field-hint">Custom capacity applies when no named plan is assigned. Existing employees are retained; employee additions above this limit are blocked.</p>}
-        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setCompanyDialog(null)} disabled={savingCompany}>Cancel</button><button className="primary-btn" disabled={savingCompany}>{savingCompany?'Saving…':'Save changes'}</button></div>
+        {companyDialogError&&<p className="field-error" role="alert">{companyDialogError}</p>}
+        <div className="form-actions"><button type="button" className="secondary-btn" onClick={()=>setCompanyDialog(null)} disabled={savingCompany}>Cancel</button><button type="submit" className="primary-btn" disabled={savingCompany}>{savingCompany?'Saving…':'Save changes'}</button></div>
       </form>
     </Modal>}
     {employeeDeleteTarget&&<Modal title="Permanently delete employee?" subtitle={employeeDeleteTarget.full_name+' · '+employeeDeleteTarget.employee_code} onClose={()=>{if(!savingEmployeeDelete){setEmployeeDeleteTarget(null);setEmployeeDeletePreview(null)}}}>
